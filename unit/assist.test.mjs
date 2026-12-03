@@ -11,7 +11,7 @@ import { getTargetProfile } from '../shared/target-profiles.js';
 
 test('detectSecrets recognises common credential shapes', () => {
   const samples = {
-    'an OpenAI or Anthropic API key': 'use sk-ant-api03-abcdefghijklmnopqrstuvwxyz012345 here',
+    'an AI provider API key (OpenAI, Anthropic, OpenRouter)': 'use sk-ant-api03-abcdefghijklmnopqrstuvwxyz012345 here',
     'an AWS access key': 'AKIAIOSFODNN7EXAMPLE',
     'a GitHub token': 'ghp_' + 'a'.repeat(36),
     'a Google API key': 'AIza' + 'B'.repeat(35),
@@ -24,6 +24,12 @@ test('detectSecrets recognises common credential shapes', () => {
   for (const [label, text] of Object.entries(samples)) {
     assert.deepEqual(detectSecrets(text), [label], label);
   }
+});
+
+test('v1.7.0 credential shapes are recognised without transmitting any values', () => {
+  assert.deepEqual(detectSecrets('github_pat_' + 'A'.repeat(40)), ['a GitHub token']);
+  assert.deepEqual(detectSecrets('glpat-' + 'B'.repeat(20)), ['a GitLab token']);
+  assert.deepEqual(detectSecrets('sk-or-v1-' + 'C'.repeat(32)), ['an AI provider API key (OpenAI, Anthropic, OpenRouter)']);
 });
 
 test('ordinary prose about keys and passwords does not trip the detector', () => {

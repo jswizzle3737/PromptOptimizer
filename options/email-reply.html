@@ -10,12 +10,19 @@
   <link rel="stylesheet" href="email-reply.css">
 </head>
 <body>
+  <div class="pc-lockup">
+    <img class="pc-lockup__logo" src="../assets/logo.png" alt="">
+    <span class="pc-lockup__word">yourlegalaid</span>
+  </div>
   <header class="reply-appbar">
     <div class="pc-brand">
-      <img src="../assets/logo.png" class="reply-logo" alt="">
-      <span class="pc-brand__name">PromptOptimizer</span>
+      <span class="pc-brand__mark" data-icon="wand" data-icon-size="16"></span>
+      <span>
+        <span class="pc-brand__name">PromptOptimizer</span>
+        <span class="pc-brand__sub">Email replies</span>
+      </span>
     </div>
-    <a href="options.html" class="pc-btn pc-btn--ghost pc-btn--sm"><span data-icon="settings"></span> Settings</a>
+    <a href="options.html" class="pc-btn pc-btn--secondary pc-btn--md"><span data-icon="settings" data-icon-size="14"></span><span>Settings</span></a>
   </header>
   <main class="reply-workspace">
     <div class="reply-heading">
@@ -27,7 +34,7 @@
         <h2 id="profile-heading">Writing style</h2>
         <div class="pc-field">
           <label class="pc-field__label" for="style-instructions">Style instructions</label>
-          <textarea class="pc-input" id="style-instructions" rows="5"
+          <textarea class="pc-textarea" id="style-instructions" rows="5"
                     placeholder="For example, lead with the answer, use short paragraphs, and sign off with Thanks, Alex."></textarea>
         </div>
         <div class="pc-field">
@@ -41,7 +48,7 @@
           <button class="pc-btn pc-btn--secondary pc-btn--md" type="button" id="save-style">
             <span data-icon="save"></span> Save writing style
           </button>
-          <p class="pc-field__hint">Your saved style stays in this browser.</p>
+          <p class="pc-field__hint">Your saved style stays in this browser. The Gmail reply buttons use it too.</p>
           <p id="style-status" role="status" class="reply-status"></p>
         </div>
       </aside>
@@ -50,12 +57,12 @@
           <h2 id="compose-heading">Draft a reply</h2>
           <div class="pc-field">
             <label class="pc-field__label" for="incoming-email">Incoming email</label>
-            <textarea class="pc-input" id="incoming-email" rows="7" required
+            <textarea class="pc-textarea" id="incoming-email" rows="7" required
                       placeholder="Paste the email or the part of the thread you want to answer."></textarea>
           </div>
           <div class="pc-field">
             <label class="pc-field__label" for="reply-notes">What should your reply say? <span class="pc-field__hint">Optional</span></label>
-            <textarea class="pc-input" id="reply-notes" rows="3"
+            <textarea class="pc-textarea" id="reply-notes" rows="3"
                       placeholder="For example, confirm Thursday works and ask them to send the agenda."></textarea>
           </div>
           <div class="reply-actions">
@@ -79,7 +86,7 @@
               <span data-icon="copy"></span> Copy reply
             </button>
           </div>
-          <textarea class="pc-input" id="reply-result" rows="8" placeholder="Your draft will appear here for you to review and edit."></textarea>
+          <textarea class="pc-textarea" id="reply-result" rows="8" placeholder="Your draft will appear here for you to review and edit."></textarea>
           <p class="pc-field__hint">Paste your reviewed draft into your email app when it’s ready.</p>
         </section>
       </div>

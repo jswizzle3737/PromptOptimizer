@@ -7,7 +7,7 @@
  * Any shape change must go through `migrateFrameworks`.
  */
 
-import { hasIcon } from './icons.js';
+import { hasIcon, isEmoji } from './icons.js';
 
 export const DEFAULT_FRAMEWORKS = [
   {
@@ -177,8 +177,10 @@ export function migrateFrameworks(stored) {
   let changed = false;
   const frameworks = stored.map(fw => {
     if (fw && typeof fw === 'object' && !hasIcon(fw.icon)) {
-      changed = true;
       const mapped = LEGACY_ICON_MAP[normalizeIconKey(fw.icon)];
+      // Legacy shipped defaults still migrate; deliberate custom emoji survive.
+      if (isEmoji(fw.icon) && (!mapped || !DEFAULT_FRAMEWORKS.some(d => d.id === fw.id && d.icon === mapped))) return fw;
+      changed = true;
       return { ...fw, icon: mapped || 'wand' };
     }
     return fw;

@@ -1,10 +1,10 @@
-import { EMAIL_LIMITS, EMAIL_STYLE_KEY } from '../shared/email-draft.js';
+import { EMAIL_LIMITS, EMAIL_STYLE_KEY, normalizeEmailStyle } from '../shared/email-draft.js';
 import { ENGINES, ENGINE_LABELS } from '../shared/engines.js';
 import { getSettings } from '../shared/storage.js';
 import { applyTheme, watchTheme } from '../shared/theme-picker.js';
 import { hydrateIcons } from '../shared/icons.js';
 import { createSendNotice } from '../shared/assist.js';
-import { startRun } from '../shared/run-client.js';
+import { startRun, writeUserData } from '../shared/run-client.js';
 
 const byId = id => document.getElementById(id);
 const style = byId('style-instructions');
@@ -65,19 +65,33 @@ function renderSamples() {
   }
 }
 
+const saveStyle = byId('save-style');
+for (const control of [style, files, saveStyle, draft]) control.disabled = true;
+let styleLoaded = false;
 try {
-  const saved = JSON.parse(localStorage.getItem(EMAIL_STYLE_KEY) || 'null');
-  if (saved) {
-    if (typeof saved.instructions === 'string') style.value = saved.instructions.slice(0, EMAIL_LIMITS.instructions);
-    if (Array.isArray(saved.samples)) {
-      samples = saved.samples.filter(item => item && typeof item.name === 'string' &&
-        typeof item.text === 'string' && item.text.length <= EMAIL_LIMITS.sample)
-        .slice(0, EMAIL_LIMITS.samples);
+  const res = await chrome.runtime.sendMessage({ type: 'READ_EMAIL_STYLE' });
+  if (!res?.success) throw new Error(res?.error || 'Unable to load profile.');
+  style.value = res.data.instructions;
+  samples = res.data.samples;
+  renderSamples();
+  // Delete only a verified equivalent legacy copy. A conflicting or unreadable
+  // backup may contain user edits from a different installed version.
+  try {
+    const raw = localStorage.getItem(EMAIL_STYLE_KEY);
+    if (raw !== null) {
+      const legacy = JSON.parse(raw);
+      if (JSON.stringify(normalizeEmailStyle(legacy)) === JSON.stringify(normalizeEmailStyle(res.data))) {
+        localStorage.removeItem(EMAIL_STYLE_KEY);
+      } else {
+        status(styleStatus, 'Loaded the current saved style. A different older copy was retained.');
+      }
     }
-    renderSamples();
-  }
+  } catch { status(styleStatus, 'Loaded the current saved style. An unreadable older copy was retained.'); }
+  styleLoaded = true;
 } catch {
-  status(styleStatus, 'Could not load your saved writing style.', true);
+  status(styleStatus, 'Could not load your saved writing style. Reload before editing or saving to avoid losing it.', true);
+} finally {
+  for (const control of [style, files, saveStyle, draft]) control.disabled = !styleLoaded;
 }
 
 style.addEventListener('input', () => status(styleStatus, 'Unsaved changes'));
@@ -115,12 +129,16 @@ files.addEventListener('change', async () => {
   }
 });
 
-byId('save-style').addEventListener('click', () => {
+saveStyle.addEventListener('click', async () => {
+  if (!styleLoaded || saveStyle.disabled) return;
+  saveStyle.disabled = true;
   try {
-    localStorage.setItem(EMAIL_STYLE_KEY, JSON.stringify({ instructions: style.value.trim(), samples }));
-    status(styleStatus, 'Writing style saved on this browser.');
+    await writeUserData('saveEmailStyle', { instructions: style.value.trim(), samples });
+    status(styleStatus, 'Writing style saved on this browser. Gmail replies use it too.');
   } catch {
     status(styleStatus, 'Could not save your writing style. Free some browser storage and try again.', true);
+  } finally {
+    saveStyle.disabled = false;
   }
 });
 

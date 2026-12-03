@@ -26,8 +26,11 @@ function resetBehaviour() {
 resetBehaviour();
 
 const stub = installChromeStub();
+let storageAccessLevel;
+chrome.storage.local.setAccessLevel = async options => { storageAccessLevel = options.accessLevel; };
 Object.assign(globalThis.chrome, {
   runtime: {
+    getURL: path => 'chrome-extension://fixture/' + path,
     onInstalled: on('installed'),
     onStartup: on('startup'),
     onMessage: on('message'),
@@ -158,7 +161,7 @@ test('install recreates the menu from scratch and migrates stored settings', asy
 
 /* ----------------------------------------------------------- site opt-in */
 
-const send = (message, sender = {}) => new Promise(resolve => {
+const send = (message, sender = { url: 'chrome-extension://fixture/options/options.html' }) => new Promise(resolve => {
   const [listener] = listeners.message;
   listener(message, sender, resolve);
 });
@@ -607,4 +610,111 @@ test('ports with other names are ignored', async () => {
   await port.send({ type: 'start', payload: { text: 'x' } });
   await settle();
   assert.deepEqual(port.posted, []);
+});
+
+test('page state omits credentials, custom guidelines and arbitrary keys', async () => {
+  stub.promptcraft_settings = { schemaVersion: 6, preferredEngine: 'openai', openaiApiKey: 'fixture-only', customSystemPrompt: 'private guideline', unknownSecret: 'private value' };
+  const res = await send({ type: 'READ_STATE', keys: ['settings', 'sites', 'unknownSecret'] }, { tab: { id: 7 }, url: 'https://example.com' });
+  assert.equal(res.success, true);
+  assert.equal(res.state.settings.preferredEngine, 'openai');
+  assert.ok(!JSON.stringify(res).includes('fixture-only'));
+  assert.ok(!JSON.stringify(res).includes('private'));
+  assert.ok(!Object.hasOwn(res.state, 'unknownSecret'));
+});
+test('Gmail summary asks for provider approval and sends no style or draft', async () => {
+  const gmail = 'https://mail.google.com/mail/u/0/';
+  stub.promptcraft_sites = ['https://mail.google.com'];
+  stub.promptcraft_settings = { schemaVersion: 6, preferredEngine: 'openai', openaiApiKey: 'fixture-only' };
+  const originalFetch = globalThis.fetch;
+  let calls = 0;
+  globalThis.fetch = async (_url, init) => {
+    calls++;
+    const request = JSON.parse(init.body);
+    assert.match(request.messages[1].content, /<conversation>/);
+    assert.doesNotMatch(request.messages[1].content, /private style|private draft/);
+    return new Response(JSON.stringify({ choices: [{ message: { content: 'Key points\n- Meet Thursday' } }] }));
+  };
+  try {
+    const port = fakePort('optimize', { frameId: 0, url: gmail, tab: { url: gmail } });
+    await fire('connect', port);
+    const pending = port.send({ type: 'start', payload: { action: 'draft-gmail', task: 'summary', email: 'Meet Thursday.', instructions: 'private style', draft: 'private draft' } });
+    await settle();
+    const approval = port.posted.find(m => m.type === 'approval');
+    assert.ok(approval);
+    assert.equal(approval.details.email, 'This sends the visible conversation only.');
+    assert.equal(calls, 0);
+    await port.send({ type: 'approval', id: approval.id, approved: true });
+    await pending;
+    assert.equal(calls, 1);
+    assert.equal(port.posted.at(-1).type, 'done');
+  } finally { globalThis.fetch = originalFetch; }
+});
+
+test('local credential storage is restricted and privileged writes require extension origin', async () => {
+  assert.equal(storageAccessLevel, 'TRUSTED_CONTEXTS');
+  const write = { type: 'WRITE_USER_DATA', operation: 'saveSettings', payload: { openaiApiKey: 'fixture-only' } };
+  const denied = await send(write, { url: 'https://example.com/', tab: { id: 7 } });
+  assert.equal(denied.success, false);
+  const foreign = await send(write, { url: 'chrome-extension://foreign/options/options.html' });
+  assert.equal(foreign.success, false);
+  assert.equal((await send(write)).success, true);
+  assert.equal(stub.promptcraft_settings.openaiApiKey, 'fixture-only');
+});
+
+test('optimization patches are isolated from credentials and preserve other selected controls', async () => {
+  stub.promptcraft_settings = { schemaVersion: 6, preferredEngine: 'openai', openaiApiKey: 'fixture', modeId: 'coding', preferredTarget: 'claude', optimizationIntensity: 'balanced' };
+  const sender = { tab: { id: 7 }, url: 'https://example.com' };
+  const res = await send({ type: 'SET_OPTIMIZATION', payload: { optimizationIntensity: 'light', openaiApiKey: 'overwritten' } }, sender);
+  assert.equal(res.success, true);
+  assert.equal(res.settings.modeId, 'coding');
+  assert.equal(res.settings.preferredTarget, 'claude');
+  assert.equal(res.settings.optimizationIntensity, 'light');
+  assert.equal(stub.promptcraft_settings.openaiApiKey, 'fixture');
+  assert.ok(!Object.hasOwn(res.settings, 'openaiApiKey'));
+});
+
+test('canonical writing style is private to trusted pages and preserves selected samples', async () => {
+  const profile = { instructions: 'Synthetic guidance', samples: [{ name: 'a.txt', text: 'Synthetic sample', selected: false }] };
+  const write = { type: 'WRITE_USER_DATA', operation: 'saveEmailStyle', payload: profile };
+  const page = { url: 'chrome-extension://fixture/options/email-reply.html' };
+  const external = { url: 'https://mail.google.com/', tab: { id: 7 } };
+  assert.equal((await send(write, external)).success, false);
+  const otherPage = { url: 'chrome-extension://fixture/options/options.html' };
+  assert.equal((await send(write, otherPage)).success, false);
+  assert.equal((await send({ type: 'READ_EMAIL_STYLE' }, otherPage)).success, false);
+  assert.equal((await send(write, page)).success, true);
+  assert.equal((await send({ type: 'READ_EMAIL_STYLE' }, external)).success, false);
+  assert.deepEqual((await send({ type: 'READ_EMAIL_STYLE' }, page)).data, profile);
+  const safe = await send({ type: 'READ_STATE', keys: ['emailStyle', 'settings'] }, external);
+  assert.ok(!JSON.stringify(safe).includes('Synthetic guidance'));
+  await send({ ...write, payload: { instructions: '', samples: [] } }, page);
+  assert.deepEqual((await send({ type: 'READ_EMAIL_STYLE' }, page)).data, { instructions: '', samples: [] });
+});
+
+test('v1.7.0-shaped saved state survives the worker upgrade and stays private', async () => {
+  const settings = {
+    schemaVersion: 6, preferredEngine: 'openrouter', openrouterApiKey: 'fixture-upgrade-key',
+    openrouterModel: 'custom/upgrade-model', preferredFramework: 'custom-upgrade',
+    theme: 'light', modeId: 'coding', preferredTarget: 'claude',
+    optimizationIntensity: 'light', variantCount: 2, showDiffView: true,
+    allowCloudFallback: true, fallback1Engine: 'anthropic', fallback1Model: 'claude-haiku-4-5',
+    customSystemPrompt: 'Synthetic upgrade instruction', maxHistoryItems: 20
+  };
+  const framework = { id: 'custom-upgrade', name: 'Upgrade example', icon: '👩🏽‍💻', tagline: 'Synthetic', systemPrompt: 'Example instruction', template: '{{prompt}}' };
+  const history = [{ id: 'hist-upgrade', timestamp: 12345, original: 'Synthetic input', optimized: 'Synthetic output', engine: 'openrouter', framework: 'custom-upgrade' }];
+  const library = [{ id: 'lib-upgrade', title: 'Saved example', text: 'Synthetic library content', original: '', labels: ['example'], framework: 'custom-upgrade', engine: 'openrouter', createdAt: 12345, updatedAt: 12345 }];
+  const style = { instructions: 'Synthetic writing preference', samples: [{ name: 'fixture.txt', text: 'Synthetic sample', selected: true }] };
+  Object.assign(stub, { promptcraft_settings: settings, promptcraft_frameworks: [framework],
+    promptcraft_history: history, promptcraft_library: library, 'promptoptimizer.emailStyle.v1': style });
+  await fire('installed', { reason: 'update', previousVersion: '1.7.0' });
+  for (const key of Object.keys(settings)) assert.deepEqual(stub.promptcraft_settings[key], settings[key], key);
+  assert.deepEqual(stub.promptcraft_history, history);
+  assert.deepEqual(stub.promptcraft_library, library);
+  assert.deepEqual(stub.promptcraft_frameworks, [framework]);
+  assert.deepEqual(stub['promptoptimizer.emailStyle.v1'], style);
+  const page = { url: 'https://mail.google.com/mail/u/0/', tab: { id: 7 } };
+  const safe = await send({ type: 'READ_STATE', keys: ['settings', 'emailStyle'] }, page);
+  assert.equal(safe.success, true);
+  assert.doesNotMatch(JSON.stringify(safe), /fixture-upgrade-key|Synthetic upgrade instruction|Synthetic writing preference/);
+  assert.equal((await send({ type: 'READ_EMAIL_STYLE' }, page)).success, false);
 });

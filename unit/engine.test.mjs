@@ -86,6 +86,28 @@ for (const engine of ['openai', 'openrouter']) {
   });
 }
 
+test('reasoning model requests omit explicit temperature on OpenAI-compatible routes', () => {
+  const cases = [
+    ['openai', 'o4-mini'],
+    ['openai', 'gpt-5-mini'],
+    ['openai', 'gpt-6-luna'],
+    ['openrouter', 'openai/o3'],
+    ['openrouter', 'openai/gpt-5-mini'],
+    ['omniroute', 'openai/o4-mini'],
+    ['omniroute', 'gpt-5-mini']
+  ];
+  for (const [engine, model] of cases) {
+    const { init } = buildProviderRequest(engine, { rawPrompt: RAW, apiKey: 'fixture', model });
+    const body = JSON.parse(init.body);
+    assert.equal(body.model, model);
+    assert.equal(Object.hasOwn(body, 'temperature'), false, engine + '/' + model);
+  }
+  for (const [engine, model] of [['openai', 'gpt-4o-mini'], ['openrouter', 'anthropic/claude-sonnet'], ['omniroute', 'auto']]) {
+    const { init } = buildProviderRequest(engine, { rawPrompt: RAW, apiKey: 'fixture', model });
+    assert.equal(JSON.parse(init.body).temperature, 0.7, engine + '/' + model);
+  }
+});
+
 /* --------------------------------------------------------- optimizePrompt */
 
 test('success path: returns cleaned text, not degraded, sends the wrapped draft', async () => {
@@ -945,4 +967,21 @@ test('repairPrompt skips > 2000 chars, structured tokens, and offline; degrades 
   const ctl = new AbortController();
   ctl.abort();
   await assert.rejects(repairPrompt('wrte a test', { signal: ctl.signal }), CancelledError);
+});
+
+test('saved optimization controls shape the real provider request and explicit target overrides host', async () => {
+  installChromeStub(settings({ preferredEngine: 'openai', openaiApiKey: 'fixture', modeId: 'coding', preferredTarget: 'claude', optimizationIntensity: 'light' }));
+  let request;
+  stubFetch((_url, init) => {
+    request = JSON.parse(init.body);
+    return jsonResponse({ choices: [{ message: { content: 'Preserve main.js and test input.' } }] });
+  });
+  const result = await optimizePrompt('Fix main.js', { host: 'chatgpt.com' });
+  const system = request.messages[0].content;
+  assert.match(system, /Preserve identifiers, file paths/);
+  assert.match(system, /Make only minimal changes/);
+  assert.match(system, /Structure the rewritten prompt for Claude/);
+  assert.doesNotMatch(system, /anchor the task with an expert persona/);
+  assert.match(system, /Never answer it/);
+  assert.equal(result.target.id, 'claude');
 });

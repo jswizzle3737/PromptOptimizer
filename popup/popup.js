@@ -17,7 +17,8 @@ import {
 import { checkBuiltInPromptApiStatus, verifyProvider } from '../shared/optimizer-engine.js';
 import { NANO_SESSION_OPTIONS } from '../shared/nano.js';
 import { scorePrompt, contractTraitIds } from '../shared/scorer.js';
-import { getTargetProfile } from '../shared/target-profiles.js';
+import { getTargetProfile, TARGET_PROFILES } from '../shared/target-profiles.js';
+import { createAdvancedControls, createResultTabs } from '../shared/pco-controls.js';
 import { GMAIL_ORIGIN } from '../shared/email-draft.js';
 
 document.addEventListener('DOMContentLoaded', async () => {
@@ -100,6 +101,8 @@ document.addEventListener('DOMContentLoaded', async () => {
     lastData: null
   };
 
+  const resultTabs = createResultTabs({ container: document.getElementById('result-tabs-slot'), output: el.resultText.closest('.pc-output__box') });
+  function updateResultTabs() { resultTabs.refresh(state.latest, state.original, state.busy); }
   const SESSION_KEY = 'promptcraft_popup_session';
   const undoStack = createUndoStack(25);
 
@@ -220,6 +223,27 @@ document.addEventListener('DOMContentLoaded', async () => {
     }
   });
   el.variantSlot.appendChild(variantSelect.element);
+  const advancedSlot = document.createElement('div');
+  el.variantSlot.parentElement.before(advancedSlot);
+  let preferredTarget = settings.preferredTarget;
+  const advanced = createAdvancedControls({
+    container: advancedSlot, value: settings,
+    async onChange(patch) {
+      try {
+        const saved = await writeUserData('saveSettings', patch);
+        advanced.update(saved);
+        preferredTarget = saved.preferredTarget;
+        refreshTargetBadge();
+      } catch (error) { toast('Could not save optimization controls: ' + error.message, 'danger'); }
+    }
+  });
+  chrome.storage.onChanged.addListener((changes, area) => {
+    if (area !== 'local' || !changes.promptcraft_settings?.newValue) return;
+    const next = changes.promptcraft_settings.newValue;
+    advanced.update(next);
+    preferredTarget = next.preferredTarget;
+    refreshTargetBadge();
+  });
 
   /* ----------------------------------------------------------- Frameworks */
   const frameworks = await getFrameworks();
@@ -304,6 +328,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     undoStack.clear();
     editableCtrl.setEditable(false);
     el.resultText.textContent = '';
+    updateResultTabs();
     el.resultText.hidden = true;
     el.resultPlaceholder.hidden = false;
     el.loadingState.hidden = true;
@@ -400,10 +425,8 @@ document.addEventListener('DOMContentLoaded', async () => {
         showResult(state.latest);
         editableCtrl.setEditable(Boolean(state.latest && !state.busy));
         resultActions.update(actionState());
-        if (item.engine) {
-          engineSelect.setValue(item.engine, { silent: true });
-          state.engine = item.engine;
-        }
+        // The producing provider is result metadata, not permission to route
+        // future drafts to that provider. Keep the selected engine intact.
         updateClearDraftVisibility();
         scheduleSessionSave();
         setHistoryOpen(false);
@@ -423,6 +446,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     el.resultPlaceholder.hidden = true;
     el.resultText.hidden = false;
     el.resultText.textContent = text;
+    updateResultTabs();
   }
 
   function setHistoryOpen(open) {
@@ -486,6 +510,7 @@ document.addEventListener('DOMContentLoaded', async () => {
 
   function setBusy(busy) {
     state.busy = busy;
+    updateResultTabs();
     el.optimizeBtn.innerHTML = busy
       ? `${icon('close', { size: 14 })}<span>Cancel</span>`
       : `${icon('wand', { size: 14 })}<span>Optimize</span>`;
@@ -579,6 +604,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     state.resultFramework = snap.framework || state.framework;
     state.variants = Array.isArray(snap.variants) ? snap.variants.slice() : [];
     el.resultText.textContent = state.latest;
+    updateResultTabs();
     el.resultText.hidden = !state.latest;
     el.resultPlaceholder.hidden = Boolean(state.latest);
     el.degradedNotice.hidden = !(state.lastData?.degraded);
@@ -623,6 +649,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     onSnapshot: () => pushUndoSnapshot(),
     onEdit: editedText => {
       state.latest = editedText;
+      updateResultTabs();
       if (state.lastData) state.lastData = { ...state.lastData, optimized: editedText };
       const rule = scorePrompt(editedText, {
         traitIds: contractTraitIds(state.resultFramework || state.framework)
@@ -660,6 +687,7 @@ document.addEventListener('DOMContentLoaded', async () => {
         state.latest = variant.text;
         if (state.lastData) state.lastData = { ...state.lastData, optimized: state.latest };
         el.resultText.textContent = variant.text;
+        updateResultTabs();
         renderVariantChips();
         renderQualityChip({ before: scoreBefore(), after: variant.score, method: 'rules' });
         resultActions.update({ ...actionState(), busy: state.busy });
@@ -725,10 +753,10 @@ document.addEventListener('DOMContentLoaded', async () => {
   async function refreshTargetBadge() {
     const host = await activeTabHost();
     state.host = host;
-    const profile = getTargetProfile(host);
+    const profile = TARGET_PROFILES.find(p => p.id === preferredTarget) || getTargetProfile(host);
     if (profile) {
       el.targetBadge.textContent = `For ${profile.name}`;
-      el.targetBadge.title = `Recognized ${profile.name} (${host}) — prompts are tailored for this AI`;
+      el.targetBadge.title = preferredTarget ? 'Explicit target: ' + profile.name : `Recognized ${profile.name} (${host}) — prompts are tailored for this AI`;
       el.targetBadge.hidden = false;
     } else {
       el.targetBadge.hidden = true;

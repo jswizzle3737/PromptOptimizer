@@ -558,12 +558,28 @@
         <div class="pc-modal__row">
           <div class="pc-field pc-modal__row-narrow">
             <span class="pc-field__label" id="fw-icon-label">Icon</span>
-            <div id="fw-icon-slot"></div>
+            <button type="button" class="pc-icon-picker__trigger" id="fw-icon-trigger"
+                    aria-expanded="false" aria-controls="fw-icon-panel">
+              <span class="pc-icon-picker__glyph" id="fw-icon-glyph"></span>
+              <span data-icon="chevronDown" data-icon-size="14" class="pc-icon-picker__chevron"></span>
+            </button>
           </div>
           <div class="pc-field pc-modal__row-wide">
             <label class="pc-field__label" for="fw-name">Display name</label>
             <input type="text" id="fw-name" class="pc-input" placeholder="e.g. Code reviewer">
           </div>
+        </div>
+
+        <!-- One picker for both kinds: emoji and stroke icons are equal choices. -->
+        <div class="pc-icon-picker" id="fw-icon-panel" role="group" aria-labelledby="fw-icon-label" hidden>
+          <input type="text" id="fw-emoji" class="pc-input pc-icon-picker__custom" maxlength="32"
+                 placeholder="Type or paste any emoji" autocomplete="off" spellcheck="false"
+                 aria-label="Any emoji" aria-describedby="fw-emoji-hint">
+          <span class="pc-icon-picker__heading" id="fw-emoji-heading">Emoji</span>
+          <div class="pc-icon-picker__grid" id="fw-emoji-grid" role="group" aria-labelledby="fw-emoji-heading"></div>
+          <span class="pc-icon-picker__heading" id="fw-icons-heading">Icons</span>
+          <div class="pc-icon-picker__grid" id="fw-icon-grid" role="group" aria-labelledby="fw-icons-heading"></div>
+          <span class="pc-field__hint" id="fw-emoji-hint">On Windows, Win + . opens the emoji panel.</span>
         </div>
 
         <div class="pc-field">

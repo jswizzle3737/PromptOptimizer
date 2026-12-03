@@ -938,6 +938,65 @@ async function runTests() {
     }
     console.log('✓ Popup Clear draft resets input, result, undo, and session state');
 
+    const popupAdvanced = await popupClient.send('Runtime.evaluate', {
+      awaitPromise: true, returnByValue: true, expression: `(async () => {
+        const root = document.querySelector('.pc-advanced');
+        if (!root) return false;
+        root.open = true;
+        const fields = [...root.querySelectorAll('[data-optimization-field]')];
+        if (fields.length !== 3) return false;
+        const mode = root.querySelector('[data-optimization-field="modeId"]');
+        mode.value = 'coding';
+        mode.dispatchEvent(new Event('change', { bubbles: true }));
+        for (let i = 0; i < 30; i++) {
+          const { promptcraft_settings: s } = await chrome.storage.local.get('promptcraft_settings');
+          if (s.modeId === 'coding') break;
+          await new Promise(r => setTimeout(r, 50));
+        }
+        const { promptcraft_settings: saved } = await chrome.storage.local.get('promptcraft_settings');
+        mode.value = 'general';
+        mode.dispatchEvent(new Event('change', { bubbles: true }));
+        await new Promise(r => setTimeout(r, 300));
+        root.open = false;
+        return saved.modeId === 'coding';
+      })()`
+    });
+    if (!popupAdvanced.result.value) throw new Error('Popup optimization controls failed to persist.');
+    console.log('✓ Popup optimization controls persisted');
+    const restoredProvider = await popupClient.send('Runtime.evaluate', {
+      awaitPromise: true, returnByValue: true,
+      expression: `(async () => {
+        const { promptcraft_history: previous = [] } = await chrome.storage.local.get('promptcraft_history');
+        const selected = document.querySelector('#engine-slot .pc-select').dataset.value;
+        const other = selected === 'openai' ? 'anthropic' : 'openai';
+        try {
+          await chrome.storage.local.set({ promptcraft_history: [{ id: 'fixture-restore', engine: other, original: 'Synthetic history input', optimized: 'Synthetic restored output', framework: 'rtf', timestamp: Date.now() }] });
+          document.getElementById('history-toggle-btn').click();
+          for (let i = 0; i < 40 && !document.querySelector('.pc-history__item'); i++) await new Promise(r => setTimeout(r, 50));
+          const row = [...document.querySelectorAll('.pc-history__item')].find(el => el.textContent.includes('Synthetic history input'));
+          if (!row) return false;
+          row.click();
+          const compare = document.querySelector('.pc-result-tabs__item[data-tab="compare"]');
+          if (!compare) return false;
+          compare.click();
+          const pane = document.querySelector('.pc-result-tab[data-tab="compare"]');
+          const box = document.querySelector('.pc-output__box');
+          const correct = !pane.hidden && box.hidden &&
+            pane.querySelector('.pc-diff__line--del')?.textContent === 'Synthetic history input' &&
+            pane.querySelector('.pc-diff__line--add')?.textContent === 'Synthetic restored output';
+          document.querySelector('.pc-result-tabs__item[data-tab="optimized"]').click();
+          return correct && pane.hidden && !box.hidden &&
+            document.querySelector('#engine-slot .pc-select').dataset.value === selected &&
+            document.getElementById('result-text').textContent === 'Synthetic restored output';
+        } finally {
+          await chrome.storage.local.set({ promptcraft_history: previous });
+          document.getElementById('clear-draft-btn').click();
+          await new Promise(r => setTimeout(r, 200));
+        }
+      })()`
+    });
+    if (!restoredProvider.result.value) throw new Error('Restoring history silently changed provider or failed to restore content.');
+    console.log('✓ History restoration retains the selected provider and Compare shows the original and result');
     popupClient.close();
 
     // 5. Test Options Page
@@ -1106,7 +1165,9 @@ async function runTests() {
         const gemPreset = document.querySelector('#gemini-model-slot .pc-select');
         gemPreset.querySelector('.pc-select__trigger').click();
         await wait(60);
-        gemPreset.querySelector('.pc-select__option[data-value="gemini-2.5-pro"]')?.click();
+        const currentGeminiPreset = gemPreset.querySelector('.pc-select__option[data-value="gemini-3.6-flash"]');
+        if (!currentGeminiPreset) throw new Error('Current Gemini preset is missing');
+        currentGeminiPreset.click();
         await wait(60);
 
         // OpenRouter filter test (does not mutate selection)
@@ -1161,7 +1222,7 @@ async function runTests() {
       sf.customPrompt !== 'Always enforce clean architecture and unit tests.' ||
       !sf.cloudFallbackSavedFalse ||
       !sf.maxHistorySaved100 ||
-      sf.geminiModelSaved !== 'gemini-2.5-pro'
+      sf.geminiModelSaved !== 'gemini-3.6-flash'
     ) {
       throw new Error(`Options save/dirty/presets/clamping failed: ${JSON.stringify(sf)}`);
     }
@@ -1323,14 +1384,8 @@ async function runTests() {
       expression: `
         (async () => {
           document.getElementById('add-framework-btn').click();
-          // Icon is a design-system select now, not a free-text glyph field.
-          const iconTrigger = document.querySelector('#fw-icon-slot .pc-select__trigger');
-          if (iconTrigger) {
-            iconTrigger.click();
-            await new Promise(r => setTimeout(r, 80));
-            const opt = document.querySelector('#fw-icon-slot .pc-select__option[data-value="shield"]');
-            if (opt) opt.click();
-          }
+          document.getElementById('fw-icon-trigger').click();
+          document.querySelector('#fw-icon-grid [data-value="shield"]').click();
           document.getElementById('fw-name').value = 'Security Auditor';
           document.getElementById('fw-tagline').value = 'Performs strict threat modeling and vulnerability checks';
           document.getElementById('fw-system-prompt').value = 'You are a Chief Information Security Officer. Perform thorough threat modeling.';
@@ -1355,7 +1410,37 @@ async function runTests() {
       `,
       returnByValue: true
     });
+    if (!customFwCheck.result.value?.found || customFwCheck.result.value.icon !== 'shield') throw new Error('Stroke icon did not persist');
     console.log('✓ Custom Optimizer Framework Created & Persisted:', customFwCheck.result.value);
+    const emojiCheck = await optionsClient.send('Runtime.evaluate', {
+      awaitPromise: true, returnByValue: true,
+      expression: `(async () => {
+        const id = ${JSON.stringify(customFwCheck.result.value.id)};
+        const edit = () => document.querySelector('[data-action="edit"][data-id="' + CSS.escape(id) + '"]').click();
+        edit();
+        document.getElementById('fw-icon-trigger').click();
+        const input = document.getElementById('fw-emoji');
+        input.value = '🚀🚀';
+        input.dispatchEvent(new Event('input', { bubbles: true }));
+        document.getElementById('save-framework-btn').click();
+        if (input.getAttribute('aria-invalid') !== 'true' || document.getElementById('framework-modal-backdrop').hidden) return false;
+        input.value = '👩🏽‍💻';
+        input.dispatchEvent(new Event('input', { bubbles: true }));
+        document.getElementById('save-framework-btn').click();
+        for (let i = 0; i < 40; i++) {
+          const { promptcraft_frameworks: list } = await chrome.storage.local.get('promptcraft_frameworks');
+          if (list.find(f => f.id === id)?.icon === '👩🏽‍💻' && document.getElementById('framework-modal-backdrop').hidden) break;
+          await new Promise(r => setTimeout(r, 50));
+        }
+        await new Promise(r => setTimeout(r, 250));
+        edit();
+        const correct = document.querySelector('#fw-icon-glyph .pc-emoji')?.textContent === '👩🏽‍💻';
+        document.getElementById('cancel-framework-btn').click();
+        return correct;
+      })`
+    });
+    if (!emojiCheck.result.value) throw new Error('Custom emoji validation or persistence failed.');
+    console.log('✓ Framework emoji validation and reopen persistence verified');
 
     // Library: the prompt saved from the popup is listed; add, filter, search, edit, refuse empty, delete.
     console.log('→ Testing the saved-prompt Library in Options...');
@@ -1523,6 +1608,59 @@ async function runTests() {
     }
     console.log('✓ Options quick-repair Step 1 toggle persistence verified');
 
+    const optionsAdvanced = await optionsClient.send('Runtime.evaluate', {
+      awaitPromise: true, returnByValue: true, expression: `(async () => {
+        const root = document.querySelector('.pc-advanced');
+        if (!root) return false;
+        root.open = true;
+        const target = root.querySelector('[data-optimization-field="preferredTarget"]');
+        const intensity = root.querySelector('[data-optimization-field="optimizationIntensity"]');
+        const choose = (control, value) => { control.value = value; control.dispatchEvent(new Event('change', { bubbles: true })); };
+        choose(target, 'claude');
+        choose(intensity, 'light');
+        document.getElementById('save-btn').click();
+        await new Promise(r => setTimeout(r, 350));
+        const { promptcraft_settings: saved } = await chrome.storage.local.get('promptcraft_settings');
+        choose(target, '');
+        choose(intensity, 'balanced');
+        document.getElementById('save-btn').click();
+        await new Promise(r => setTimeout(r, 350));
+        root.open = false;
+        return saved.preferredTarget === 'claude' && saved.optimizationIntensity === 'light';
+      })()`
+    });
+    if (!optionsAdvanced.result.value) throw new Error('Options optimization controls failed to persist.');
+    console.log('✓ Options optimization controls persisted');
+    const partialImport = await optionsClient.send('Runtime.evaluate', {
+      awaitPromise: true, returnByValue: true,
+      expression: `(async () => {
+        const { promptcraft_library: previous = [] } = await chrome.storage.local.get('promptcraft_library');
+        const fixture = Array.from({ length: 499 }, (_, i) => ({ id: 'capacity-' + i, title: 'Capacity ' + i, text: 'Synthetic fixture ' + i, labels: [], createdAt: Date.now(), updatedAt: Date.now() }));
+        try {
+          await chrome.storage.local.set({ promptcraft_library: fixture });
+          const input = document.getElementById('import-library-file');
+          const data = new DataTransfer();
+          data.items.add(new File([JSON.stringify([{ title: 'Last slot', text: 'Imported before limit' }, { title: 'Over limit', text: 'Must not save' }])], 'capacity.json', { type: 'application/json' }));
+          input.files = data.files;
+          input.dispatchEvent(new Event('change', { bubbles: true }));
+          let summary = '';
+          for (let i = 0; i < 80; i++) {
+            summary = document.getElementById('toast').textContent;
+            if (summary.includes('Stopped:')) break;
+            await new Promise(r => setTimeout(r, 50));
+          }
+          const { promptcraft_library: saved } = await chrome.storage.local.get('promptcraft_library');
+          return saved.length === 500 && saved.some(x => x.title === 'Last slot') &&
+            !saved.some(x => x.title === 'Over limit') && summary.includes('Imported 1 prompt') && summary.includes('500') &&
+            document.body.textContent.includes('Last slot');
+        } finally {
+          await chrome.storage.local.set({ promptcraft_library: previous });
+          await new Promise(r => setTimeout(r, 150));
+        }
+      })()`
+    });
+    if (!partialImport.result.value) throw new Error('Partial library import lost a successful entry or reported incorrect capacity.');
+    console.log('✓ Partial library import preserves and displays successful entries at capacity');
     // 6. Test Content Script & Floating In-Page Widget
     console.log('\n[6/6] Testing Content Script & In-Page Floating Widget on Mock Chat Interface...');
     const http = require('http');
@@ -1564,6 +1702,34 @@ async function runTests() {
             }
           };
 
+          if (userMsg.includes('<brief>') || userMsg.includes('<draft>')) {
+            emailRequests++;
+            const compose = userMsg.includes('<brief>');
+            const revise = userMsg.includes('<requested_change>');
+            const valid = userMsg.includes('Lead with the answer.') &&
+              userMsg.includes('Thanks for checking in.') && !userMsg.includes('Do not include this sample.') &&
+              !userMsg.includes('Quoted text') && !userMsg.includes('gmail_signature') &&
+              (compose ? userMsg.includes('Request the agenda') && !userMsg.includes('<incoming_email>') :
+                userMsg.includes('Ask for an agenda.') && userMsg.includes('Can we meet Thursday?')) &&
+              (!revise || userMsg.includes('Make it noticeably shorter'));
+            if (!valid) {
+              res.writeHead(400, { 'Content-Type': 'application/json' });
+              res.end(JSON.stringify({ error: { message: 'Unexpected advanced email fields' } }));
+              return;
+            }
+            respondJson(compose ? 'Subject: Meeting agenda\n\nPlease send the meeting agenda.' :
+              revise ? 'Please send the agenda.' : 'Could you please send the agenda?');
+            return;
+          }
+          if (userMsg.includes('<conversation>')) {
+            if (userMsg.includes('<writing_sample>') || userMsg.includes('<style_instructions>') || userMsg.includes('<draft>')) {
+              res.writeHead(400, { 'Content-Type': 'application/json' });
+              res.end(JSON.stringify({ error: { message: 'Summary must not send style or draft' } }));
+              return;
+            }
+            respondJson('Key points\n- Meet Thursday\nAsked of you\n- Confirm\nDates and deadlines\n- Thursday');
+            return;
+          }
           if (userMsg.includes('<incoming_email>')) {
             emailRequests++;
             if (!userMsg.includes('Can we meet Thursday?') || !userMsg.includes('Lead with the answer.') ||
@@ -1795,13 +1961,71 @@ async function runTests() {
       });
       console.log(`✓ PromptOptimizer Shadow DOM Injected into Chat Page: ${hostCheck.result.value}`);
 
-      // Helper to evaluate in isolated world
-      const evalInIsolated = (expr, awaitPromise = false) => pageClient.send('Runtime.evaluate', {
-        expression: expr,
-        contextId: isolatedContextId || undefined,
-        returnByValue: true,
-        awaitPromise
+      // Test-only CDP bridge: set up synthetic settings in the trusted Options
+      // page, not in the content script. No production message bypass is added.
+      await pageClient.send('Runtime.addBinding', { name: '__fixtureStorageRequest' });
+      pageClient.onEvent(evt => {
+        if (evt.method !== 'Runtime.bindingCalled' || evt.params.name !== '__fixtureStorageRequest' ||
+            evt.params.executionContextId !== isolatedContextId) return;
+        const contextId = evt.params.executionContextId;
+        (async () => {
+          const request = JSON.parse(evt.params.payload);
+          try {
+            if (!['get', 'set'].includes(request.operation)) throw new Error('Unknown fixture operation');
+            const response = await optionsClient.send('Runtime.evaluate', {
+              expression: `chrome.storage.local[${JSON.stringify(request.operation)}](${JSON.stringify(request.value)})`,
+              awaitPromise: true, returnByValue: true
+            });
+            if (response.exceptionDetails) throw new Error('Trusted fixture storage operation failed');
+            await pageClient.send('Runtime.evaluate', { contextId,
+              expression: `globalThis.__fixtureStorageResolve(${request.id}, true, ${JSON.stringify(response.result.value ?? null)})` });
+          } catch (error) {
+            await pageClient.send('Runtime.evaluate', { contextId,
+              expression: `globalThis.__fixtureStorageResolve(${request.id}, false, ${JSON.stringify(String(error))})` });
+          }
+        })().catch(error => console.error('Fixture storage bridge failed:', error));
       });
+      const initializedFixtureContexts = new Set();
+      const evalInIsolated = async (expr, awaitPromise = false) => {
+        const contextId = isolatedContextId || undefined;
+        if (contextId && !initializedFixtureContexts.has(contextId)) {
+          const setup = await pageClient.send('Runtime.evaluate', { contextId, expression: `(() => {
+            let id = 0;
+            const pending = new Map();
+            const request = (operation, value) => new Promise((resolve, reject) => {
+              const key = ++id;
+              pending.set(key, { resolve, reject });
+              globalThis.__fixtureStorageRequest(JSON.stringify({ id: key, operation, value }));
+            });
+            globalThis.__fixtureStorageResolve = (key, ok, value) => {
+              const call = pending.get(key);
+              pending.delete(key);
+              if (call) (ok ? call.resolve : call.reject)(value);
+            };
+            globalThis.__fixtureStorageGet = (value, cb) => {
+              const result = request('get', value);
+              if (cb) result.then(cb);
+              return result;
+            };
+            globalThis.__fixtureStorageSet = value => request('set', value);
+            return true;
+          })()` });
+          if (setup.exceptionDetails) throw new Error('Cannot initialize trusted fixture storage bridge');
+          initializedFixtureContexts.add(contextId);
+        }
+        return pageClient.send('Runtime.evaluate', { expression: expr, contextId, returnByValue: true, awaitPromise });
+      };
+      const isolation = await evalInIsolated(`(async () => {
+        const safe = await chrome.runtime.sendMessage({ type: 'READ_STATE', keys: ['settings'] });
+        let directBlocked = false;
+        try { await chrome.storage.local.get('promptcraft_settings'); }
+        catch { directBlocked = true; }
+        return { directBlocked, safe: safe.success && !Object.keys(safe.state.settings).some(key => /apiKey/i.test(key)) };
+      })()`, true);
+      if (!isolation.result.value?.directBlocked || !isolation.result.value?.safe) {
+        throw new Error('Content script could access trusted storage or received credential fields.');
+      }
+      console.log('✓ Content-script direct storage access blocked; UI settings relay contains no API keys');
 
       // Helper to open the in-page modal via the service worker command route
       const openModalViaSwCommand = async (urlFragment) => {
@@ -1989,7 +2213,95 @@ async function runTests() {
       }
       await pageClient.send('Emulation.setDeviceMetricsOverride', { width: 1280, height: 900, deviceScaleFactor: 1, mobile: false });
       console.log('✓ In-page engine picker shows all engines at 900px and 560px tall');
+      // A long menu in the real shadow-root container exercises native scroll
+      // events without changing the shipped options or weakening the existing
+      // all-engines-visible acceptance checks.
+      await pageClient.send('Page.bringToFront');
+      await sleep(350);
+      const menuSetup = await evalInIsolated(`(async () => {
+        const root = document.getElementById('promptcraft-root-host').shadowRoot;
+        const slot = root.querySelector('#pc-engine-slot');
+        const trigger = slot.querySelector('.pc-select__trigger');
+        const menu = slot.querySelector('.pc-select__menu');
+        if (menu.classList.contains('is-open')) trigger.click();
+        trigger.scrollIntoView({ block: 'nearest' });
+        for (let i = 0; i < 40; i++) {
+          const filler = document.createElement('div');
+          filler.className = 'fixture-scroll-row';
+          filler.style.height = '32px';
+          filler.textContent = 'Synthetic scroll row ' + i;
+          menu.append(filler);
+        }
+        await new Promise(r => setTimeout(r, 150));
+        trigger.click();
+        await new Promise(r => setTimeout(r, 350));
+        menu.scrollTop = 0;
+        await new Promise(r => setTimeout(r, 150));
+        const rect = menu.getBoundingClientRect();
+        const x = Math.round(rect.left + rect.width / 2);
+        let y = null;
+        for (let candidate = Math.max(1, Math.ceil(rect.top + 8)); candidate < Math.min(innerHeight - 1, rect.bottom - 8); candidate += 8) {
+          const hit = root.elementFromPoint(x, candidate);
+          if (hit && menu.contains(hit)) { y = candidate; break; }
+        }
+        const wheel = { count: 0, trusted: false };
+        menu.addEventListener('wheel', event => { wheel.count++; wheel.trusted ||= event.isTrusted; }, { passive: true });
+        menu.__fixtureWheel = wheel;
+        return { x, y, scrollable: menu.scrollHeight > menu.clientHeight, initial: menu.scrollTop,
+          bounds: { top: rect.top, bottom: rect.bottom, left: rect.left, right: rect.right },
+          client: menu.clientHeight, total: menu.scrollHeight };
+      })()`, true);
+      const setup = menuSetup.result.value;
+      if (!setup?.scrollable || setup.y == null || setup.initial !== 0) throw new Error('Dropdown scroll fixture is not hit-testable: ' + JSON.stringify(setup));
+      await pageClient.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: setup.x, y: setup.y });
+      await pageClient.send('Input.dispatchMouseEvent', { type: 'mouseWheel', x: setup.x, y: setup.y, deltaX: 0, deltaY: 180 });
+      await sleep(400);
+      const scrollCheck = await evalInIsolated(`(async () => {
+        const root = document.getElementById('promptcraft-root-host').shadowRoot;
+        const slot = root.querySelector('#pc-engine-slot');
+        const menu = slot.querySelector('.pc-select__menu');
+        const before = menu.scrollTop;
+        const wheel = menu.__fixtureWheel;
+        menu.dispatchEvent(new Event('scroll'));
+        window.dispatchEvent(new Event('resize'));
+        await new Promise(r => setTimeout(r, 200));
+        const after = menu.scrollTop;
+        const open = menu.classList.contains('is-open');
+        menu.querySelectorAll('.fixture-scroll-row').forEach(el => el.remove());
+        slot.querySelector('.pc-select__trigger').dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+        return { before, after, wheel, open, closed: !menu.classList.contains('is-open') };
+      })()`, true);
+      const dropdownScrollResult = scrollCheck.result.value;
+      if (!dropdownScrollResult || !dropdownScrollResult.wheel?.trusted || dropdownScrollResult.before <= 0 ||
+          dropdownScrollResult.after !== dropdownScrollResult.before || !dropdownScrollResult.open ||
+          !dropdownScrollResult.closed) throw new Error('Dropdown wheel position or Escape regression: ' + JSON.stringify({setup, result: dropdownScrollResult}));
+      console.log('✓ Shadow-root dropdown retains wheel position and closes on Escape');
 
+      const pageAdvanced = await evalInIsolated(`(async () => {
+        const root = document.getElementById('promptcraft-root-host').shadowRoot;
+        const details = root.querySelector('.pc-advanced');
+        if (!details) return false;
+        details.open = true;
+        const field = details.querySelector('[data-optimization-field="preferredTarget"]');
+        const choose = value => { field.value = value; field.dispatchEvent(new Event('change', { bubbles: true })); };
+        choose('claude');
+        let ok = false;
+        for (let i = 0; i < 40; i++) {
+          const safe = await chrome.runtime.sendMessage({ type: 'READ_STATE', keys: ['settings'] });
+          if (safe.state?.settings?.preferredTarget === 'claude' && root.querySelector('#pc-target-badge')?.textContent.includes('Claude')) { ok = true; break; }
+          await new Promise(r => setTimeout(r, 50));
+        }
+        choose('');
+        for (let i = 0; i < 40; i++) {
+          const safe = await chrome.runtime.sendMessage({ type: 'READ_STATE', keys: ['settings'] });
+          if (safe.state?.settings?.preferredTarget === '') break;
+          await new Promise(r => setTimeout(r, 50));
+        }
+        details.open = false;
+        return ok;
+      })()`, true);
+      if (!pageAdvanced.result.value) throw new Error('In-page target did not persist or update the badge.');
+      console.log('✓ In-page optimization target persisted through the key-free worker');
       console.log('→ Checking Ask me first, page context and saved prompts in the in-page panel...');
       const ipAssist = (await evalInIsolated(`(async () => {
         const wait = ms => new Promise(r => setTimeout(r, ms));
@@ -2007,10 +2319,10 @@ async function runTests() {
         const toggle = $('#pc-context-toggle');
         toggle.click();
         await wait(500);
-        out.contextSaved = (await chrome.storage.local.get('promptcraft_settings')).promptcraft_settings.includePageContext;
+        out.contextSaved = (await __fixtureStorageGet('promptcraft_settings')).promptcraft_settings.includePageContext;
         toggle.click();
         await wait(500);
-        out.contextCleared = (await chrome.storage.local.get('promptcraft_settings')).promptcraft_settings.includePageContext;
+        out.contextCleared = (await __fixtureStorageGet('promptcraft_settings')).promptcraft_settings.includePageContext;
 
         $('#pc-library-btn').click();
         const items = await until(() => root.querySelectorAll('.pc-libpick__item').length && root.querySelectorAll('.pc-libpick__item'));
@@ -2084,7 +2396,7 @@ async function runTests() {
       }
       const persistedInPage = await evalInIsolated(`
         new Promise(r => setTimeout(() =>
-          chrome.storage.local.get('promptcraft_settings', x => r(x.promptcraft_settings.theme)), 400))
+          __fixtureStorageGet('promptcraft_settings', x => r(x.promptcraft_settings.theme)), 400))
       `, true);
       if (persistedInPage.result.value !== 'manuscript') {
         throw new Error('In-page design pick was not persisted through the worker: ' + persistedInPage.result.value);
@@ -2225,7 +2537,7 @@ async function runTests() {
           form.requestSubmit();
           await wait(700);
           const stored = await new Promise(r =>
-            chrome.storage.local.get('promptcraft_library', x => r(x.promptcraft_library || [])));
+            __fixtureStorageGet('promptcraft_library', x => r(x.promptcraft_library || [])));
           return {
             chips,
             closed: form.hidden,
@@ -2316,8 +2628,8 @@ async function runTests() {
       const quickStarRes = await evalInIsolated(`(async () => {
         const wait = ms => new Promise(r => setTimeout(r, ms));
         const until = async (fn, ms = 8000) => { const t = Date.now(); while (Date.now() - t < ms) { const v = fn(); if (v) return v; await wait(100); } return null; };
-        const stored = await chrome.storage.local.get('promptcraft_settings');
-        await chrome.storage.local.set({
+        const stored = await __fixtureStorageGet('promptcraft_settings');
+        await __fixtureStorageSet({
           promptcraft_settings: { ...stored.promptcraft_settings, preferredEngine: 'offline', preferredFramework: 'rtf' }
         });
 
@@ -2439,9 +2751,9 @@ async function runTests() {
       const geminiRes = await evalInIsolated(`(async () => {
         const wait = ms => new Promise(r => setTimeout(r, ms));
         const until = async (fn, ms = 8000) => { const t = Date.now(); while (Date.now() - t < ms) { const v = fn(); if (v) return v; await wait(50); } return null; };
-        const stored = await chrome.storage.local.get('promptcraft_settings');
+        const stored = await __fixtureStorageGet('promptcraft_settings');
         const baseSettings = stored.promptcraft_settings || {};
-        await chrome.storage.local.set({
+        await __fixtureStorageSet({
           promptcraft_settings: {
             ...baseSettings,
             preferredEngine: 'omniroute',
@@ -2582,9 +2894,9 @@ async function runTests() {
       const twoStageRes = await evalInIsolated(`(async () => {
         const wait = ms => new Promise(r => setTimeout(r, ms));
         const until = async (fn, ms = 8000) => { const t = Date.now(); while (Date.now() - t < ms) { const v = fn(); if (v) return v; await wait(40); } return null; };
-        const stored = await chrome.storage.local.get('promptcraft_settings');
+        const stored = await __fixtureStorageGet('promptcraft_settings');
         const baseSettings = stored.promptcraft_settings || {};
-        await chrome.storage.local.set({
+        await __fixtureStorageSet({
           promptcraft_settings: {
             ...baseSettings,
             preferredEngine: 'omniroute',
@@ -2672,7 +2984,7 @@ async function runTests() {
         const step1CancelVal = ta.value;
 
         // 5. Mid-flight composer edit snapshot guard aborts Step 2 overwrite
-        await chrome.storage.local.set({
+        await __fixtureStorageSet({
           promptcraft_settings: { ...baseSettings, preferredEngine: 'omniroute', omnirouteEnabled: true, omnirouteBaseUrl: '${fixtureUrl('127.0.0.1', '/v1')}', quickRepairEnabled: false, enableFloatingWidget: true }
         });
         await wait(120);
@@ -2686,7 +2998,7 @@ async function runTests() {
         const snapshotPreservedValue = ta.value;
 
         // 6. > 8000 char refusal + Clear-composer auto-reset
-        await chrome.storage.local.set({
+        await __fixtureStorageSet({
           promptcraft_settings: { ...baseSettings, preferredEngine: 'omniroute', omnirouteEnabled: true, omnirouteBaseUrl: '${fixtureUrl('127.0.0.1', '/v1')}', quickRepairEnabled: true, enableFloatingWidget: true }
         });
         await wait(120);
@@ -2707,7 +3019,7 @@ async function runTests() {
         const clearedIdle = await until(() => star.dataset.state === 'idle' && !star.classList.contains('is-revert'));
 
         // Restore clean offline settings
-        await chrome.storage.local.set({
+        await __fixtureStorageSet({
           promptcraft_settings: { ...baseSettings, preferredEngine: 'offline', preferredFramework: 'rtf', quickRepairEnabled: true }
         });
 
@@ -2934,6 +3246,53 @@ async function runTests() {
       const replyUrl = `chrome-extension://${extensionId}/options/email-reply.html`;
       await replyClient.send('Page.navigate', { url: replyUrl });
       await sleep(700);
+      // Seed a legacy profile from an earlier installed version. Migration
+      // must preserve it and remove the old copy only after a confirmed write.
+      await evaluateReply(`(async () => {
+        await chrome.storage.local.remove('promptoptimizer.emailStyle.v1');
+        localStorage.setItem('promptoptimizer.emailStyle.v1', JSON.stringify({ instructions: 'Legacy synthetic style', samples: [] }));
+      })()`);
+      await replyClient.send('Page.reload');
+      await sleep(700);
+      const migratedStyle = await evaluateReply(`(async () => {
+        for (let i = 0; i < 50 && document.getElementById('save-style').disabled; i++) await new Promise(r => setTimeout(r, 50));
+        const key = 'promptoptimizer.emailStyle.v1';
+        const saved = (await chrome.storage.local.get(key))[key];
+        return saved?.instructions === 'Legacy synthetic style' &&
+          document.getElementById('style-instructions').value === 'Legacy synthetic style' &&
+          localStorage.getItem(key) === null;
+      })()`);
+      if (!migratedStyle) throw new Error('Legacy email style migration did not preserve profile.');
+      console.log('✓ Legacy email style migrated to trusted storage');
+      await evaluateReply(`localStorage.setItem('promptoptimizer.emailStyle.v1', JSON.stringify({instructions:'Conflicting legacy backup',samples:[]}))`);
+      await replyClient.send('Page.reload');
+      await sleep(700);
+      const conflictPreserved = await evaluateReply(`(async () => {
+        for (let i=0;i<50 && document.getElementById('save-style').disabled;i++) await new Promise(r=>setTimeout(r,50));
+        const key = 'promptoptimizer.emailStyle.v1';
+        const stored = (await chrome.storage.local.get(key))[key];
+        const legacy = JSON.parse(localStorage.getItem(key) || 'null');
+        const correct = stored?.instructions === 'Legacy synthetic style' &&
+          document.getElementById('style-instructions').value === 'Legacy synthetic style' &&
+          legacy?.instructions === 'Conflicting legacy backup';
+        localStorage.removeItem(key); // remove only the synthetic test backup
+        return correct;
+      })()`);
+      if (!conflictPreserved) throw new Error('Canonical profile or conflicting legacy backup was lost.');
+      console.log('✓ Canonical writing style wins while conflicting legacy backup is retained');
+      await replyClient.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 1, mobile: false });
+      await sleep(250);
+      const emailLayout = await evaluateReply(`(() => {
+        const header = document.querySelector('.reply-appbar');
+        const img = document.querySelector('.pc-lockup__logo');
+        return !!header && img?.complete && img.naturalWidth > 0 &&
+          document.querySelector('.pc-lockup__word')?.textContent === 'yourlegalaid' &&
+          document.querySelector('#incoming-email').classList.contains('pc-textarea') &&
+          document.documentElement.scrollWidth <= innerWidth+1;
+      })()`);
+      await replyClient.send('Emulation.clearDeviceMetricsOverride');
+      if (!emailLayout) throw new Error('Email workspace brand or narrow layout regression.');
+      console.log('✓ Email workspace branding and narrow layout verified');
       const uploaded = await evaluateReply(`(async () => {
         const files = document.getElementById('sample-files');
         const upload = new DataTransfer();
@@ -2949,9 +3308,11 @@ async function runTests() {
         samples[1].click();
         document.getElementById('style-instructions').value = 'Lead with the answer.';
         document.getElementById('save-style').click();
+        for (let i = 0; i < 50 && document.getElementById('save-style').disabled; i++) await new Promise(r => setTimeout(r, 50));
         return document.getElementById('style-status').textContent.includes('saved');
       })()`);
       if (!uploaded) throw new Error('Email writing style upload or save failed.');
+      await evaluateReply(`localStorage.setItem('promptoptimizer.emailStyle.v1', JSON.stringify({ instructions: 'Stale legacy data', samples: [] }))`);
       await replyClient.send('Page.reload');
       await sleep(700);
       const emailApproval = await evaluateReply(`(async () => {
@@ -2981,7 +3342,8 @@ async function runTests() {
         const copy = document.getElementById('copy-reply');
         for (let i = 0; i < 30 && copy.disabled; i++) await new Promise(resolve => setTimeout(resolve, 50));
         const { promptcraft_history: history = [] } = await chrome.storage.local.get('promptcraft_history');
-        const storedStyle = localStorage.getItem('promptoptimizer.emailStyle.v1');
+        const key = 'promptoptimizer.emailStyle.v1';
+        const storedStyle = JSON.stringify((await chrome.storage.local.get(key))[key] || {});
         const savedEmail = JSON.stringify(history).includes('Can we meet Thursday?') ||
           storedStyle.includes('Can we meet Thursday?') || storedStyle.includes(draft.value);
         return { text: draft.value, editable: !draft.readOnly, canCopy: !copy.disabled, savedEmail };
@@ -3129,6 +3491,140 @@ async function runTests() {
       if (pendingMockTimers.size) throw new Error('The Gmail provider request continued after the incoming message changed.');
       console.log('✓ Gmail edits dismiss stale approval and cancellation stops an in-flight provider request');
       console.log('✓ Gmail message changes cancel in-flight drafts and preserve the user reply');
+      await setIncomingText('Can we meet Thursday?');
+      await setGmailDraft(originalGmailDraft);
+      await clickGmail('.gmail-reply__row:first-child .gmail-reply__button:nth-child(4)');
+      await clickGmail('.pc-secret-notice:not([hidden]) [data-act="send"]');
+      const summaryCheck = await gmail.send('Runtime.evaluate', {
+        expression: `(async () => {
+          const ui = document.querySelector('[data-promptoptimizer-gmail]').shadowRoot;
+          for (let i = 0; i < 50; i++) {
+            const panel = ui.querySelector('.gmail-reply__panel');
+            if (panel && !panel.hidden) return panel.textContent.includes('Meet Thursday') &&
+              document.querySelector('[g_editable]').innerHTML === ${JSON.stringify(originalGmailDraft)};
+            await new Promise(resolve => setTimeout(resolve, 80));
+          }
+          return false;
+        })()`, awaitPromise: true, returnByValue: true
+      });
+      if (!summaryCheck.result.value) throw new Error('Gmail summary did not preserve the reply.');
+      console.log('✓ Gmail summary requested approval and left the reply unchanged');
+      const readGmail = async (condition) => (await gmail.send('Runtime.evaluate', {
+        expression: `(async () => {
+          for (let i = 0; i < 60; i++) {
+            const editor = document.querySelector('[g_editable]');
+            const ui = document.querySelector('[data-promptoptimizer-gmail]')?.shadowRoot;
+            if (editor && ui && (${condition})) return true;
+            await new Promise(r => setTimeout(r, 80));
+          }
+          return false;
+        })()`, awaitPromise: true, returnByValue: true
+      })).result.value;
+      const checkBody = async text => {
+        if (!await readGmail(`editor.innerText.includes(${JSON.stringify(text)}) &&
+            editor.querySelector('.gmail_signature')?.textContent === 'Alex' &&
+            editor.querySelector('.gmail_quote')?.textContent === 'Quoted text'`)) {
+          throw new Error('Gmail rewrite failed or changed protected blocks: ' + text);
+        }
+      };
+      // Each action must show fresh consent before the mock endpoint sees a request.
+      await setGmailDraft(originalGmailDraft);
+      const beforePolish = emailRequests;
+      await clickGmail('.gmail-reply__row:first-child button:nth-child(2)');
+      await gmailButton('.pc-secret-notice:not([hidden]) [data-act="send"]');
+      if (emailRequests !== beforePolish) throw new Error('Polish dispatched before consent.');
+      await clickGmail('.pc-secret-notice:not([hidden]) [data-act="send"]');
+      await checkBody('Could you please send the agenda?');
+      await clickGmail('.gmail-reply__row:first-child button:last-child');
+      await checkBody('Ask for an agenda.');
+      console.log('✓ Gmail Polish and Undo preserve signature and quoted text');
+      await setGmailDraft(originalGmailDraft);
+      const reviseOpen = await readGmail('ui.querySelector("button[aria-expanded]")?.getAttribute("aria-expanded") === "true"');
+      if (!reviseOpen) await clickGmail('.gmail-reply__row:first-child button:nth-child(3)');
+      const beforeRevise = emailRequests;
+      await clickGmail('.gmail-reply__row[aria-label="Revise the text in the box"] button:first-child');
+      await gmailButton('.pc-secret-notice:not([hidden]) [data-act="send"]');
+      if (emailRequests !== beforeRevise) throw new Error('Revise dispatched before consent.');
+      await clickGmail('.pc-secret-notice:not([hidden]) [data-act="send"]');
+      await checkBody('Please send the agenda.');
+      console.log('✓ Gmail Revise requires consent and preserves protected blocks');
+
+      // Replace the inline editor with a synthetic Compose dialog, retaining the
+      // thread behind it so accidental context inclusion is detectable.
+      await gmail.send('Runtime.evaluate', { expression: `(() => {
+        document.querySelector('[g_editable]').remove();
+        const dialog = document.createElement('section');
+        dialog.setAttribute('role', 'dialog');
+        dialog.innerHTML = '<input name="subjectbox"><div role="textbox" contenteditable="true" g_editable="true">Request the agenda</div>';
+        document.body.append(dialog);
+      })()` });
+      if (!await readGmail('ui.querySelector(".gmail-reply__button")?.textContent.includes("Write email")')) throw new Error('Compose editor not detected.');
+      const beforeCompose = emailRequests;
+      await clickGmail('.gmail-reply__button');
+      await gmailButton('.pc-secret-notice:not([hidden]) [data-act="send"]');
+      await gmail.send('Runtime.evaluate', { expression: `(() => {
+        const subject = document.querySelector('[name=subjectbox]');
+        subject.value = 'My own subject';
+        subject.dispatchEvent(new Event('input', { bubbles: true }));
+      })()` });
+      if (!await readGmail('ui.querySelector(".gmail-reply__status")?.textContent.includes("Your edits were kept") && !ui.querySelector(".pc-secret-notice:not([hidden])") && editor.innerText.includes("Request the agenda")')) throw new Error('Subject edit did not cancel stale approval.');
+      if (emailRequests !== beforeCompose) throw new Error('Compose dispatched after subject edit without consent.');
+      await clickGmail('.gmail-reply__button');
+      await clickGmail('.pc-secret-notice:not([hidden]) [data-act="send"]');
+      if (!await readGmail('editor.innerText.includes("Please send the meeting agenda.") && document.querySelector("[name=subjectbox]").value === "My own subject"')) throw new Error('Compose overwrote the existing subject.');
+      await gmail.send('Runtime.evaluate', { expression: `(() => {
+        const subject = document.querySelector('[name=subjectbox]');
+        subject.value = '';
+        subject.dispatchEvent(new Event('input', { bubbles: true }));
+        const editor = document.querySelector('[g_editable]');
+        editor.innerText = 'Request the agenda';
+        editor.dispatchEvent(new InputEvent('input', { bubbles: true }));
+      })()` });
+      await clickGmail('.gmail-reply__button');
+      await clickGmail('.pc-secret-notice:not([hidden]) [data-act="send"]');
+      if (!await readGmail('editor.innerText.includes("Please send the meeting agenda.") && document.querySelector("[name=subjectbox]").value === "Meeting agenda"')) throw new Error('Compose failed to generate subject and body.');
+      console.log('✓ Gmail Compose cancels stale approval, preserves existing subject, and generates a missing subject');
+      // A popped-out reply has a visible Re: subject with the thread still
+      // open behind it. It must remain a reply and use the actual Gmail theme.
+      await gmail.send('Runtime.evaluate', {expression:`(() => {
+        const editor = document.querySelector('[g_editable]');
+        const subject = document.querySelector('[name=subjectbox]');
+        subject.value = 'Re: Meeting agenda';
+        subject.dispatchEvent(new Event('input',{bubbles:true}));
+        editor.innerHTML = ${JSON.stringify(originalGmailDraft)};
+        editor.style.backgroundColor = 'rgb(255,255,255)';
+        editor.dispatchEvent(new InputEvent('input',{bubbles:true}));
+      })()`});
+      if (!await readGmail('ui.querySelector(".gmail-reply__button")?.textContent.includes("Draft reply") && ui.querySelector(".gmail-reply")?.dataset.theme === "light"')) throw new Error('Popped-out reply or light theme not detected.');
+      const beforePopout = emailRequests;
+      await clickGmail('.gmail-reply__button');
+      await gmailButton('.pc-secret-notice:not([hidden]) [data-act="send"]');
+      if (emailRequests !== beforePopout) throw new Error('Popped-out reply dispatched before approval.');
+      if (!await readGmail('getComputedStyle(ui.querySelector(".gmail-reply__notice")).backgroundColor === "rgb(255, 255, 255)"')) throw new Error('Light Gmail approval lacks its opaque surface.');
+      await clickGmail('.pc-secret-notice:not([hidden]) [data-act="send"]');
+      await checkBody('Thursday works for me. Could you send the agenda?');
+      await gmail.send('Runtime.evaluate', {expression:`document.querySelector('[g_editable]').style.backgroundColor = 'rgb(12,16,24)'`});
+      if (!await readGmail('ui.querySelector(".gmail-reply")?.dataset.theme === "dark"')) throw new Error('Gmail dark theme update failed.');
+      await setGmailDraft(originalGmailDraft);
+      const beforeDarkPopout = emailRequests;
+      await clickGmail('.gmail-reply__button');
+      await gmailButton('.pc-secret-notice:not([hidden]) [data-act="send"]');
+      if (!await readGmail('ui.querySelector(".gmail-reply")?.dataset.theme === "dark" && ui.querySelector(".pc-secret-notice:not([hidden])")?.textContent.includes("visible conversation")')) throw new Error('Dark pop-out approval missing or wrong scope.');
+      await gmail.send('Runtime.evaluate', { expression: `(() => {
+        const subject = document.querySelector('[name=subjectbox]');
+        subject.value = 'Re: Updated agenda';
+        subject.dispatchEvent(new Event('input', { bubbles: true }));
+      })()` });
+      if (!await readGmail('!ui.querySelector(".pc-secret-notice:not([hidden])") && ui.querySelector(".gmail-reply__status")?.textContent.includes("Your edits were kept") && editor.innerText.includes("Ask for an agenda.")')) throw new Error('Pop-out subject change did not cancel consent.');
+      if (emailRequests !== beforeDarkPopout) throw new Error('Stale pop-out request was sent.');
+      await clickGmail('.gmail-reply__button');
+      await gmailButton('.pc-secret-notice:not([hidden]) [data-act="send"]');
+      if (emailRequests !== beforeDarkPopout) throw new Error('Dark pop-out sent before approval.');
+      await clickGmail('.pc-secret-notice:not([hidden]) [data-act="send"]');
+      await checkBody('Thursday works for me. Could you send the agenda?');
+      if (!await readGmail('document.querySelector("[name=subjectbox]").value === "Re: Updated agenda"')) throw new Error('Pop-out reply changed its subject.');
+      console.log('✓ Popped-out Gmail reply requires approval and follows light/dark themes');
+      console.log('✓ Dark pop-out subject edits cancel stale approval and preserve protected text');
       gmail.close();
       optionsClient.close();
       otherClient.close();

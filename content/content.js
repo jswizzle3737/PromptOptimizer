@@ -353,7 +353,7 @@
 
   async function loadModules() {
     try {
-      const [icons, select, themePicker, engines, saveSheet, library, runClient, assist, clarify, scorer, targetProfiles] = await Promise.all([
+      const [icons, select, themePicker, engines, saveSheet, library, runClient, assist, clarify, scorer, targetProfiles, pcoControls] = await Promise.all([
         import(SHARED + 'icons.js'),
         import(SHARED + 'select.js'),
         import(SHARED + 'theme-picker.js'),
@@ -364,9 +364,10 @@
         import(SHARED + 'assist.js'),
         import(SHARED + 'clarify.js'),
         import(SHARED + 'scorer.js'),
-        import(SHARED + 'target-profiles.js')
+        import(SHARED + 'target-profiles.js'),
+        import(SHARED + 'pco-controls.js')
       ]);
-      return { icons, select, themePicker, engines, saveSheet, library, runClient, assist, clarify, scorer, targetProfiles };
+      return { icons, select, themePicker, engines, saveSheet, library, runClient, assist, clarify, scorer, targetProfiles, pcoControls };
     } catch (err) {
       console.warn('[PromptOptimizer] enhanced controls unavailable, falling back:', err);
       return null;
@@ -462,6 +463,7 @@
           <div id="pc-secret-slot"></div>
           <div id="pc-clarify-slot"></div>
 
+          <div id="pc-advanced-slot"></div>
           <div class="pc-modal__controls">
             <div id="pc-engine-slot"></div>
             <div id="pc-variant-slot"></div>
@@ -637,7 +639,10 @@
       { id: 'mistral', name: 'Mistral', hosts: ['chat.mistral.ai'] }
     ];
 
+    let preferredTarget = '';
     function resolveSiteProfile() {
+      const explicit = ds?.targetProfiles?.TARGET_PROFILES?.find(p => p.id === preferredTarget);
+      if (explicit) return explicit;
       if (ds?.targetProfiles?.getTargetProfile) {
         return ds.targetProfiles.getTargetProfile(location.hostname);
       }
@@ -649,7 +654,7 @@
       const profile = resolveSiteProfile();
       if (profile) {
         targetBadge.textContent = `For ${profile.name}`;
-        targetBadge.title = `Recognized ${profile.name} (${location.hostname}) — enhancements are tailored for this AI`;
+        targetBadge.title = preferredTarget ? 'Explicit target: ' + profile.name : `Recognized ${profile.name} (${location.hostname}) — enhancements are tailored for this AI`;
         targetBadge.hidden = false;
       } else {
         targetBadge.hidden = true;
@@ -890,10 +895,32 @@
       variantSlot.appendChild(variantSelect.element);
     }
 
+    const advanced = ds?.pcoControls?.createAdvancedControls({
+      container: $('#pc-advanced-slot'),
+      async onChange(patch) {
+        try {
+          const res = await chrome.runtime.sendMessage({ type: 'SET_OPTIMIZATION', payload: patch });
+          if (!res?.success) throw new Error(res?.error || 'Save failed');
+          applyAdvanced(res.settings);
+        } catch (error) { console.warn('[PromptOptimizer] could not save optimization controls:', error); }
+      }
+    });
+    function applyAdvanced(settings) {
+      advanced?.update(settings);
+      if (Object.hasOwn(settings, 'preferredTarget')) preferredTarget = settings.preferredTarget;
+      refreshPlatformIdentity();
+    }
+
     /* Storage helpers -------------------------------------------------- */
+    async function readPageState(keys) {
+      const res = await chrome.runtime.sendMessage({ type: 'READ_STATE', keys });
+      if (!res?.success) throw new Error(res?.error || 'Could not read extension state.');
+      return { promptcraft_settings: res.state.settings, promptcraft_frameworks: res.state.frameworks,
+        promptcraft_sites: res.state.sites, promptcraft_library: res.state.library };
+    }
     async function getSettings() {
       try {
-        const stored = await chrome.storage.local.get('promptcraft_settings');
+        const stored = await readPageState(['settings']);
         return stored.promptcraft_settings || {};
       } catch {
         return {};
@@ -902,7 +929,7 @@
 
     async function getFrameworksList() {
       try {
-        const stored = await chrome.storage.local.get('promptcraft_frameworks');
+        const stored = await readPageState(['frameworks']);
         if (Array.isArray(stored.promptcraft_frameworks) && stored.promptcraft_frameworks.length) {
           return stored.promptcraft_frameworks;
         }
@@ -931,7 +958,7 @@
         settings = preloaded.settings || {};
       } else {
         try {
-          const stored = await chrome.storage.local.get(['promptcraft_frameworks', 'promptcraft_settings']);
+          const stored = await readPageState(['frameworks', 'settings']);
           if (Array.isArray(stored.promptcraft_frameworks) && stored.promptcraft_frameworks.length) {
             frameworks = stored.promptcraft_frameworks;
           }
@@ -1039,13 +1066,14 @@
 
       let stored = {};
       try {
-        stored = await chrome.storage.local.get(['promptcraft_settings', 'promptcraft_frameworks']);
+        stored = await readPageState(['settings', 'frameworks']);
       } catch {}
       if (!isModalOpen) return;
       const settings = stored.promptcraft_settings || {};
       setTheme(settings.theme || 'dark');
       setEngine(settings.preferredEngine || DEFAULT_ENGINE);
       setVariantCount(settings.variantCount);
+      applyAdvanced(settings);
       contextToggle.checked = Boolean(settings.includePageContext);
       await renderFrameworkTabs({ frameworks: stored.promptcraft_frameworks, settings });
       if (!isModalOpen) return;
@@ -2103,7 +2131,7 @@
     const libraryPicker = ds?.assist && ds?.library
       ? ds.assist.createLibraryPicker({
         idPrefix: 'pc-lib',
-        getEntries: ds.library.getLibrary,
+        getEntries: async () => (await readPageState(['library'])).promptcraft_library || [],
         onClose: () => libraryBtn.setAttribute('aria-pressed', 'false'),
         onUse: (text, entry) => {
           setLibraryOpen(false);
@@ -2926,8 +2954,9 @@
     window.addEventListener('popstate', syncQuickResetWatchers);
     window.addEventListener('hashchange', syncQuickResetWatchers);
 
-    chrome.storage.onChanged.addListener((changes, area) => {
-      if (area !== 'local') return;
+    chrome.runtime.onMessage.addListener(message => {
+      if (message?.type !== 'STATE_CHANGED') return;
+      const changes = message.changes || {};
       if (!builtInSite && changes.promptcraft_sites) {
         const { oldValue = [], newValue = [] } = changes.promptcraft_sites;
         if (oldValue.includes(origin) !== newValue.includes(origin)) setSiteAvailable(newValue.includes(origin));
@@ -2935,6 +2964,7 @@
       if (changes.promptcraft_frameworks || changes.promptcraft_settings) renderFrameworkTabs();
 
       const next = changes.promptcraft_settings?.newValue;
+      if (next) applyAdvanced(next);
       if (next?.theme) setTheme(next.theme);
       if (next?.preferredEngine) {
         setEngine(next.preferredEngine);
@@ -2961,7 +2991,7 @@
     (async () => {
       let stored = {};
       try {
-        stored = await chrome.storage.local.get(['promptcraft_settings', 'promptcraft_frameworks', 'promptcraft_sites']);
+        stored = await readPageState(['settings', 'frameworks', 'sites']);
       } catch {}
       const settings = stored.promptcraft_settings || {};
       widgetEnabled = settings.enableFloatingWidget !== false;
@@ -2970,6 +3000,7 @@
       setTheme(settings.theme || 'dark');
       setEngine(quickEngineCached);
       setVariantCount(settings.variantCount);
+      applyAdvanced(settings);
       contextToggle.checked = Boolean(settings.includePageContext);
       if (settings.preferredFramework) activeFramework = settings.preferredFramework;
       refreshPlatformIdentity();

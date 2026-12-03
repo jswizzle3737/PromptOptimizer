@@ -11,16 +11,73 @@ import {
   setNanoBackend, setNanoJudgeBackend, CancelledError
 } from '../shared/optimizer-engine.js';
 import { nanoBridge, readSavedEmailStyle } from './nano-bridge.js';
-import { GMAIL_ORIGIN } from '../shared/email-draft.js';
+import { GMAIL_ORIGIN, EMAIL_TASKS, EMAIL_STYLE_KEY, normalizeEmailStyle } from '../shared/email-draft.js';
 import { isEngine } from '../shared/engines.js';
 import { detectSecrets } from '../shared/secrets.js';
 import {
-  addHistoryEntry, removeHistoryEntry, clearHistory, saveSettings, getSites, setPendingPrompt, SITES_KEY, migrateTheme
+  addHistoryEntry, removeHistoryEntry, clearHistory, saveSettings, getSettings, getSites, optimizationPatch, setPendingPrompt, SITES_KEY, migrateTheme
 } from '../shared/storage.js';
 import { saveToLibrary, updateLibraryEntry, deleteLibraryEntry, getLibrary, collectLabels } from '../shared/library.js';
 import { saveFrameworks, upsertFramework, deleteFramework, resetFrameworksToDefault } from '../shared/frameworks.js';
 
 const MENU_ID = 'promptcraft-optimize-selection';
+const GMAIL_SCOPES = {
+  reply: 'This sends the visible conversation, your reply notes, style instructions and selected samples.',
+  compose: 'This sends your brief, style instructions and selected samples.',
+  polish: 'This sends your draft, any visible conversation, style instructions and selected samples.',
+  revise: 'This sends your draft, your requested change, any visible conversation, style instructions and selected samples.',
+  summary: 'This sends the visible conversation only.'
+};
+// Chrome's storage boundary is enforced independently of the key-free message relay.
+const storageIsolationReady = (async () => {
+  if (typeof chrome.storage.local.setAccessLevel !== 'function') return false;
+  try {
+    await chrome.storage.local.setAccessLevel({ accessLevel: 'TRUSTED_CONTEXTS' });
+    return true;
+  } catch {
+    console.warn('PromptOptimizer could not restrict local storage to trusted contexts.');
+    return false;
+  }
+})();
+const PUBLIC_SETTINGS = ['theme', 'preferredEngine', 'preferredFramework', 'variantCount',
+  'includePageContext', 'enableFloatingWidget', 'quickRepairEnabled', 'modeId', 'preferredTarget', 'optimizationIntensity'];
+function publicSettings(value) {
+  return Object.fromEntries(PUBLIC_SETTINGS.filter(key => value && Object.hasOwn(value, key) &&
+    ['boolean', 'number', 'string'].includes(typeof value[key])).map(key => [key, value[key]]));
+}
+function isOwnPage(sender, pathname) {
+  try {
+    const url = new URL(sender?.url);
+    const own = new URL(chrome.runtime.getURL(''));
+    return url.protocol === 'chrome-extension:' && url.protocol === own.protocol &&
+      url.host === own.host && (!pathname || url.pathname === pathname);
+  } catch { return false; }
+}
+async function readState(keys) {
+  await storageIsolationReady;
+  const want = new Set(Array.isArray(keys) ? keys : []);
+  const state = {};
+  if (want.has('settings')) state.settings = publicSettings(await getSettings());
+  if (want.has('frameworks')) state.frameworks = (await chrome.storage.local.get('promptcraft_frameworks')).promptcraft_frameworks;
+  if (want.has('sites')) state.sites = await getSites();
+  if (want.has('library')) state.library = await getLibrary();
+  return state;
+}
+chrome.storage.onChanged.addListener(async (changes, area) => {
+  if (area !== 'local') return;
+  const relayed = {};
+  for (const key of ['promptcraft_settings', 'promptcraft_frameworks', SITES_KEY]) {
+    if (!changes[key]) continue;
+    const { oldValue, newValue } = changes[key];
+    relayed[key] = key === 'promptcraft_settings'
+      ? { oldValue: publicSettings(oldValue), newValue: publicSettings(newValue) }
+      : { oldValue, newValue };
+  }
+  if (!Object.keys(relayed).length) return;
+  for (const tab of await chrome.tabs.query({}).catch(() => [])) {
+    if (tab.id != null) chrome.tabs.sendMessage(tab.id, { type: 'STATE_CHANGED', changes: relayed }).catch(() => {});
+  }
+});
 
 // The Prompt API lives in documents, not workers: run Nano (and judge) offscreen.
 if (chrome.offscreen) {
@@ -264,9 +321,12 @@ async function runRequest(payload = {}, sender, io = {}) {
       toOrigin(sender.url) !== GMAIL_ORIGIN || !(await getSites()).includes(GMAIL_ORIGIN))) {
     throw new Error('Enable the reply star on Gmail from the PromptOptimizer toolbar.');
   }
-  if (action === 'draft-email' && sender?.url !== chrome.runtime.getURL('options/email-reply.html')) {
+  if (action === 'draft-email' && !isOwnPage(sender, '/options/email-reply.html')) {
     throw new Error('Open Email replies from the extension to draft a reply.');
   }
+  const task = gmail ? (payload.task ?? 'reply') : 'reply';
+  if (gmail && !EMAIL_TASKS.includes(task)) throw new Error('Unknown email task.');
+  const emailScope = gmail ? GMAIL_SCOPES[task] : email;
   /* The host tunes the rewrite for the target model. Prefer the sender tab's
      own URL (content script) — a popup can only claim a host, the active tab
      is what it actually shows. */
@@ -278,15 +338,16 @@ async function runRequest(payload = {}, sender, io = {}) {
     async beforeSend({ engine: destination, model, origin, fallback, systemPrompt, userMessage }) {
       const secrets = [...new Set([...detectSecrets(systemPrompt), ...detectSecrets(userMessage)])];
       if (!email && !fallback && !secrets.length) return;
-      const approved = await io.requestApproval?.({ engine: destination, model, origin, fallback, secrets, ...(email && { email }) });
+      const approved = await io.requestApproval?.({ engine: destination, model, origin, fallback, secrets, ...(email && { email: emailScope }) });
       if (!approved || io.signal?.aborted) throw new CancelledError();
     }
   };
 
   if (gmail) {
-    const profile = await readSavedEmailStyle(io.signal);
+    const profile = task === 'summary' ? null : await readCanonicalEmailStyle(io.signal);
     const samples = (profile?.samples || []).filter(sample => sample?.selected).map(sample => sample.text);
-    return draftEmailReply({ email: payload.email, notes: payload.notes, instructions: profile?.instructions, samples }, common);
+    return draftEmailReply({ task, email: payload.email, notes: payload.notes, draft: payload.draft,
+      revision: payload.revision, change: payload.change, instructions: profile?.instructions, samples }, common);
   }
   if (email) return draftEmailReply(payload, common);
 
@@ -375,7 +436,7 @@ chrome.runtime.onConnect.addListener(port => {
 /* ---------------------------------------------------------------------- */
 
 /** Messages only extension pages may send, including Options opened as a tab. */
-const PAGE_ONLY = new Set(['ENABLE_SITE', 'DISABLE_SITE', 'WRITE_USER_DATA']);
+const PAGE_ONLY = new Set(['ENABLE_SITE', 'DISABLE_SITE', 'WRITE_USER_DATA', 'READ_EMAIL_STYLE']);
 const PORT_ACTIONS = new Set(['optimize', 'refine', 'clarify', 'repair']);
 
 let writes = Promise.resolve();
@@ -385,7 +446,27 @@ function writeUserData(operation) {
   return result;
 }
 
+// Serialize migration with explicit saves: a delayed legacy read cannot
+// overwrite a newer saved profile. The canonical key wins, even if empty.
+async function readCanonicalEmailStyle(signal) {
+  if (signal?.aborted) throw new CancelledError();
+  const profile = await writeUserData(async () => {
+    const stored = await chrome.storage.local.get(EMAIL_STYLE_KEY);
+    if (Object.hasOwn(stored, EMAIL_STYLE_KEY)) return normalizeEmailStyle(stored[EMAIL_STYLE_KEY]);
+    const legacy = await readSavedEmailStyle(signal);
+    const normalized = normalizeEmailStyle(legacy);
+    if (legacy != null) await chrome.storage.local.set({ [EMAIL_STYLE_KEY]: normalized });
+    return normalized;
+  });
+  if (signal?.aborted) throw new CancelledError();
+  return profile;
+}
 const USER_WRITES = new Map([
+  ['saveEmailStyle', async value => {
+    const profile = normalizeEmailStyle(value);
+    await chrome.storage.local.set({ [EMAIL_STYLE_KEY]: profile });
+    return profile;
+  }],
   ['saveSettings', patch => saveSettings(patch)],
   ['clearHistory', () => clearHistory()],
   ['removeHistoryEntry', id => removeHistoryEntry(id)],
@@ -401,12 +482,19 @@ const USER_WRITES = new Map([
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   (async () => {
     try {
-      if (PAGE_ONLY.has(message.type) && sender.tab && !sender.url?.startsWith(chrome.runtime.getURL(''))) {
+      if (PAGE_ONLY.has(message.type) && !isOwnPage(sender)) {
         throw new Error('Not allowed from a web page.');
       }
 
       switch (message.type) {
+        case 'READ_EMAIL_STYLE': {
+          if (!isOwnPage(sender, '/options/email-reply.html')) throw new Error('Writing style is private to the email workspace.');
+          sendResponse({ success: true, data: await readCanonicalEmailStyle() });
+          break;
+        }
+
         case 'WRITE_USER_DATA': {
+          if (message.operation === 'saveEmailStyle' && !isOwnPage(sender, '/options/email-reply.html')) throw new Error('Writing style is private to the email workspace.');
           const operation = USER_WRITES.get(message.operation);
           if (!operation) throw new Error('Unknown storage operation.');
           const data = await writeUserData(() => operation(message.payload));
@@ -446,6 +534,12 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
           break;
         }
 
+        case 'SET_OPTIMIZATION': {
+          const saved = await writeUserData(() => saveSettings(optimizationPatch(message.payload || {})));
+          sendResponse({ success: true, settings: publicSettings(saved) });
+          break;
+        }
+
         case 'SET_ENGINE': {
           // The in-page panel's engine picker, persisted so the choice holds
           // everywhere (popup, panel, other pages). Rejected unless it is a
@@ -475,6 +569,10 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
           sendResponse({ success: true, id: entry.id });
           break;
         }
+
+        case 'READ_STATE':
+          sendResponse({ success: true, state: await readState(message.keys) });
+          break;
 
         case 'LIBRARY_LABELS':
           sendResponse({ success: true, labels: collectLabels(await getLibrary()) });

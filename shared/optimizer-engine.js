@@ -1,12 +1,17 @@
 import { getFrameworks, generateOfflineOptimization, analyzePromptSignals } from './frameworks.js';
 import { checkLocalNanoStatus, runLocalNano } from './nano.js';
 import { getOfflineClarifyQuestions, parseQuestions } from './clarify.js';
-import { buildEmailDraftTask } from './email-draft.js';
+import { buildEmailDraftTask, splitSubject } from './email-draft.js';
 
 export { DEFAULT_CLARIFY_QUESTIONS, parseQuestions, withAnswers } from './clarify.js';
 import { getSettings, PROVIDER_DEFAULTS, normalizeBaseUrl } from './storage.js';
 import { DEFAULT_ENGINE } from './engines.js';
-import { getTargetProfile, buildExplanationChips } from './target-profiles.js';
+import { getTargetProfile, buildExplanationChips, TARGET_PROFILES } from './target-profiles.js';
+import { modeInstructions } from './modes.js';
+import { intensityInstructions } from './intensity.js';
+function resolveTargetProfile(settings, host) {
+  return TARGET_PROFILES.find(p => p.id === settings.preferredTarget) || getTargetProfile(host);
+}
 import {
   scorePrompt, judgeWithNano, setNanoJudgeBackend, contractTraitIds, rankVariants, NANO_JUDGE_RULE_THRESHOLD
 } from './scorer.js';
@@ -88,8 +93,13 @@ const QUALITY_TECHNIQUES =
   'break multi-part work into ordered steps. Keep the rewrite tight — add structure only where it ' +
   'improves the answer.';
 
-export function buildSystemPrompt(base, { targetProfile = null } = {}) {
-  const parts = [base, QUALITY_TECHNIQUES];
+export function buildSystemPrompt(base, { targetProfile = null, modeId, intensity } = {}) {
+  const parts = [base];
+  const mode = modeInstructions(modeId);
+  const reach = intensityInstructions(intensity);
+  if (!mode && intensity !== 'light') parts.push(QUALITY_TECHNIQUES);
+  if (mode) parts.push(mode);
+  if (reach) parts.push(reach);
   if (targetProfile) parts.push(targetProfile.systemGuidance);
   parts.push(PRESERVATION_RULE);
   parts.push(RAW_PROMPT_RULE);
@@ -175,6 +185,9 @@ async function optimizeWithBuiltInNano(systemPrompt, userMessage, timeoutMs, io 
 const geminiText = candidate =>
   (candidate?.content?.parts || []).filter(p => !p.thought).map(p => p.text || '').join('');
 
+// Ported from v1.7.0: known OpenAI reasoning families reject explicit temperature.
+const fixedTemperature = model => /^(?:openai\/)?(?:o\d|gpt-[56])/i.test(String(model || ''));
+
 const chatCompletionsSpec = (name, url, extraHeaders = {}, tokenField = 'max_tokens') => ({
   name,
   request: ({ systemPrompt, userMessage, apiKey, model, maxTokens, stream }) => ({
@@ -183,7 +196,7 @@ const chatCompletionsSpec = (name, url, extraHeaders = {}, tokenField = 'max_tok
     body: {
       model,
       messages: chatMessages(systemPrompt, userMessage),
-      temperature: TEMPERATURE,
+      ...(!fixedTemperature(model) && { temperature: TEMPERATURE }),
       ...(maxTokens && { [tokenField]: maxTokens }),
       ...(stream && { stream: true })
     }
@@ -265,7 +278,7 @@ const PROVIDERS = {
         body: {
           model: String(model || '').trim() || PROVIDER_DEFAULTS.omniroute.model,
           messages: chatMessages(systemPrompt, userMessage),
-          temperature: TEMPERATURE,
+          ...(!fixedTemperature(model) && { temperature: TEMPERATURE }),
           ...(maxTokens && { max_tokens: maxTokens }),
           ...(stream && { stream: true })
         }
@@ -760,6 +773,8 @@ async function produceLLMResult({ engine, model = '', trimmed, task, timeoutMs, 
   const retryAllowed =
     (engine === 'nano' && options.scoreRetry !== false) || options.scoreRetry === true;
   if (
+    settings.optimizationIntensity !== 'light' &&
+    (!settings.modeId || settings.modeId === 'general') &&
     !variants.length &&
     variantCount === 1 &&
     !truncated &&
@@ -855,7 +870,7 @@ export async function optimizePrompt(rawPrompt, options = {}) {
 
   // Target-model tuning: the extension knows which AI product the prompt will
   // land in, and each model reads structure differently.
-  const targetProfile = getTargetProfile(options.host);
+  const targetProfile = resolveTargetProfile(settings, options.host);
   const target = targetProfile ? { id: targetProfile.id, name: targetProfile.name } : null;
 
   // How many alternative rewrites to produce: explicit option > setting > 1.
@@ -875,7 +890,7 @@ export async function optimizePrompt(rawPrompt, options = {}) {
   if (settings.customSystemPrompt && settings.customSystemPrompt.trim()) {
     systemPrompt += `\n\nAdditional user guidelines:\n${settings.customSystemPrompt.trim()}`;
   }
-  systemPrompt = buildSystemPrompt(systemPrompt, { targetProfile });
+  systemPrompt = buildSystemPrompt(systemPrompt, { targetProfile, modeId: settings.modeId, intensity: settings.optimizationIntensity });
   const context = String(options.context || '').trim();
   if (context) systemPrompt += `\n\n${CONTEXT_RULE}`;
 
@@ -980,7 +995,8 @@ export async function draftEmailReply(input, io = {}) {
     io
   );
   if (!value.text) throw new Error('The engine returned an empty reply.');
-  return { draft: value.text, engine: usedEngine, model, fallbackReason, truncated: value.truncated };
+  const output = task.kind === 'compose' ? splitSubject(value.text) : { draft: value.text };
+  return { ...output, engine: usedEngine, model, fallbackReason, truncated: value.truncated };
 }
 
 /**
@@ -1101,7 +1117,7 @@ export async function refinePrompt(rawPrompt, options = {}) {
     throw new Error('Refining needs an AI engine. Pick Chrome Nano, or add an API key in Options.');
   }
   const frameworkId = options.frameworkId || settings.preferredFramework || 'smart-expand';
-  const targetProfile = getTargetProfile(options.host);
+  const targetProfile = resolveTargetProfile(settings, options.host);
   const timeoutMs = options.timeoutMs ?? REQUEST_TIMEOUT_MS;
   const draft = String(rawPrompt || '').trim();
 

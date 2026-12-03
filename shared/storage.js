@@ -10,6 +10,9 @@
 
 import { hasIcon } from './icons.js';
 import { isEngine } from './engines.js';
+import { isMode, DEFAULT_MODE } from './modes.js';
+import { isIntensity, DEFAULT_INTENSITY } from './intensity.js';
+import { TARGET_PROFILES } from './target-profiles.js';
 import { THEMES, DEFAULT_THEME, migrateTheme, LEGACY_THEME_IDS } from './theme-picker.js';
 
 /* Theme metadata lives in theme-picker.js — single source of truth.
@@ -50,9 +53,10 @@ export function normalizeBaseUrl(raw) {
 /**
  * Per-provider model defaults. The one place these live — the engine, the
  * Options page and its connection tests all read from here.
- * IDs were checked against each provider's published model list on 2026-10-02.
- * Anthropic defaults to Sonnet because Haiku 4.5's retirement floor is
- * 2026-10-15; Sonnet 5.5's is not before 2027-09.
+ * Presets audited against official provider documentation on 2026-12-03.
+ * Retain existing defaults until live compatibility is verified.
+ * GPT-4o mini is deprecated. Haiku 4.5 remains active; a retirement
+ * floor is not an actual retirement date.
  */
 export const PROVIDER_DEFAULTS = {
   gemini: { model: 'gemini-3.5-flash-lite' },
@@ -74,22 +78,22 @@ export const PROVIDER_MODEL_PRESETS = {
   ],
   gemini: [
     { id: 'gemini-3.5-flash-lite', name: 'Gemini 3.5 Flash-Lite (Default / Fast)' },
-    { id: 'gemini-2.5-flash', name: 'Gemini 2.5 Flash' },
-    { id: 'gemini-2.5-pro', name: 'Gemini 2.5 Pro' },
-    { id: 'gemini-2.5-flash-lite', name: 'Gemini 2.5 Flash-Lite' }
+    { id: 'gemini-3.6-flash', name: 'Gemini 3.6 Flash' },
+    { id: 'gemini-3.8-flash', name: 'Gemini 3.8 Flash' },
+    { id: 'gemini-2.5-flash-lite', name: 'Gemini 2.5 Flash-Lite (eligible existing accounts)' }
   ],
   openai: [
-    { id: 'gpt-4o-mini', name: 'GPT-4o mini (Default / Fast)' },
-    { id: 'gpt-4.1', name: 'GPT-4.1' },
-    { id: 'gpt-4.1-mini', name: 'GPT-4.1 mini' },
-    { id: 'gpt-5-mini', name: 'GPT-5 mini' },
-    { id: 'o4-mini', name: 'o4-mini (Reasoning)' }
+    { id: 'gpt-6-luna', name: 'GPT-6 Luna (current efficient model)' },
+    { id: 'gpt-4o-mini', name: 'GPT-4o mini (legacy default; deprecated)' },
+    { id: 'gpt-4.1', name: 'GPT-4.1 (deprecated)' },
+    { id: 'gpt-4.1-mini', name: 'GPT-4.1 mini (deprecated)' },
+    { id: 'gpt-5-mini', name: 'GPT-5 mini (deprecated)' }
   ],
   anthropic: [
     { id: 'claude-sonnet-5-5', name: 'Claude Sonnet 5.5 (Default)' },
-    { id: 'claude-sonnet-4-5', name: 'Claude Sonnet 4.5' },
-    { id: 'claude-opus-4-1', name: 'Claude Opus 4.1' },
-    { id: 'claude-haiku-4-5', name: 'Claude Haiku 4.5' }
+    { id: 'claude-opus-5-5', name: 'Claude Opus 5.5' },
+    { id: 'claude-haiku-5-5', name: 'Claude Haiku 5.5' },
+    { id: 'claude-haiku-4-5', name: 'Claude Haiku 4.5 (legacy active)' }
   ]
 };
 
@@ -146,6 +150,9 @@ export const DEFAULT_SETTINGS = {
   omnirouteBaseUrl: PROVIDER_DEFAULTS.omniroute.baseUrl,
   omnirouteApiKey: '',
   omnirouteModel: PROVIDER_DEFAULTS.omniroute.model,
+  modeId: DEFAULT_MODE,
+  preferredTarget: '',
+  optimizationIntensity: DEFAULT_INTENSITY,
   customSystemPrompt: '',
   showDiffView: true,
   /** How many alternative rewrites to produce per optimization: 1-3. */
@@ -232,6 +239,7 @@ export async function migrateSettings(stored, retiredKeyHashes = RETIRED_OPENROU
 
   merged.quickRepairEnabled = merged.quickRepairEnabled !== false;
 
+  Object.assign(merged, optimizationPatch(merged));
   merged.schemaVersion = SCHEMA_VERSION;
   return merged;
 }
@@ -346,4 +354,14 @@ export async function takePendingPrompt() {
   if (!pending) return null;
   await chrome.storage.session.remove(PENDING_KEY);
   return Date.now() - pending.at <= PENDING_TTL_MS ? pending : null;
+}
+
+/** Only these three validated fields may be changed by the optimization controls.
+ * Partial patches preserve changes made by another surface. */
+export function optimizationPatch(value = {}) {
+  const patch = {};
+  if (Object.hasOwn(value, 'modeId')) patch.modeId = isMode(value.modeId) ? value.modeId : DEFAULT_MODE;
+  if (Object.hasOwn(value, 'preferredTarget')) patch.preferredTarget = TARGET_PROFILES.some(p => p.id === value.preferredTarget) ? value.preferredTarget : '';
+  if (Object.hasOwn(value, 'optimizationIntensity')) patch.optimizationIntensity = isIntensity(value.optimizationIntensity) ? value.optimizationIntensity : DEFAULT_INTENSITY;
+  return patch;
 }

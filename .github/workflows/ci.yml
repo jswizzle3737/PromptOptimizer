@@ -119,9 +119,34 @@ jobs:
           console.log(`manifest.json valid (MV3 ${manifest.name} ${manifest.version}); ${zip} ok`);
           EOF
 
+  chrome-minimum:
+    name: Chrome 140 compatibility (synthetic fixtures)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "26"
+      - name: Install minimum supported Chrome for Testing
+        run: |
+          browser_url="$(curl --fail --silent --show-error --retry 3 \
+            https://googlechromelabs.github.io/chrome-for-testing/known-good-versions-with-downloads.json \
+            | node -e 'const {versions} = JSON.parse(require("node:fs").readFileSync(0, "utf8")); const matches = versions.filter(v => v.version.startsWith("140.") && v.downloads.chrome?.some(x => x.platform === "linux64")); const selected = matches.at(-1); if (!selected) throw Error("No Chrome 140 binary"); process.stdout.write(selected.downloads.chrome.find(x => x.platform === "linux64").url)')"
+          curl --fail --silent --show-error --retry 3 --location "$browser_url" --output "$RUNNER_TEMP/chrome-140.zip"
+          unzip -q "$RUNNER_TEMP/chrome-140.zip" -d "$RUNNER_TEMP"
+          browser="$RUNNER_TEMP/chrome-linux64/chrome"
+          "$browser" --version
+          "$browser" --version | grep -E '140\.'
+          printf 'BROWSER_PATH=%s\n' "$browser" >> "$GITHUB_ENV"
+      - name: Browser tests at the declared minimum version
+        run: node test_extension.js
+        timeout-minutes: 10
+
   release:
     name: Publish versioned GitHub release
-    needs: test
+    needs: [test, chrome-minimum]
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     concurrency:

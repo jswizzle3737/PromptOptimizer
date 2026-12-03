@@ -321,7 +321,7 @@ export function createSendNotice({ labelForEngine } = {}) {
       title.textContent = secrets.length ? 'Possible credential in this request'
         : email ? 'Draft with this provider?' : 'Send to the fallback provider?';
       let message = fallback ? `Your selected engine failed. The next provider is ${destination}.` : `Destination is ${destination}.`;
-      if (email) message += ' This sends the incoming email, your notes and style instructions, and the samples you selected.';
+      if (email) message += ' ' + (typeof email === 'string' ? email : 'This sends the incoming email, your notes and style instructions, and the samples you selected.');
       if (secrets.length) message += ` The request may contain ${secrets.join(', ')}.`;
       text.textContent = message;
       send.textContent = secrets.length ? 'Send anyway' : email ? 'Approve and draft' : 'Send to fallback';
