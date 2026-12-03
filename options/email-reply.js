@@ -6,6 +6,11 @@ import { hydrateIcons } from '../shared/icons.js';
 import { createSendNotice } from '../shared/assist.js';
 import { startRun, writeUserData } from '../shared/run-client.js';
 
+import { requireProtectedStorageUI } from '../shared/storage-guard.js';
+
+// Stop module evaluation before any private reads or provider controls are wired.
+if (!(await requireProtectedStorageUI())) throw new Error('Protected storage unavailable.');
+
 const byId = id => document.getElementById(id);
 const style = byId('style-instructions');
 const files = byId('sample-files');

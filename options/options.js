@@ -22,7 +22,10 @@ const DEFAULT_FALLBACK_MODEL = '__default__';
 const HISTORY_KEY = 'promptcraft_history';
 const FRAMEWORKS_KEY = 'promptcraft_frameworks';
 
+import { requireProtectedStorageUI } from '../shared/storage-guard.js';
+
 document.addEventListener('DOMContentLoaded', async () => {
+  if (!(await requireProtectedStorageUI())) return;
   hydrateIcons(document);
 
   const $ = id => document.getElementById(id);
