@@ -1165,7 +1165,9 @@ async function runTests() {
         const gemPreset = document.querySelector('#gemini-model-slot .pc-select');
         gemPreset.querySelector('.pc-select__trigger').click();
         await wait(60);
-        gemPreset.querySelector('.pc-select__option[data-value="gemini-2.5-pro"]')?.click();
+        const currentGeminiPreset = gemPreset.querySelector('.pc-select__option[data-value="gemini-3.6-flash"]');
+        if (!currentGeminiPreset) throw new Error('Current Gemini preset is missing');
+        currentGeminiPreset.click();
         await wait(60);
 
         // OpenRouter filter test (does not mutate selection)
@@ -1220,7 +1222,7 @@ async function runTests() {
       sf.customPrompt !== 'Always enforce clean architecture and unit tests.' ||
       !sf.cloudFallbackSavedFalse ||
       !sf.maxHistorySaved100 ||
-      sf.geminiModelSaved !== 'gemini-2.5-pro'
+      sf.geminiModelSaved !== 'gemini-3.6-flash'
     ) {
       throw new Error(`Options save/dirty/presets/clamping failed: ${JSON.stringify(sf)}`);
     }

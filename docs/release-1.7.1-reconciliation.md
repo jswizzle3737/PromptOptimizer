@@ -41,7 +41,7 @@ Status "ported" means source and regression fixtures added; CI and live acceptan
 - Restore reasoning model request compatibility and broaden pasted-token detection.
 - Remaining v1.7.0 parity items must be resolved before release.
 
-Current status: first slice only; no version bump, tag, release, or publication. Live provider and browser-site verification not yet performed.
+Current status: integrated feature reconciliation in draft PR #9. No version bump, tag, release, or publication. Live provider and browser-site verification not yet performed.
 
 Second slice: advanced Gmail source port and summary tests; preserve approval on every external email request (session bypass deferred), thread/editor/subject snapshots and protected text. Trusted-context lock now requests Chrome storage isolation and the test harness moves synthetic setup into trusted Options via CDP. Enforcement must be verified by fresh Chrome browser CI; unsupported or failing Chrome APIs do not establish isolation. No release version change.
 
@@ -63,3 +63,22 @@ Seventh slice: 880cda4 exact-head CI 47219385491 passed. Preserve a differing/un
 - https://developer.chrome.com/docs/extensions/reference/api/offscreen : runtime.getContexts introduced in Chrome 116; manifest now declares this minimum. Latest Chrome CI does not prove runtime acceptance on Chrome 116 itself.
 
 This slice builds on concurrent head 26d38a5 and preserves its email backup protection, layout and pop-out fixtures. Adds subject invalidation for popped-out replies, dark-theme consent and protected-text checks. No actual provider calls, minimum-version Chrome run, or real Gmail account test executed. Release remains on hold.
+
+## Final v1.7.1 release-readiness checklist (release hold)
+
+Evidence baseline: 26d38a526e48d83a0293f1ee6f4d34e4833f41c7 passed full CI (47219928414). Exact-head run 47220555033 at 166f9645d15d0d4a84ebf921990fcb5a539d2516 passed unit and DOM/contrast checks but failed Options browser persistence: it attempted to select the removed gemini-2.5-pro preset. Packaging and subsequent browser scenarios were skipped. This correction selects gemini-3.6-flash, explicitly requires its option to exist, and still checks persisted model equality. No weakening of the original assertions. A new exact-head run is required.
+
+| Gate | Evidence / status | Required acceptance before release |
+| --- | --- | --- |
+| P0: Integrated CI | Prior green 26d38a5; 166f964 red; corrective fixture committed | Exact current head and base main, all unit, DOM, contrast, browser, package and ZIP steps pass; publish job skipped on draft |
+| P0: Credentials and authorization | Prior green browser isolation, trusted-origin and profile tests; safeguards retained | Current head proves content scripts cannot read trusted storage, privileged writes/reads rejected from other origins, provider requests require appropriate approval, error diagnostics redact keys |
+| P0: Gmail and native composer | Prior fixture tests green; new dark pop-out subject test not reached in failed run | Current synthetic fixtures pass, then actual Gmail test account: inline, pop-out, compose, polish, revise, summary, undo, subject/thread changes, cancellation, theme and preserved signature/quote; native AI composer insertion verified with synthetic prompts only |
+| P0: Provider compatibility | Official documentation audit completed; no live calls | Verify model listing/access and nonstream/stream requests for configured Gemini, OpenAI, Anthropic, OpenRouter and OmniRoute; cancellation, fallback, refusal/401/429, token limits and redaction. Use user-authorized test credentials, synthetic inputs and bounded cost. Verify Nano on supported hardware separately. Decide replacement for deprecated GPT-4o mini default before release; do not silently modify saved selections |
+| P0: Compatibility and upgrade | Manifest floor 116 implemented; latest Chrome fixture only | Test unpacked extension on Chrome 116 and current Chrome; verify unsupported Nano falls back safely; upgrade from published v1.7.0 with existing settings, library, history, framework emoji and writing profile; verify backups, no silent loss or disclosure |
+| P1: Session approval preference | Intentionally not restored; per-request approval retained | Either explicitly accept this security-first behavior difference as release scope, or implement isolated opt-in with exact destination/model/surface/operation scoping and mandatory fresh approval for secrets/fallback/material changes; test reset and revoke |
+| P1: Visual and feature parity | Main retains scorer, quick repair, privacy checks, expanded test suite; most released behavior ported | Finish visual/manual review of all surfaces and remaining release-only editor/panel modules and developer tooling; document justified non-ports; do not replace stronger main tests or add competing release workflows |
+| P0: Release package | Version remains 1.4.0; no new published asset | Only after above gates: draft bump to 1.7.1; package and verify actual ZIP manifest/version, shipped dependencies, no dev files or credentials, SHA-256 and install/upgrade smoke; run full CI at that exact head against current main |
+| P0: Publication approval | HOLD | Explicit approval after checklist evidence. Main push auto-publishes new manifest version: do not merge version bump, tag, release or submit to Chrome Web Store without approval. After approval confirm main CI, release tag/commit and asset hash. Store submission separate |
+| Rollback | Not exercised | Retain v1.7.0 ZIP and record SHA-256, backup user data safely, document reversible settings migration; if post-release defect, stop distribution and use separately approved forward-fix version rather than silently rewriting published tags |
+
+This is a release decision checklist, not a release-ready certification. No real credentials, live Gmail data, or provider traffic used in this pass.
