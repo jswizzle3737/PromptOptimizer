@@ -17,10 +17,10 @@ Status "ported" means source and regression fixtures added; CI and live acceptan
 | Session-limited approval preference | Pending design and parity | Explicit opt-in only; scope by surface, destination, model, origin and operation; secrets/fallback always require approval; no silent transfer |
 | Credential access isolation and extension-origin checks | Passed exact-head CI 7108933 (47216243338); recheck after new changes | Preserve legitimate page operations while restricting credentials to trusted extension contexts; test denied requests and settings migration |
 | Mode, intensity, target controls and saved settings | Restored in candidate; fresh CI pending | Preserve existing settings and frameworks; verify defaults, migrations, engine input and all surfaces |
-| Emoji picker, popup Compare and toolbar layout | Pending | Verify selection persistence, undo, variants, restore, edit and loading |
-| Scrollable dropdowns / shadow panel positioning and layout | Scroll retention and shadow-root listener ported; dedicated wheel regression pending | Real browser wheel and keyboard navigation; scroll position retained, cleanup |
-| History restore does not silently change provider | Restored; browser test pending | Restore across fallback engine; next request uses selected provider |
-| Library partial import / 500 limit | Restored; browser test pending | Accurate result and refreshed data after partial import |
+| Emoji picker, popup Compare and toolbar layout | Compare and emoji picker restored; unit/browser tests pending; remaining layout parity unverified | Verify selection persistence, undo, variants, restore, edit and loading |
+| Scrollable dropdowns / shadow panel positioning and layout | Scroll retention ported; wheel and Escape regression added; fresh CI pending | Real browser wheel and keyboard navigation; scroll position retained, cleanup |
+| History restore does not silently change provider | Passed CI 0fbe97a; Compare regression added | Restore across fallback engine; next request uses selected provider |
+| Library partial import / 500 limit | Passed CI 0fbe97a (47217740354) | Accurate result and refreshed data after partial import |
 | Contrast, Gmail light approval, dialog layout | Pending | DOM/contrast checks and browser light/dark fixtures |
 | Model list and retirement migrations | Pending | Review current official provider availability before changing defaults; preserve user-selected models |
 | Email writing-style migration | Pending | Existing style retained; same source for Gmail and email page |
@@ -46,3 +46,5 @@ Current status: first slice only; no version bump, tag, release, or publication.
 Second slice: advanced Gmail source port and summary tests; preserve approval on every external email request (session bypass deferred), thread/editor/subject snapshots and protected text. Trusted-context lock now requests Chrome storage isolation and the test harness moves synthetic setup into trusted Options via CDP. Enforcement must be verified by fresh Chrome browser CI; unsupported or failing Chrome APIs do not establish isolation. No release version change.
 
 Third slice: native accessible mode/intensity/target controls on popup, Options and in-page UI; partial validated settings patches, provider prompt regression and credential boundary tests. AI mode/intensity are guidance, not hard drift guarantees; offline templates do not implement every instruction. Browser fixture coverage expanded for consent, subject edits, protected draft content, and controls persistence. No release bump or publication.
+
+Fifth slice: bounded Compare diff, validated emoji picker and persistence, and real wheel/Escape browser regression in the shadow-root menu. The prior exact-head CI at 0fbe97a passed all checks. New candidate requires fresh verification; no publication.

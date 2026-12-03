@@ -976,7 +976,17 @@ async function runTests() {
           const row = [...document.querySelectorAll('.pc-history__item')].find(el => el.textContent.includes('Synthetic history input'));
           if (!row) return false;
           row.click();
-          return document.querySelector('#engine-slot .pc-select').dataset.value === selected &&
+          const compare = document.querySelector('.pc-result-tabs__item[data-tab="compare"]');
+          if (!compare) return false;
+          compare.click();
+          const pane = document.querySelector('.pc-result-tab[data-tab="compare"]');
+          const box = document.querySelector('.pc-output__box');
+          const correct = !pane.hidden && box.hidden &&
+            pane.querySelector('.pc-diff__line--del')?.textContent === 'Synthetic history input' &&
+            pane.querySelector('.pc-diff__line--add')?.textContent === 'Synthetic restored output';
+          document.querySelector('.pc-result-tabs__item[data-tab="optimized"]').click();
+          return correct && pane.hidden && !box.hidden &&
+            document.querySelector('#engine-slot .pc-select').dataset.value === selected &&
             document.getElementById('result-text').textContent === 'Synthetic restored output';
         } finally {
           await chrome.storage.local.set({ promptcraft_history: previous });
@@ -986,7 +996,7 @@ async function runTests() {
       })()`
     });
     if (!restoredProvider.result.value) throw new Error('Restoring history silently changed provider or failed to restore content.');
-    console.log('✓ History restoration retains the selected provider');
+    console.log('✓ History restoration retains the selected provider and Compare shows the original and result');
     popupClient.close();
 
     // 5. Test Options Page
@@ -1372,14 +1382,8 @@ async function runTests() {
       expression: `
         (async () => {
           document.getElementById('add-framework-btn').click();
-          // Icon is a design-system select now, not a free-text glyph field.
-          const iconTrigger = document.querySelector('#fw-icon-slot .pc-select__trigger');
-          if (iconTrigger) {
-            iconTrigger.click();
-            await new Promise(r => setTimeout(r, 80));
-            const opt = document.querySelector('#fw-icon-slot .pc-select__option[data-value="shield"]');
-            if (opt) opt.click();
-          }
+          document.getElementById('fw-icon-trigger').click();
+          document.querySelector('#fw-icon-grid [data-value="shield"]').click();
           document.getElementById('fw-name').value = 'Security Auditor';
           document.getElementById('fw-tagline').value = 'Performs strict threat modeling and vulnerability checks';
           document.getElementById('fw-system-prompt').value = 'You are a Chief Information Security Officer. Perform thorough threat modeling.';
@@ -1404,7 +1408,37 @@ async function runTests() {
       `,
       returnByValue: true
     });
+    if (!customFwCheck.result.value?.found || customFwCheck.result.value.icon !== 'shield') throw new Error('Stroke icon did not persist');
     console.log('✓ Custom Optimizer Framework Created & Persisted:', customFwCheck.result.value);
+    const emojiCheck = await optionsClient.send('Runtime.evaluate', {
+      awaitPromise: true, returnByValue: true,
+      expression: `(async () => {
+        const id = ${JSON.stringify(customFwCheck.result.value.id)};
+        const edit = () => document.querySelector('[data-action="edit"][data-id="' + CSS.escape(id) + '"]').click();
+        edit();
+        document.getElementById('fw-icon-trigger').click();
+        const input = document.getElementById('fw-emoji');
+        input.value = '🚀🚀';
+        input.dispatchEvent(new Event('input', { bubbles: true }));
+        document.getElementById('save-framework-btn').click();
+        if (input.getAttribute('aria-invalid') !== 'true' || document.getElementById('framework-modal-backdrop').hidden) return false;
+        input.value = '👩🏽‍💻';
+        input.dispatchEvent(new Event('input', { bubbles: true }));
+        document.getElementById('save-framework-btn').click();
+        for (let i = 0; i < 40; i++) {
+          const { promptcraft_frameworks: list } = await chrome.storage.local.get('promptcraft_frameworks');
+          if (list.find(f => f.id === id)?.icon === '👩🏽‍💻' && document.getElementById('framework-modal-backdrop').hidden) break;
+          await new Promise(r => setTimeout(r, 50));
+        }
+        await new Promise(r => setTimeout(r, 250));
+        edit();
+        const correct = document.querySelector('#fw-icon-glyph .pc-emoji')?.textContent === '👩🏽‍💻';
+        document.getElementById('cancel-framework-btn').click();
+        return correct;
+      })`
+    });
+    if (!emojiCheck.result.value) throw new Error('Custom emoji validation or persistence failed.');
+    console.log('✓ Framework emoji validation and reopen persistence verified');
 
     // Library: the prompt saved from the popup is listed; add, filter, search, edit, refuse empty, delete.
     console.log('→ Testing the saved-prompt Library in Options...');
@@ -2177,6 +2211,50 @@ async function runTests() {
       }
       await pageClient.send('Emulation.setDeviceMetricsOverride', { width: 1280, height: 900, deviceScaleFactor: 1, mobile: false });
       console.log('✓ In-page engine picker shows all engines at 900px and 560px tall');
+      // A long menu in the real shadow-root container exercises native scroll
+      // events without changing the shipped options or weakening the existing
+      // all-engines-visible acceptance checks.
+      const menuSetup = await evalInIsolated(`(async () => {
+        const root = document.getElementById('promptcraft-root-host').shadowRoot;
+        const slot = root.querySelector('#pc-engine-slot');
+        const trigger = slot.querySelector('.pc-select__trigger');
+        trigger.click();
+        const menu = slot.querySelector('.pc-select__menu');
+        if (!menu.classList.contains('is-open')) trigger.click();
+        for (let i = 0; i < 30; i++) {
+          const filler = document.createElement('div');
+          filler.className = 'fixture-scroll-row';
+          filler.style.height = '32px';
+          filler.textContent = 'Synthetic scroll row ' + i;
+          menu.append(filler);
+        }
+        menu.style.maxHeight = '120px';
+        menu.style.overflowY = 'auto';
+        menu.scrollTop = 0;
+        const rect = menu.getBoundingClientRect();
+        return { x: rect.left + rect.width / 2, y: rect.top + Math.min(60, rect.height / 2), scrollable: menu.scrollHeight > menu.clientHeight };
+      })()`, true);
+      if (!menuSetup.result.value?.scrollable) throw new Error('Dropdown scroll fixture did not overflow');
+      const {x, y} = menuSetup.result.value;
+      await pageClient.send('Input.dispatchMouseEvent', { type: 'mouseWheel', x, y, deltaX: 0, deltaY: 180 });
+      await sleep(300);
+      const scrollCheck = await evalInIsolated(`(async () => {
+        const root = document.getElementById('promptcraft-root-host').shadowRoot;
+        const slot = root.querySelector('#pc-engine-slot');
+        const menu = slot.querySelector('.pc-select__menu');
+        const before = menu.scrollTop;
+        menu.dispatchEvent(new Event('scroll'));
+        await new Promise(r => setTimeout(r, 100));
+        const after = menu.scrollTop;
+        const open = menu.classList.contains('is-open');
+        menu.querySelectorAll('.fixture-scroll-row').forEach(el => el.remove());
+        slot.querySelector('.pc-select__trigger').dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+        menu.style.overflowY = '';
+        return { before, after, open, closed: !menu.classList.contains('is-open') };
+      })()`, true);
+      const sc = scrollCheck.result.value;
+      if (!sc || sc.before <= 0 || sc.after !== sc.before || !sc.open || !sc.closed) throw new Error('Dropdown wheel position or Escape regression: ' + JSON.stringify(sc));
+      console.log('✓ Shadow-root dropdown retains wheel position and closes on Escape');
 
       const pageAdvanced = await evalInIsolated(`(async () => {
         const root = document.getElementById('promptcraft-root-host').shadowRoot;
