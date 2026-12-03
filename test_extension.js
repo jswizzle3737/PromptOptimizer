@@ -2252,8 +2252,8 @@ async function runTests() {
         menu.style.overflowY = '';
         return { before, after, open, closed: !menu.classList.contains('is-open') };
       })()`, true);
-      const sc = scrollCheck.result.value;
-      if (!sc || sc.before <= 0 || sc.after !== sc.before || !sc.open || !sc.closed) throw new Error('Dropdown wheel position or Escape regression: ' + JSON.stringify(sc));
+      const dropdownScrollResult = scrollCheck.result.value;
+      if (!dropdownScrollResult || dropdownScrollResult.before <= 0 || dropdownScrollResult.after !== dropdownScrollResult.before || !dropdownScrollResult.open || !dropdownScrollResult.closed) throw new Error('Dropdown wheel position or Escape regression: ' + JSON.stringify(dropdownScrollResult));
       console.log('✓ Shadow-root dropdown retains wheel position and closes on Escape');
 
       const pageAdvanced = await evalInIsolated(`(async () => {
