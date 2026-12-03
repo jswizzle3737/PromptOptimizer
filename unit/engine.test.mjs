@@ -290,6 +290,28 @@ test('sendProviderRequest retries on 429 with Retry-After header', async () => {
   assert.equal(spec.extract(data), 'Success after retry');
 });
 
+test('cancellation in the retry status callback does not wait for Retry-After', { timeout: 2000 }, async () => {
+  const controller = new AbortController();
+  let attempts = 0;
+  let statuses = 0;
+  stubFetch(() => {
+    attempts++;
+    return jsonResponse({ error: { message: 'rate limited' } }, 429, { 'Retry-After': '5' });
+  });
+  await assert.rejects(
+    sendProviderRequest('openai', { apiKey: 'K', model: 'm', rawPrompt: RAW, systemPrompt: SYSTEM }, 10000, {
+      signal: controller.signal,
+      onStatus: () => {
+        statuses++;
+        controller.abort();
+      }
+    }),
+    CancelledError
+  );
+  assert.equal(statuses, 1);
+  assert.equal(attempts, 1, 'cancelled requests must not be retried');
+});
+
 test('sendProviderRequest retries on 500 with exponential backoff', async () => {
   let attempt = 0;
   stubFetch((url, init) => {
