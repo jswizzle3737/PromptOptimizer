@@ -2214,46 +2214,65 @@ async function runTests() {
       // A long menu in the real shadow-root container exercises native scroll
       // events without changing the shipped options or weakening the existing
       // all-engines-visible acceptance checks.
+      await pageClient.send('Page.bringToFront');
+      await sleep(350);
       const menuSetup = await evalInIsolated(`(async () => {
         const root = document.getElementById('promptcraft-root-host').shadowRoot;
         const slot = root.querySelector('#pc-engine-slot');
         const trigger = slot.querySelector('.pc-select__trigger');
-        trigger.click();
         const menu = slot.querySelector('.pc-select__menu');
-        if (!menu.classList.contains('is-open')) trigger.click();
-        for (let i = 0; i < 30; i++) {
+        if (menu.classList.contains('is-open')) trigger.click();
+        trigger.scrollIntoView({ block: 'nearest' });
+        for (let i = 0; i < 40; i++) {
           const filler = document.createElement('div');
           filler.className = 'fixture-scroll-row';
           filler.style.height = '32px';
           filler.textContent = 'Synthetic scroll row ' + i;
           menu.append(filler);
         }
-        menu.style.maxHeight = '120px';
-        menu.style.overflowY = 'auto';
+        await new Promise(r => setTimeout(r, 150));
+        trigger.click();
+        await new Promise(r => setTimeout(r, 350));
         menu.scrollTop = 0;
+        await new Promise(r => setTimeout(r, 150));
         const rect = menu.getBoundingClientRect();
-        return { x: rect.left + rect.width / 2, y: rect.top + Math.min(60, rect.height / 2), scrollable: menu.scrollHeight > menu.clientHeight };
+        const x = Math.round(rect.left + rect.width / 2);
+        let y = null;
+        for (let candidate = Math.max(1, Math.ceil(rect.top + 8)); candidate < Math.min(innerHeight - 1, rect.bottom - 8); candidate += 8) {
+          const hit = root.elementFromPoint(x, candidate);
+          if (hit && menu.contains(hit)) { y = candidate; break; }
+        }
+        const wheel = { count: 0, trusted: false };
+        menu.addEventListener('wheel', event => { wheel.count++; wheel.trusted ||= event.isTrusted; }, { passive: true });
+        menu.__fixtureWheel = wheel;
+        return { x, y, scrollable: menu.scrollHeight > menu.clientHeight, initial: menu.scrollTop,
+          bounds: { top: rect.top, bottom: rect.bottom, left: rect.left, right: rect.right },
+          client: menu.clientHeight, total: menu.scrollHeight };
       })()`, true);
-      if (!menuSetup.result.value?.scrollable) throw new Error('Dropdown scroll fixture did not overflow');
-      const {x, y} = menuSetup.result.value;
-      await pageClient.send('Input.dispatchMouseEvent', { type: 'mouseWheel', x, y, deltaX: 0, deltaY: 180 });
-      await sleep(300);
+      const setup = menuSetup.result.value;
+      if (!setup?.scrollable || setup.y == null || setup.initial !== 0) throw new Error('Dropdown scroll fixture is not hit-testable: ' + JSON.stringify(setup));
+      await pageClient.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: setup.x, y: setup.y });
+      await pageClient.send('Input.dispatchMouseEvent', { type: 'mouseWheel', x: setup.x, y: setup.y, deltaX: 0, deltaY: 180 });
+      await sleep(400);
       const scrollCheck = await evalInIsolated(`(async () => {
         const root = document.getElementById('promptcraft-root-host').shadowRoot;
         const slot = root.querySelector('#pc-engine-slot');
         const menu = slot.querySelector('.pc-select__menu');
         const before = menu.scrollTop;
+        const wheel = menu.__fixtureWheel;
         menu.dispatchEvent(new Event('scroll'));
-        await new Promise(r => setTimeout(r, 100));
+        window.dispatchEvent(new Event('resize'));
+        await new Promise(r => setTimeout(r, 200));
         const after = menu.scrollTop;
         const open = menu.classList.contains('is-open');
         menu.querySelectorAll('.fixture-scroll-row').forEach(el => el.remove());
         slot.querySelector('.pc-select__trigger').dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
-        menu.style.overflowY = '';
-        return { before, after, open, closed: !menu.classList.contains('is-open') };
+        return { before, after, wheel, open, closed: !menu.classList.contains('is-open') };
       })()`, true);
       const dropdownScrollResult = scrollCheck.result.value;
-      if (!dropdownScrollResult || dropdownScrollResult.before <= 0 || dropdownScrollResult.after !== dropdownScrollResult.before || !dropdownScrollResult.open || !dropdownScrollResult.closed) throw new Error('Dropdown wheel position or Escape regression: ' + JSON.stringify(dropdownScrollResult));
+      if (!dropdownScrollResult || !dropdownScrollResult.wheel?.trusted || dropdownScrollResult.before <= 0 ||
+          dropdownScrollResult.after !== dropdownScrollResult.before || !dropdownScrollResult.open ||
+          !dropdownScrollResult.closed) throw new Error('Dropdown wheel position or Escape regression: ' + JSON.stringify({setup, result: dropdownScrollResult}));
       console.log('✓ Shadow-root dropdown retains wheel position and closes on Escape');
 
       const pageAdvanced = await evalInIsolated(`(async () => {
@@ -3262,6 +3281,7 @@ async function runTests() {
         return document.getElementById('style-status').textContent.includes('saved');
       })()`);
       if (!uploaded) throw new Error('Email writing style upload or save failed.');
+      await evaluateReply(`localStorage.setItem('promptoptimizer.emailStyle.v1', JSON.stringify({ instructions: 'Stale legacy data', samples: [] }))`);
       await replyClient.send('Page.reload');
       await sleep(700);
       const emailApproval = await evaluateReply(`(async () => {

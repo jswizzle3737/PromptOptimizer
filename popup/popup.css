@@ -174,10 +174,11 @@ body {
   justify-content: space-between;
   gap: var(--space-3);
   flex-shrink: 0;
+  order: 1;
   position: sticky;
   bottom: calc(var(--space-4) * -1);
   z-index: var(--z-sticky);
-  margin: 0 calc(var(--space-4) * -1);
+  margin: 0 calc(var(--space-4) * -1) calc(var(--space-4) * -1);
   padding: var(--space-3) var(--space-4);
   background: var(--bg-surface);
   border-top: 1px solid var(--border-subtle);

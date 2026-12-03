@@ -330,6 +330,7 @@
   min-width: 100%;
   max-height: 360px;
   overflow-y: auto;
+  overscroll-behavior-y: contain;
   padding: var(--space-1);
   background: var(--bg-raised);
   border: 1px solid var(--border-default);
