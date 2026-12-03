@@ -488,11 +488,13 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
 
       switch (message.type) {
         case 'READ_EMAIL_STYLE': {
+          if (!isOwnPage(sender, '/options/email-reply.html')) throw new Error('Writing style is private to the email workspace.');
           sendResponse({ success: true, data: await readCanonicalEmailStyle() });
           break;
         }
 
         case 'WRITE_USER_DATA': {
+          if (message.operation === 'saveEmailStyle' && !isOwnPage(sender, '/options/email-reply.html')) throw new Error('Writing style is private to the email workspace.');
           const operation = USER_WRITES.get(message.operation);
           if (!operation) throw new Error('Unknown storage operation.');
           const data = await writeUserData(() => operation(message.payload));

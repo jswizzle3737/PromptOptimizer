@@ -17,13 +17,13 @@ Status "ported" means source and regression fixtures added; CI and live acceptan
 | Session-limited approval preference | Pending design and parity | Explicit opt-in only; scope by surface, destination, model, origin and operation; secrets/fallback always require approval; no silent transfer |
 | Credential access isolation and extension-origin checks | Passed exact-head CI 7108933 (47216243338); recheck after new changes | Preserve legitimate page operations while restricting credentials to trusted extension contexts; test denied requests and settings migration |
 | Mode, intensity, target controls and saved settings | Restored in candidate; fresh CI pending | Preserve existing settings and frameworks; verify defaults, migrations, engine input and all surfaces |
-| Emoji picker, popup Compare and toolbar layout | Compare and emoji picker restored; unit/browser tests pending; remaining layout parity unverified | Verify selection persistence, undo, variants, restore, edit and loading |
-| Scrollable dropdowns / shadow panel positioning and layout | Scroll retention ported; wheel and Escape regression added; fresh CI pending | Real browser wheel and keyboard navigation; scroll position retained, cleanup |
+| Emoji picker, popup Compare and toolbar layout | Compare, emoji persistence and toolbar layout passed CI 880cda4; complete visual parity unverified | Verify selection persistence, undo, variants, restore, edit and loading |
+| Scrollable dropdowns / shadow panel positioning and layout | Native hit-tested wheel and Escape passed CI 880cda4 | Real browser wheel and keyboard navigation; scroll position retained, cleanup |
 | History restore does not silently change provider | Passed CI 0fbe97a; Compare regression added | Restore across fallback engine; next request uses selected provider |
 | Library partial import / 500 limit | Passed CI 0fbe97a (47217740354) | Accurate result and refreshed data after partial import |
-| Contrast, Gmail light approval, dialog layout | Pending | DOM/contrast checks and browser light/dark fixtures |
+| Contrast, Gmail light approval, dialog layout | Email workspace branding, responsive styling and pop-out light/dark regression added; new CI pending | DOM/contrast checks and browser light/dark fixtures |
 | Model list and retirement migrations | Pending | Review current official provider availability before changing defaults; preserve user-selected models |
-| Email writing-style migration | Canonical trusted storage and serialized legacy migration implemented; fresh CI pending | Existing style retained; same source for Gmail and email page |
+| Email writing-style migration | Passed CI 880cda4; conflicting-backup preservation and exact email-page guard added; new CI pending | Existing style retained; same source for Gmail and email page |
 | Minimum Chrome version and package contract | Pending | Verify compatibility, manifest resources, packaging and missing imports; retain main tests |
 | Tag-only developer tools and extracted UI modules | Pending | Review feature parity; port needed checks and modules without weakening main CI or adding duplicate publishing workflows |
 
@@ -52,3 +52,5 @@ Fifth slice: bounded Compare diff, validated emoji picker and persistence, and r
 Sixth slice: repaired duplicate dropdown test variable; canonical email-style reads/writes now use trusted extension storage, with legacy offscreen migration serialized against user saves. The email page removes the legacy copy only after confirmed read/migration; Gmail never exposes the profile to the content script. Synthetic migration, access denial and selected-sample tests added. No release publication.
 
 CI at 7e98b10 passed Compare, emoji persistence, partial imports and credential isolation before failing on a wheel fixture with scrollTop=0. Root cause of the zero scroll is not yet proven; the replacement fixture settles viewport/layout, verifies the actual shadow-DOM hit target and trusted wheel delivery, then asserts positive scroll, resize retention and Escape. Scroll chaining is contained, and the v1.7.0 bottom toolbar ordering is restored. Fresh CI required.
+
+Seventh slice: 880cda4 exact-head CI 47219385491 passed. Preserve a differing/unreadable legacy writing-style backup, restrict profile messages to the actual email workspace, restore email header and textarea styling, keep the keyboard-accessible native engine select, and add responsive layout and popped-out Gmail light/dark approval fixtures. No version bump or release. Model/default reconciliation and live site/provider checks remain open.

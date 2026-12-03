@@ -679,6 +679,9 @@ test('canonical writing style is private to trusted pages and preserves selected
   const page = { url: 'chrome-extension://fixture/options/email-reply.html' };
   const external = { url: 'https://mail.google.com/', tab: { id: 7 } };
   assert.equal((await send(write, external)).success, false);
+  const otherPage = { url: 'chrome-extension://fixture/options/options.html' };
+  assert.equal((await send(write, otherPage)).success, false);
+  assert.equal((await send({ type: 'READ_EMAIL_STYLE' }, otherPage)).success, false);
   assert.equal((await send(write, page)).success, true);
   assert.equal((await send({ type: 'READ_EMAIL_STYLE' }, external)).success, false);
   assert.deepEqual((await send({ type: 'READ_EMAIL_STYLE' }, page)).data, profile);

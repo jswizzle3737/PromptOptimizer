@@ -3262,6 +3262,35 @@ async function runTests() {
       })()`);
       if (!migratedStyle) throw new Error('Legacy email style migration did not preserve profile.');
       console.log('✓ Legacy email style migrated to trusted storage');
+      await evaluateReply(`localStorage.setItem('promptoptimizer.emailStyle.v1', JSON.stringify({instructions:'Conflicting legacy backup',samples:[]}))`);
+      await replyClient.send('Page.reload');
+      await sleep(700);
+      const conflictPreserved = await evaluateReply(`(async () => {
+        for (let i=0;i<50 && document.getElementById('save-style').disabled;i++) await new Promise(r=>setTimeout(r,50));
+        const key = 'promptoptimizer.emailStyle.v1';
+        const stored = (await chrome.storage.local.get(key))[key];
+        const legacy = JSON.parse(localStorage.getItem(key) || 'null');
+        const correct = stored?.instructions === 'Legacy synthetic style' &&
+          document.getElementById('style-instructions').value === 'Legacy synthetic style' &&
+          legacy?.instructions === 'Conflicting legacy backup';
+        localStorage.removeItem(key); // remove only the synthetic test backup
+        return correct;
+      })()`);
+      if (!conflictPreserved) throw new Error('Canonical profile or conflicting legacy backup was lost.');
+      console.log('✓ Canonical writing style wins while conflicting legacy backup is retained');
+      await replyClient.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 1, mobile: false });
+      await sleep(250);
+      const emailLayout = await evaluateReply(`(() => {
+        const header = document.querySelector('.reply-appbar');
+        const img = document.querySelector('.pc-lockup__logo');
+        return !!header && img?.complete && img.naturalWidth > 0 &&
+          document.querySelector('.pc-lockup__word')?.textContent === 'yourlegalaid' &&
+          document.querySelector('#incoming-email').classList.contains('pc-textarea') &&
+          document.documentElement.scrollWidth <= innerWidth+1;
+      })()`);
+      await replyClient.send('Emulation.clearDeviceMetricsOverride');
+      if (!emailLayout) throw new Error('Email workspace brand or narrow layout regression.');
+      console.log('✓ Email workspace branding and narrow layout verified');
       const uploaded = await evaluateReply(`(async () => {
         const files = document.getElementById('sample-files');
         const upload = new DataTransfer();
@@ -3553,6 +3582,28 @@ async function runTests() {
       await clickGmail('.pc-secret-notice:not([hidden]) [data-act="send"]');
       if (!await readGmail('editor.innerText.includes("Please send the meeting agenda.") && document.querySelector("[name=subjectbox]").value === "Meeting agenda"')) throw new Error('Compose failed to generate subject and body.');
       console.log('✓ Gmail Compose cancels stale approval, preserves existing subject, and generates a missing subject');
+      // A popped-out reply has a visible Re: subject with the thread still
+      // open behind it. It must remain a reply and use the actual Gmail theme.
+      await gmail.send('Runtime.evaluate', {expression:`(() => {
+        const editor = document.querySelector('[g_editable]');
+        const subject = document.querySelector('[name=subjectbox]');
+        subject.value = 'Re: Meeting agenda';
+        subject.dispatchEvent(new Event('input',{bubbles:true}));
+        editor.innerHTML = ${JSON.stringify(originalGmailDraft)};
+        editor.style.backgroundColor = 'rgb(255,255,255)';
+        editor.dispatchEvent(new InputEvent('input',{bubbles:true}));
+      })()`});
+      if (!await readGmail('ui.querySelector(".gmail-reply__button")?.textContent.includes("Draft reply") && ui.querySelector(".gmail-reply")?.dataset.theme === "light"')) throw new Error('Popped-out reply or light theme not detected.');
+      const beforePopout = emailRequests;
+      await clickGmail('.gmail-reply__button');
+      await gmailButton('.pc-secret-notice:not([hidden]) [data-act="send"]');
+      if (emailRequests !== beforePopout) throw new Error('Popped-out reply dispatched before approval.');
+      if (!await readGmail('getComputedStyle(ui.querySelector(".gmail-reply__notice")).backgroundColor === "rgb(255, 255, 255)"')) throw new Error('Light Gmail approval lacks its opaque surface.');
+      await clickGmail('.pc-secret-notice:not([hidden]) [data-act="send"]');
+      await checkBody('Thursday works for me. Could you send the agenda?');
+      await gmail.send('Runtime.evaluate', {expression:`document.querySelector('[g_editable]').style.backgroundColor = 'rgb(12,16,24)'`});
+      if (!await readGmail('ui.querySelector(".gmail-reply")?.dataset.theme === "dark"')) throw new Error('Gmail dark theme update failed.');
+      console.log('✓ Popped-out Gmail reply requires approval and follows light/dark themes');
       gmail.close();
       optionsClient.close();
       otherClient.close();

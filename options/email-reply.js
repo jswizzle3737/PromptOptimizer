@@ -1,4 +1,4 @@
-import { EMAIL_LIMITS, EMAIL_STYLE_KEY } from '../shared/email-draft.js';
+import { EMAIL_LIMITS, EMAIL_STYLE_KEY, normalizeEmailStyle } from '../shared/email-draft.js';
 import { ENGINES, ENGINE_LABELS } from '../shared/engines.js';
 import { getSettings } from '../shared/storage.js';
 import { applyTheme, watchTheme } from '../shared/theme-picker.js';
@@ -74,8 +74,19 @@ try {
   style.value = res.data.instructions;
   samples = res.data.samples;
   renderSamples();
-  // Delete the legacy copy only after the worker confirms the canonical write.
-  try { localStorage.removeItem(EMAIL_STYLE_KEY); } catch {}
+  // Delete only a verified equivalent legacy copy. A conflicting or unreadable
+  // backup may contain user edits from a different installed version.
+  try {
+    const raw = localStorage.getItem(EMAIL_STYLE_KEY);
+    if (raw !== null) {
+      const legacy = JSON.parse(raw);
+      if (JSON.stringify(normalizeEmailStyle(legacy)) === JSON.stringify(normalizeEmailStyle(res.data))) {
+        localStorage.removeItem(EMAIL_STYLE_KEY);
+      } else {
+        status(styleStatus, 'Loaded the current saved style. A different older copy was retained.');
+      }
+    }
+  } catch { status(styleStatus, 'Loaded the current saved style. An unreadable older copy was retained.'); }
   styleLoaded = true;
 } catch {
   status(styleStatus, 'Could not load your saved writing style. Reload before editing or saving to avoid losing it.', true);
@@ -123,7 +134,7 @@ saveStyle.addEventListener('click', async () => {
   saveStyle.disabled = true;
   try {
     await writeUserData('saveEmailStyle', { instructions: style.value.trim(), samples });
-    status(styleStatus, 'Writing style saved on this browser.');
+    status(styleStatus, 'Writing style saved on this browser. Gmail replies use it too.');
   } catch {
     status(styleStatus, 'Could not save your writing style. Free some browser storage and try again.', true);
   } finally {
