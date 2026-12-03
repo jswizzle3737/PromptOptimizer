@@ -90,6 +90,7 @@ test('reasoning model requests omit explicit temperature on OpenAI-compatible ro
   const cases = [
     ['openai', 'o4-mini'],
     ['openai', 'gpt-5-mini'],
+    ['openai', 'gpt-6-luna'],
     ['openrouter', 'openai/o3'],
     ['openrouter', 'openai/gpt-5-mini'],
     ['omniroute', 'openai/o4-mini'],

@@ -2,7 +2,7 @@ import { test, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { installChromeStub, sha256Hex } from './helpers.mjs';
 import {
-  DEFAULT_SETTINGS, SCHEMA_VERSION, PROVIDER_DEFAULTS, MAX_HISTORY_MIN, MAX_HISTORY_MAX,
+  DEFAULT_SETTINGS, SCHEMA_VERSION, PROVIDER_DEFAULTS, PROVIDER_MODEL_PRESETS, MAX_HISTORY_MIN, MAX_HISTORY_MAX,
   clampMaxHistory, normalizeBaseUrl, migrateSettings, getSettings, saveSettings,
   getHistory, addHistoryEntry, removeHistoryEntry, clearHistory
 } from '../shared/storage.js';
@@ -294,4 +294,16 @@ test('optimization settings are additive, validated and preserve provider creden
   assert.equal(invalid.modeId, 'general');
   assert.equal(invalid.preferredTarget, '');
   assert.equal(invalid.optimizationIntensity, 'balanced');
+});
+
+test('December model audit removes obsolete presets without rewriting saved choices', async () => {
+  assert.ok(PROVIDER_MODEL_PRESETS.openai.some(p => p.id === 'gpt-6-luna'));
+  assert.ok(!PROVIDER_MODEL_PRESETS.openai.some(p => p.id === 'o4-mini'));
+  assert.ok(PROVIDER_MODEL_PRESETS.anthropic.some(p => p.id === 'claude-haiku-5-5'));
+  assert.ok(PROVIDER_MODEL_PRESETS.anthropic.some(p => p.id === 'claude-haiku-4-5'));
+  assert.ok(!PROVIDER_MODEL_PRESETS.anthropic.some(p => p.id === 'claude-sonnet-4-5'));
+  assert.ok(!PROVIDER_MODEL_PRESETS.gemini.some(p => p.id === 'gemini-2.5-pro' || p.id === 'gemini-2.5-flash'));
+  const chosen = { geminiModel: 'gemini-2.5-pro', anthropicModel: 'claude-haiku-4-5', openaiModel: 'o4-mini', fallback1Engine: 'anthropic', fallback1Model: 'claude-sonnet-4-5' };
+  const saved = await migrateSettings({ schemaVersion: SCHEMA_VERSION, ...chosen }, RETIRED_HASHES);
+  for (const key of Object.keys(chosen)) assert.equal(saved[key], chosen[key]);
 });

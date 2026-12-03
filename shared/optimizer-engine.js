@@ -186,7 +186,7 @@ const geminiText = candidate =>
   (candidate?.content?.parts || []).filter(p => !p.thought).map(p => p.text || '').join('');
 
 // Ported from v1.7.0: known OpenAI reasoning families reject explicit temperature.
-const fixedTemperature = model => /^(?:openai\/)?(?:o\d|gpt-5)/i.test(String(model || ''));
+const fixedTemperature = model => /^(?:openai\/)?(?:o\d|gpt-[56])/i.test(String(model || ''));
 
 const chatCompletionsSpec = (name, url, extraHeaders = {}, tokenField = 'max_tokens') => ({
   name,
