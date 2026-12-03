@@ -49,7 +49,7 @@
     if (subject && isVisible(subject) && !(REPLY_SUBJECT.test(subject.value) && hasThread(main))) {
       return { kind: 'compose', box: dialog, threadRoot: null, subject };
     }
-    return { kind: 'reply', box: dialog, threadRoot: main, subject: null };
+    return { kind: 'reply', box: dialog, threadRoot: main, subject };
   }
 
   /** Light or dark from the background Gmail actually paints behind the box. */

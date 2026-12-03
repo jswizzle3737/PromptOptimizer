@@ -3603,7 +3603,26 @@ async function runTests() {
       await checkBody('Thursday works for me. Could you send the agenda?');
       await gmail.send('Runtime.evaluate', {expression:`document.querySelector('[g_editable]').style.backgroundColor = 'rgb(12,16,24)'`});
       if (!await readGmail('ui.querySelector(".gmail-reply")?.dataset.theme === "dark"')) throw new Error('Gmail dark theme update failed.');
+      await setGmailDraft(originalGmailDraft);
+      const beforeDarkPopout = emailRequests;
+      await clickGmail('.gmail-reply__button');
+      await gmailButton('.pc-secret-notice:not([hidden]) [data-act="send"]');
+      if (!await readGmail('ui.querySelector(".gmail-reply")?.dataset.theme === "dark" && ui.querySelector(".pc-secret-notice:not([hidden])")?.textContent.includes("visible conversation")')) throw new Error('Dark pop-out approval missing or wrong scope.');
+      await gmail.send('Runtime.evaluate', { expression: `(() => {
+        const subject = document.querySelector('[name=subjectbox]');
+        subject.value = 'Re: Updated agenda';
+        subject.dispatchEvent(new Event('input', { bubbles: true }));
+      })()` });
+      if (!await readGmail('!ui.querySelector(".pc-secret-notice:not([hidden])") && ui.querySelector(".gmail-reply__status")?.textContent.includes("Your edits were kept") && editor.innerText.includes("Ask for an agenda.")')) throw new Error('Pop-out subject change did not cancel consent.');
+      if (emailRequests !== beforeDarkPopout) throw new Error('Stale pop-out request was sent.');
+      await clickGmail('.gmail-reply__button');
+      await gmailButton('.pc-secret-notice:not([hidden]) [data-act="send"]');
+      if (emailRequests !== beforeDarkPopout) throw new Error('Dark pop-out sent before approval.');
+      await clickGmail('.pc-secret-notice:not([hidden]) [data-act="send"]');
+      await checkBody('Thursday works for me. Could you send the agenda?');
+      if (!await readGmail('document.querySelector("[name=subjectbox]").value === "Re: Updated agenda"')) throw new Error('Pop-out reply changed its subject.');
       console.log('✓ Popped-out Gmail reply requires approval and follows light/dark themes');
+      console.log('✓ Dark pop-out subject edits cancel stale approval and preserve protected text');
       gmail.close();
       optionsClient.close();
       otherClient.close();

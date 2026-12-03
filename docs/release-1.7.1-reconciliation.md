@@ -22,9 +22,9 @@ Status "ported" means source and regression fixtures added; CI and live acceptan
 | History restore does not silently change provider | Passed CI 0fbe97a; Compare regression added | Restore across fallback engine; next request uses selected provider |
 | Library partial import / 500 limit | Passed CI 0fbe97a (47217740354) | Accurate result and refreshed data after partial import |
 | Contrast, Gmail light approval, dialog layout | Email workspace branding, responsive styling and pop-out light/dark regression added; new CI pending | DOM/contrast checks and browser light/dark fixtures |
-| Model list and retirement migrations | Pending | Review current official provider availability before changing defaults; preserve user-selected models |
+| Model list and retirement migrations | Official model audit and preset refresh implemented; live endpoint smoke and default decision pending | Review current official provider availability before changing defaults; preserve user-selected models |
 | Email writing-style migration | Passed CI 880cda4; conflicting-backup preservation and exact email-page guard added; new CI pending | Existing style retained; same source for Gmail and email page |
-| Minimum Chrome version and package contract | Pending | Verify compatibility, manifest resources, packaging and missing imports; retain main tests |
+| Minimum Chrome version and package contract | Chrome 116 manifest floor restored; fresh packaging CI pending | Verify compatibility, manifest resources, packaging and missing imports; retain main tests |
 | Tag-only developer tools and extracted UI modules | Pending | Review feature parity; port needed checks and modules without weakening main CI or adding duplicate publishing workflows |
 
 ## Required release gates
@@ -54,3 +54,12 @@ Sixth slice: repaired duplicate dropdown test variable; canonical email-style re
 CI at 7e98b10 passed Compare, emoji persistence, partial imports and credential isolation before failing on a wheel fixture with scrollTop=0. Root cause of the zero scroll is not yet proven; the replacement fixture settles viewport/layout, verifies the actual shadow-DOM hit target and trusted wheel delivery, then asserts positive scroll, resize retention and Escape. Scroll chaining is contained, and the v1.7.0 bottom toolbar ordering is restored. Fresh CI required.
 
 Seventh slice: 880cda4 exact-head CI 47219385491 passed. Preserve a differing/unreadable legacy writing-style backup, restrict profile messages to the actual email workspace, restore email header and textarea styling, keep the keyboard-accessible native engine select, and add responsive layout and popped-out Gmail light/dark approval fixtures. No version bump or release. Model/default reconciliation and live site/provider checks remain open.
+
+## Official provider audit — 2026-12-03
+- https://platform.claude.com/docs/en/models/overview and https://platform.claude.com/docs/en/about-claude/model-deprecations : Sonnet 5.5, Opus 5.5 and Haiku 5.5 listed; Sonnet 4.5 retired Nov 30, 2026 and Opus 4.1 retired Aug 5, 2026. Haiku 4.5 remains active despite its earliest retirement date. Do not copy the v1.7.0 assumption that it is retired.
+- https://aistudio.google.com/docs/models and https://aistudio.google.com/docs/deprecations : Gemini 3.5 Flash-Lite remains listed, 2.5 Flash and Pro redirect as of Dec 1; 2.5 Flash-Lite is restricted to eligible existing accounts.
+- https://developers.openai.com/api/docs/models/all and https://developers.openai.com/api/docs/models/gpt-6-luna : GPT-4o mini, GPT-4.1, GPT-4.1 mini and GPT-5 mini deprecated; o4-mini listed as shut down. Luna lists Chat Completions support. Omit explicit temperature on GPT-6 reasoning-family requests. Retain existing default pending live request and cost/quality checks, label deprecated presets; no silent rewrite of user selections or fallback models.
+- https://openrouter.ai/openrouter/free : documented free router; provider selection is dynamic. https://github.com/cheaper-inference/OmniRoute/blob/release/v3.8.55/docs/routing/AUTO-COMBO.md : auto routing and tier/task suffix syntax documented, actual gateway configuration and model access not verified.
+- https://developer.chrome.com/docs/extensions/reference/api/offscreen : runtime.getContexts introduced in Chrome 116; manifest now declares this minimum. Latest Chrome CI does not prove runtime acceptance on Chrome 116 itself.
+
+This slice builds on concurrent head 26d38a5 and preserves its email backup protection, layout and pop-out fixtures. Adds subject invalidation for popped-out replies, dark-theme consent and protected-text checks. No actual provider calls, minimum-version Chrome run, or real Gmail account test executed. Release remains on hold.
