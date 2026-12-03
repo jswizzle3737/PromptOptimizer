@@ -123,9 +123,10 @@
       const snapshot = editor.innerHTML;
       const route = location.href;
       const pane = readingPane(editor);
+      let threadIsCurrent = () => true;
       const isCurrent = () => enabled && host.isConnected && editor.isConnected &&
         host.parentNode === editor.parentNode && readingPane(editor) === pane &&
-        location.href === route && editor.innerHTML === snapshot;
+        location.href === route && editor.innerHTML === snapshot && threadIsCurrent();
       const currentJob = { isCurrent, cancelled: false, run: null };
       job = currentJob;
       const canContinue = () => !currentJob.cancelled && isCurrent();
@@ -140,21 +141,24 @@
         if (notes.length > EMAIL_LIMITS.notes) { status.textContent = 'Shorten the text in the reply box and try again.'; return; }
         notice ??= createSendNotice({ labelForEngine: name => ENGINE_LABELS[name] });
         if (!notice.element.isConnected) wrapper.append(notice.element);
-        const sameThread = () => extractThread(pane, EMAIL_LIMITS.email) === email;
+        // A changed incoming message invalidates both pending approval and an in-flight draft.
+        threadIsCurrent = () => extractThread(pane, EMAIL_LIMITS.email) === email;
         currentJob.run = startRun({ action: 'draft-gmail', email, notes }, {
           onStart: engine => {
             if (canContinue()) status.textContent = 'Drafting with ' + ENGINE_LABELS[engine] + '…';
           },
           async onApproval(details) {
-            if (!canContinue() || !sameThread()) return false;
+            if (!canContinue()) { cancelIfChanged(); return false; }
             status.textContent = 'Waiting for approval.';
-            return (await notice.ask(details)) && canContinue() && sameThread();
+            const approved = await notice.ask(details);
+            if (!canContinue()) { cancelIfChanged(); return false; }
+            return approved;
           }
         });
         const reply = await currentJob.run.promise;
         if (currentJob.cancelled) return;
         if (!reply) { status.textContent = 'Drafting cancelled.'; return; }
-        if (!canContinue() || !sameThread()) {
+        if (!canContinue()) {
           status.textContent = 'The conversation or reply changed. Your edits were kept.';
           return;
         }
@@ -201,7 +205,7 @@
   function setEnabled(active) {
     enabled = active;
     if (active) {
-      observer.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ['contenteditable', 'style', 'hidden'] });
+      observer.observe(document.body, { childList: true, subtree: true, characterData: true, attributes: true, attributeFilter: ['contenteditable', 'style', 'hidden', 'class', 'aria-hidden'] });
       scan();
     } else {
       observer.disconnect();
