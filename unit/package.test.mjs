@@ -31,8 +31,9 @@ test('every file the manifest or the Nano bridge needs is in the ship list', () 
   }
 });
 
-test('minimum Chrome version covers runtime.getContexts used by the Nano bridge', () => {
+test('minimum Chrome version covers trusted local storage and the Nano bridge', () => {
   const manifest = JSON.parse(read('manifest.json'));
-  assert.equal(manifest.minimum_chrome_version, '116');
+  assert.equal(manifest.minimum_chrome_version, '140');
+  assert.match(read('background/service-worker.js'), /accessLevel: 'TRUSTED_CONTEXTS'/);
   assert.match(read('background/nano-bridge.js'), /chrome\.runtime\.getContexts/);
 });

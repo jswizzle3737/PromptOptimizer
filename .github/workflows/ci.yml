@@ -120,7 +120,7 @@ jobs:
           EOF
 
   chrome-minimum:
-    name: Chrome 116 compatibility (synthetic fixtures)
+    name: Chrome 140 compatibility (synthetic fixtures)
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v7
@@ -133,12 +133,12 @@ jobs:
         run: |
           browser_url="$(curl --fail --silent --show-error --retry 3 \
             https://googlechromelabs.github.io/chrome-for-testing/known-good-versions-with-downloads.json \
-            | node -e 'const {versions} = JSON.parse(require("node:fs").readFileSync(0, "utf8")); const matches = versions.filter(v => v.version.startsWith("116.") && v.downloads.chrome?.some(x => x.platform === "linux64")); const selected = matches.at(-1); if (!selected) throw Error("No Chrome 116 binary"); process.stdout.write(selected.downloads.chrome.find(x => x.platform === "linux64").url)')"
-          curl --fail --silent --show-error --retry 3 --location "$browser_url" --output "$RUNNER_TEMP/chrome-116.zip"
-          unzip -q "$RUNNER_TEMP/chrome-116.zip" -d "$RUNNER_TEMP"
+            | node -e 'const {versions} = JSON.parse(require("node:fs").readFileSync(0, "utf8")); const matches = versions.filter(v => v.version.startsWith("140.") && v.downloads.chrome?.some(x => x.platform === "linux64")); const selected = matches.at(-1); if (!selected) throw Error("No Chrome 140 binary"); process.stdout.write(selected.downloads.chrome.find(x => x.platform === "linux64").url)')"
+          curl --fail --silent --show-error --retry 3 --location "$browser_url" --output "$RUNNER_TEMP/chrome-140.zip"
+          unzip -q "$RUNNER_TEMP/chrome-140.zip" -d "$RUNNER_TEMP"
           browser="$RUNNER_TEMP/chrome-linux64/chrome"
           "$browser" --version
-          "$browser" --version | grep -E '116\.'
+          "$browser" --version | grep -E '140\.'
           printf 'BROWSER_PATH=%s\n' "$browser" >> "$GITHUB_ENV"
       - name: Browser tests at the declared minimum version
         run: node test_extension.js
