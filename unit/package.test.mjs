@@ -37,3 +37,19 @@ test('minimum Chrome version covers trusted local storage and the Nano bridge', 
   assert.match(read('background/service-worker.js'), /accessLevel: 'TRUSTED_CONTEXTS'/);
   assert.match(read('background/nano-bridge.js'), /chrome\.runtime\.getContexts/);
 });
+
+test('release publishes only the same workflow validated artifact', () => {
+  const ci = read('.github/workflows/ci.yml');
+  const publish = ci.slice(ci.indexOf('\n  release:'));
+  const testJob = ci.slice(0, ci.indexOf('\n  chrome-minimum:'));
+  assert.ok(testJob.indexOf('Validate manifest and zip') < testJob.indexOf('Upload validated ZIP'));
+  assert.match(testJob, /actions\/upload-artifact@v4/);
+  assert.match(testJob, /sha256sum/);
+  assert.match(publish, /actions\/download-artifact@v4/);
+  assert.match(publish, /needs\.test\.outputs\.artifact_name/);
+  assert.match(publish, /needs\.test\.outputs\.zip_sha256/);
+  assert.match(publish, /sha256sum --check --strict/);
+  assert.ok(publish.indexOf('sha256sum --check --strict') < publish.indexOf('gh release create'));
+  assert.doesNotMatch(publish, /node package\.mjs/);
+  assert.match(publish, /needs: \[test, chrome-minimum\]/);
+});

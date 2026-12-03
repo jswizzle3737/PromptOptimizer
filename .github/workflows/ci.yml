@@ -12,6 +12,10 @@ jobs:
   test:
     name: Unit tests, browser tests, and package
     runs-on: ubuntu-24.04
+    outputs:
+      zip_name: ${{ steps.package_identity.outputs.zip_name }}
+      zip_sha256: ${{ steps.package_identity.outputs.zip_sha256 }}
+      artifact_name: ${{ steps.package_identity.outputs.artifact_name }}
     steps:
       - name: Checkout
         uses: actions/checkout@v7
@@ -112,12 +116,31 @@ jobs:
           if (
             packedManifest.manifest_version !== manifest.manifest_version ||
             packedManifest.name !== manifest.name ||
+            packedManifest.minimum_chrome_version !== manifest.minimum_chrome_version ||
             packedManifest.version !== manifest.version
           ) {
             fail('packaged manifest.json does not match the source manifest');
           }
           console.log(`manifest.json valid (MV3 ${manifest.name} ${manifest.version}); ${zip} ok`);
           EOF
+
+      - name: Record validated package identity
+        id: package_identity
+        run: |
+          version="$(node -p 'require("./manifest.json").version')"
+          zip_name="promptoptimizer-$version.zip"
+          zip_sha256="$(sha256sum "dist/$zip_name" | cut -d ' ' -f 1)"
+          artifact_name="validated-promptoptimizer-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          printf 'zip_name=%s\nzip_sha256=%s\nartifact_name=%s\n' "$zip_name" "$zip_sha256" "$artifact_name" >> "$GITHUB_OUTPUT"
+          echo "Validated ZIP SHA-256: $zip_sha256"
+
+      - name: Upload validated ZIP
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ steps.package_identity.outputs.artifact_name }}
+          path: dist/${{ steps.package_identity.outputs.zip_name }}
+          if-no-files-found: error
+          compression-level: 0
 
   chrome-minimum:
     name: Chrome 140 compatibility (synthetic fixtures)
@@ -160,21 +183,27 @@ jobs:
       - uses: actions/setup-node@v7
         with:
           node-version: "26"
-      - name: Publish ZIP for a new manifest version
+      - name: Download the validated ZIP from this workflow run
+        uses: actions/download-artifact@v4
+        with:
+          name: ${{ needs.test.outputs.artifact_name }}
+          path: dist
+      - name: Verify and publish the validated ZIP
         env:
           GH_TOKEN: ${{ github.token }}
+          ZIP_NAME: ${{ needs.test.outputs.zip_name }}
+          ZIP_SHA256: ${{ needs.test.outputs.zip_sha256 }}
         run: |
           version="$(node -p 'require("./manifest.json").version')"
           tag="v$version"
+          expected_name="promptoptimizer-$version.zip"
+          test "$ZIP_NAME" = "$expected_name"
+          [[ "$ZIP_SHA256" =~ ^[a-f0-9]{64}$ ]]
+          printf '%s  %s\n' "$ZIP_SHA256" "dist/$ZIP_NAME" | sha256sum --check --strict
           if gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-            echo "Release $tag already exists."
+            echo "Release $tag already exists; refusing to replace the published asset."
             exit 0
           fi
-          if ! command -v zip >/dev/null; then
-            sudo apt-get update
-            sudo apt-get install -y zip
-          fi
-          node package.mjs
-          gh release create "$tag" "dist/promptoptimizer-$version.zip" \
+          gh release create "$tag" "dist/$ZIP_NAME" \
             --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
             --title "PromptOptimizer $version" --generate-notes

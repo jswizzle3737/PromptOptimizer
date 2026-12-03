@@ -39,6 +39,10 @@ const storageIsolationReady = (async () => {
     return false;
   }
 })();
+const ISOLATION_ERROR = 'PromptOptimizer is disabled because private storage could not be protected. Restart Chrome or update the browser before using it.';
+async function requireStorageIsolation() {
+  if (!(await storageIsolationReady)) throw new Error(ISOLATION_ERROR);
+}
 const PUBLIC_SETTINGS = ['theme', 'preferredEngine', 'preferredFramework', 'variantCount',
   'includePageContext', 'enableFloatingWidget', 'quickRepairEnabled', 'modeId', 'preferredTarget', 'optimizationIntensity'];
 function publicSettings(value) {
@@ -54,7 +58,7 @@ function isOwnPage(sender, pathname) {
   } catch { return false; }
 }
 async function readState(keys) {
-  await storageIsolationReady;
+  await requireStorageIsolation();
   const want = new Set(Array.isArray(keys) ? keys : []);
   const state = {};
   if (want.has('settings')) state.settings = publicSettings(await getSettings());
@@ -64,7 +68,7 @@ async function readState(keys) {
   return state;
 }
 chrome.storage.onChanged.addListener(async (changes, area) => {
-  if (area !== 'local') return;
+  if (area !== 'local' || !(await storageIsolationReady)) return;
   const relayed = {};
   for (const key of ['promptcraft_settings', 'promptcraft_frameworks', SITES_KEY]) {
     if (!changes[key]) continue;
@@ -93,6 +97,7 @@ const activeSiteRuns = new Map();
 /* ---------------------------------------------------------------------- */
 
 chrome.runtime.onInstalled.addListener(async () => {
+  if (!(await storageIsolationReady)) return;
   // removeAll first: reloading an unpacked extension re-fires onInstalled and a
   // second create() with the same id fails with "duplicate id".
   await chrome.contextMenus.removeAll();
@@ -114,9 +119,13 @@ chrome.runtime.onInstalled.addListener(async () => {
   await writeUserData(syncSiteScripts);
 });
 
-chrome.runtime.onStartup.addListener(() => writeUserData(syncSiteScripts));
+chrome.runtime.onStartup.addListener(async () => {
+  if (await storageIsolationReady) await writeUserData(syncSiteScripts);
+});
 
-chrome.permissions.onRemoved.addListener(() => writeUserData(syncSiteScripts));
+chrome.permissions.onRemoved.addListener(async () => {
+  if (await storageIsolationReady) await writeUserData(syncSiteScripts);
+});
 
 /* ---------------------------------------------------------------------- */
 /* Opening the optimizer                                                   */
@@ -132,7 +141,7 @@ chrome.permissions.onRemoved.addListener(() => writeUserData(syncSiteScripts));
  *    viewer): hand the text to the toolbar popup instead.
  */
 async function openOptimizer(tab, payload) {
-  if (!tab?.id) return;
+  if (!tab?.id || !(await storageIsolationReady)) return;
 
   try {
     await chrome.tabs.sendMessage(tab.id, { type: 'OPEN_OPTIMIZER_MODAL', payload });
@@ -293,6 +302,8 @@ function cancelSiteRuns(origin) {
 }
 
 async function runFromSender(payload, sender, controller, io = {}) {
+  await requireStorageIsolation();
+  if (controller.signal.aborted) throw new CancelledError();
   const origin = sender?.tab ? toOrigin(sender.url || sender.tab.url) : null;
   let runs;
   if (origin) {
@@ -441,7 +452,10 @@ const PORT_ACTIONS = new Set(['optimize', 'refine', 'clarify', 'repair']);
 
 let writes = Promise.resolve();
 function writeUserData(operation) {
-  const result = writes.then(operation);
+  const result = writes.then(async () => {
+    await requireStorageIsolation();
+    return operation();
+  });
   writes = result.catch(() => {});
   return result;
 }
@@ -482,11 +496,15 @@ const USER_WRITES = new Map([
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   (async () => {
     try {
+      await requireStorageIsolation();
       if (PAGE_ONLY.has(message.type) && !isOwnPage(sender)) {
         throw new Error('Not allowed from a web page.');
       }
 
       switch (message.type) {
+        case 'STORAGE_STATUS':
+          sendResponse({ success: true });
+          break;
         case 'READ_EMAIL_STYLE': {
           if (!isOwnPage(sender, '/options/email-reply.html')) throw new Error('Writing style is private to the email workspace.');
           sendResponse({ success: true, data: await readCanonicalEmailStyle() });

@@ -21,7 +21,10 @@ import { getTargetProfile, TARGET_PROFILES } from '../shared/target-profiles.js'
 import { createAdvancedControls, createResultTabs } from '../shared/pco-controls.js';
 import { GMAIL_ORIGIN } from '../shared/email-draft.js';
 
+import { requireProtectedStorageUI } from '../shared/storage-guard.js';
+
 document.addEventListener('DOMContentLoaded', async () => {
+  if (!(await requireProtectedStorageUI())) return;
   hydrateIcons(document);
 
   const el = {
