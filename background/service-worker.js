@@ -28,12 +28,33 @@ const GMAIL_SCOPES = {
   revise: 'This sends your draft, your requested change, any visible conversation, style instructions and selected samples.',
   summary: 'This sends the visible conversation only.'
 };
+// Chrome's storage boundary is enforced independently of the key-free message relay.
+const storageIsolationReady = (async () => {
+  if (typeof chrome.storage.local.setAccessLevel !== 'function') return false;
+  try {
+    await chrome.storage.local.setAccessLevel({ accessLevel: 'TRUSTED_CONTEXTS' });
+    return true;
+  } catch {
+    console.warn('PromptOptimizer could not restrict local storage to trusted contexts.');
+    return false;
+  }
+})();
 const PUBLIC_SETTINGS = ['theme', 'preferredEngine', 'preferredFramework', 'variantCount',
   'includePageContext', 'enableFloatingWidget', 'quickRepairEnabled'];
 function publicSettings(value) {
-  return Object.fromEntries(PUBLIC_SETTINGS.filter(key => value && Object.hasOwn(value, key)).map(key => [key, value[key]]));
+  return Object.fromEntries(PUBLIC_SETTINGS.filter(key => value && Object.hasOwn(value, key) &&
+    ['boolean', 'number', 'string'].includes(typeof value[key])).map(key => [key, value[key]]));
+}
+function isOwnPage(sender, pathname) {
+  try {
+    const url = new URL(sender?.url);
+    const own = new URL(chrome.runtime.getURL(''));
+    return url.protocol === 'chrome-extension:' && url.protocol === own.protocol &&
+      url.host === own.host && (!pathname || url.pathname === pathname);
+  } catch { return false; }
 }
 async function readState(keys) {
+  await storageIsolationReady;
   const want = new Set(Array.isArray(keys) ? keys : []);
   const state = {};
   if (want.has('settings')) state.settings = publicSettings(await getSettings());
@@ -300,7 +321,7 @@ async function runRequest(payload = {}, sender, io = {}) {
       toOrigin(sender.url) !== GMAIL_ORIGIN || !(await getSites()).includes(GMAIL_ORIGIN))) {
     throw new Error('Enable the reply star on Gmail from the PromptOptimizer toolbar.');
   }
-  if (action === 'draft-email' && sender?.url !== chrome.runtime.getURL('options/email-reply.html')) {
+  if (action === 'draft-email' && !isOwnPage(sender, '/options/email-reply.html')) {
     throw new Error('Open Email replies from the extension to draft a reply.');
   }
   const task = gmail ? (payload.task ?? 'reply') : 'reply';
@@ -441,7 +462,7 @@ const USER_WRITES = new Map([
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   (async () => {
     try {
-      if (PAGE_ONLY.has(message.type) && sender.tab && !sender.url?.startsWith(chrome.runtime.getURL(''))) {
+      if (PAGE_ONLY.has(message.type) && !isOwnPage(sender)) {
         throw new Error('Not allowed from a web page.');
       }
 

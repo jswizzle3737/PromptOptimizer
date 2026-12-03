@@ -26,8 +26,11 @@ function resetBehaviour() {
 resetBehaviour();
 
 const stub = installChromeStub();
+let storageAccessLevel;
+chrome.storage.local.setAccessLevel = async options => { storageAccessLevel = options.accessLevel; };
 Object.assign(globalThis.chrome, {
   runtime: {
+    getURL: path => 'chrome-extension://fixture/' + path,
     onInstalled: on('installed'),
     onStartup: on('startup'),
     onMessage: on('message'),
@@ -158,7 +161,7 @@ test('install recreates the menu from scratch and migrates stored settings', asy
 
 /* ----------------------------------------------------------- site opt-in */
 
-const send = (message, sender = {}) => new Promise(resolve => {
+const send = (message, sender = { url: 'chrome-extension://fixture/options/options.html' }) => new Promise(resolve => {
   const [listener] = listeners.message;
   listener(message, sender, resolve);
 });
@@ -645,4 +648,15 @@ test('Gmail summary asks for provider approval and sends no style or draft', asy
     assert.equal(calls, 1);
     assert.equal(port.posted.at(-1).type, 'done');
   } finally { globalThis.fetch = originalFetch; }
+});
+
+test('local credential storage is restricted and privileged writes require extension origin', async () => {
+  assert.equal(storageAccessLevel, 'TRUSTED_CONTEXTS');
+  const write = { type: 'WRITE_USER_DATA', operation: 'saveSettings', payload: { openaiApiKey: 'fixture-only' } };
+  const denied = await send(write, { url: 'https://example.com/', tab: { id: 7 } });
+  assert.equal(denied.success, false);
+  const foreign = await send(write, { url: 'chrome-extension://foreign/options/options.html' });
+  assert.equal(foreign.success, false);
+  assert.equal((await send(write)).success, true);
+  assert.equal(stub.promptcraft_settings.openaiApiKey, 'fixture-only');
 });

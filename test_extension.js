@@ -1804,13 +1804,71 @@ async function runTests() {
       });
       console.log(`✓ PromptOptimizer Shadow DOM Injected into Chat Page: ${hostCheck.result.value}`);
 
-      // Helper to evaluate in isolated world
-      const evalInIsolated = (expr, awaitPromise = false) => pageClient.send('Runtime.evaluate', {
-        expression: expr,
-        contextId: isolatedContextId || undefined,
-        returnByValue: true,
-        awaitPromise
+      // Test-only CDP bridge: set up synthetic settings in the trusted Options
+      // page, not in the content script. No production message bypass is added.
+      await pageClient.send('Runtime.addBinding', { name: '__fixtureStorageRequest' });
+      pageClient.onEvent(evt => {
+        if (evt.method !== 'Runtime.bindingCalled' || evt.params.name !== '__fixtureStorageRequest' ||
+            evt.params.executionContextId !== isolatedContextId) return;
+        const contextId = evt.params.executionContextId;
+        (async () => {
+          const request = JSON.parse(evt.params.payload);
+          try {
+            if (!['get', 'set'].includes(request.operation)) throw new Error('Unknown fixture operation');
+            const response = await optionsClient.send('Runtime.evaluate', {
+              expression: `chrome.storage.local[${JSON.stringify(request.operation)}](${JSON.stringify(request.value)})`,
+              awaitPromise: true, returnByValue: true
+            });
+            if (response.exceptionDetails) throw new Error('Trusted fixture storage operation failed');
+            await pageClient.send('Runtime.evaluate', { contextId,
+              expression: `globalThis.__fixtureStorageResolve(${request.id}, true, ${JSON.stringify(response.result.value ?? null)})` });
+          } catch (error) {
+            await pageClient.send('Runtime.evaluate', { contextId,
+              expression: `globalThis.__fixtureStorageResolve(${request.id}, false, ${JSON.stringify(String(error))})` });
+          }
+        })().catch(error => console.error('Fixture storage bridge failed:', error));
       });
+      const initializedFixtureContexts = new Set();
+      const evalInIsolated = async (expr, awaitPromise = false) => {
+        const contextId = isolatedContextId || undefined;
+        if (contextId && !initializedFixtureContexts.has(contextId)) {
+          const setup = await pageClient.send('Runtime.evaluate', { contextId, expression: `(() => {
+            let id = 0;
+            const pending = new Map();
+            const request = (operation, value) => new Promise((resolve, reject) => {
+              const key = ++id;
+              pending.set(key, { resolve, reject });
+              globalThis.__fixtureStorageRequest(JSON.stringify({ id: key, operation, value }));
+            });
+            globalThis.__fixtureStorageResolve = (key, ok, value) => {
+              const call = pending.get(key);
+              pending.delete(key);
+              if (call) (ok ? call.resolve : call.reject)(value);
+            };
+            globalThis.__fixtureStorageGet = (value, cb) => {
+              const result = request('get', value);
+              if (cb) result.then(cb);
+              return result;
+            };
+            globalThis.__fixtureStorageSet = value => request('set', value);
+            return true;
+          })()` });
+          if (setup.exceptionDetails) throw new Error('Cannot initialize trusted fixture storage bridge');
+          initializedFixtureContexts.add(contextId);
+        }
+        return pageClient.send('Runtime.evaluate', { expression: expr, contextId, returnByValue: true, awaitPromise });
+      };
+      const isolation = await evalInIsolated(`(async () => {
+        const safe = await chrome.runtime.sendMessage({ type: 'READ_STATE', keys: ['settings'] });
+        let directBlocked = false;
+        try { await chrome.storage.local.get('promptcraft_settings'); }
+        catch { directBlocked = true; }
+        return { directBlocked, safe: safe.success && !Object.keys(safe.state.settings).some(key => /apiKey/i.test(key)) };
+      })()`, true);
+      if (!isolation.result.value?.directBlocked || !isolation.result.value?.safe) {
+        throw new Error('Content script could access trusted storage or received credential fields.');
+      }
+      console.log('✓ Content-script direct storage access blocked; UI settings relay contains no API keys');
 
       // Helper to open the in-page modal via the service worker command route
       const openModalViaSwCommand = async (urlFragment) => {
@@ -2016,10 +2074,10 @@ async function runTests() {
         const toggle = $('#pc-context-toggle');
         toggle.click();
         await wait(500);
-        out.contextSaved = (await chrome.storage.local.get('promptcraft_settings')).promptcraft_settings.includePageContext;
+        out.contextSaved = (await __fixtureStorageGet('promptcraft_settings')).promptcraft_settings.includePageContext;
         toggle.click();
         await wait(500);
-        out.contextCleared = (await chrome.storage.local.get('promptcraft_settings')).promptcraft_settings.includePageContext;
+        out.contextCleared = (await __fixtureStorageGet('promptcraft_settings')).promptcraft_settings.includePageContext;
 
         $('#pc-library-btn').click();
         const items = await until(() => root.querySelectorAll('.pc-libpick__item').length && root.querySelectorAll('.pc-libpick__item'));
@@ -2093,7 +2151,7 @@ async function runTests() {
       }
       const persistedInPage = await evalInIsolated(`
         new Promise(r => setTimeout(() =>
-          chrome.storage.local.get('promptcraft_settings', x => r(x.promptcraft_settings.theme)), 400))
+          __fixtureStorageGet('promptcraft_settings', x => r(x.promptcraft_settings.theme)), 400))
       `, true);
       if (persistedInPage.result.value !== 'manuscript') {
         throw new Error('In-page design pick was not persisted through the worker: ' + persistedInPage.result.value);
@@ -2234,7 +2292,7 @@ async function runTests() {
           form.requestSubmit();
           await wait(700);
           const stored = await new Promise(r =>
-            chrome.storage.local.get('promptcraft_library', x => r(x.promptcraft_library || [])));
+            __fixtureStorageGet('promptcraft_library', x => r(x.promptcraft_library || [])));
           return {
             chips,
             closed: form.hidden,
@@ -2325,8 +2383,8 @@ async function runTests() {
       const quickStarRes = await evalInIsolated(`(async () => {
         const wait = ms => new Promise(r => setTimeout(r, ms));
         const until = async (fn, ms = 8000) => { const t = Date.now(); while (Date.now() - t < ms) { const v = fn(); if (v) return v; await wait(100); } return null; };
-        const stored = await chrome.storage.local.get('promptcraft_settings');
-        await chrome.storage.local.set({
+        const stored = await __fixtureStorageGet('promptcraft_settings');
+        await __fixtureStorageSet({
           promptcraft_settings: { ...stored.promptcraft_settings, preferredEngine: 'offline', preferredFramework: 'rtf' }
         });
 
@@ -2448,9 +2506,9 @@ async function runTests() {
       const geminiRes = await evalInIsolated(`(async () => {
         const wait = ms => new Promise(r => setTimeout(r, ms));
         const until = async (fn, ms = 8000) => { const t = Date.now(); while (Date.now() - t < ms) { const v = fn(); if (v) return v; await wait(50); } return null; };
-        const stored = await chrome.storage.local.get('promptcraft_settings');
+        const stored = await __fixtureStorageGet('promptcraft_settings');
         const baseSettings = stored.promptcraft_settings || {};
-        await chrome.storage.local.set({
+        await __fixtureStorageSet({
           promptcraft_settings: {
             ...baseSettings,
             preferredEngine: 'omniroute',
@@ -2591,9 +2649,9 @@ async function runTests() {
       const twoStageRes = await evalInIsolated(`(async () => {
         const wait = ms => new Promise(r => setTimeout(r, ms));
         const until = async (fn, ms = 8000) => { const t = Date.now(); while (Date.now() - t < ms) { const v = fn(); if (v) return v; await wait(40); } return null; };
-        const stored = await chrome.storage.local.get('promptcraft_settings');
+        const stored = await __fixtureStorageGet('promptcraft_settings');
         const baseSettings = stored.promptcraft_settings || {};
-        await chrome.storage.local.set({
+        await __fixtureStorageSet({
           promptcraft_settings: {
             ...baseSettings,
             preferredEngine: 'omniroute',
@@ -2681,7 +2739,7 @@ async function runTests() {
         const step1CancelVal = ta.value;
 
         // 5. Mid-flight composer edit snapshot guard aborts Step 2 overwrite
-        await chrome.storage.local.set({
+        await __fixtureStorageSet({
           promptcraft_settings: { ...baseSettings, preferredEngine: 'omniroute', omnirouteEnabled: true, omnirouteBaseUrl: '${fixtureUrl('127.0.0.1', '/v1')}', quickRepairEnabled: false, enableFloatingWidget: true }
         });
         await wait(120);
@@ -2695,7 +2753,7 @@ async function runTests() {
         const snapshotPreservedValue = ta.value;
 
         // 6. > 8000 char refusal + Clear-composer auto-reset
-        await chrome.storage.local.set({
+        await __fixtureStorageSet({
           promptcraft_settings: { ...baseSettings, preferredEngine: 'omniroute', omnirouteEnabled: true, omnirouteBaseUrl: '${fixtureUrl('127.0.0.1', '/v1')}', quickRepairEnabled: true, enableFloatingWidget: true }
         });
         await wait(120);
@@ -2716,7 +2774,7 @@ async function runTests() {
         const clearedIdle = await until(() => star.dataset.state === 'idle' && !star.classList.contains('is-revert'));
 
         // Restore clean offline settings
-        await chrome.storage.local.set({
+        await __fixtureStorageSet({
           promptcraft_settings: { ...baseSettings, preferredEngine: 'offline', preferredFramework: 'rtf', quickRepairEnabled: true }
         });
 

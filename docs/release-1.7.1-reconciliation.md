@@ -15,7 +15,7 @@ Status "ported" means source and regression fixtures added; CI and live acceptan
 | GitHub fine-grained / GitLab tokens; OpenRouter label | Ported in first slice | Synthetic token fixtures; approval required for detected secrets |
 | Gmail draft / compose / pop-out, subject, Polish, Revise, Summarize, Undo and theme | Source port; CI and remaining browser parity pending | Browser scenarios for each action; preserve stale-thread invalidation, user edits, signatures, quotes and approval gate |
 | Session-limited approval preference | Pending design and parity | Explicit opt-in only; scope by surface, destination, model, origin and operation; secrets/fallback always require approval; no silent transfer |
-| Credential access isolation and extension-origin checks | Key-free state relay and content migration; trusted-context storage lock and test harness migration pending | Preserve legitimate page operations while restricting credentials to trusted extension contexts; test denied requests and settings migration |
+| Credential access isolation and extension-origin checks | Key-free state relay, trusted-context lock and extension-origin guards implemented; browser and compatibility verification pending | Preserve legitimate page operations while restricting credentials to trusted extension contexts; test denied requests and settings migration |
 | Mode, intensity, target controls and saved settings | Pending | Preserve existing settings and frameworks; verify defaults, migrations, engine input and all surfaces |
 | Emoji picker, popup Compare and toolbar layout | Pending | Verify selection persistence, undo, variants, restore, edit and loading |
 | Scrollable dropdowns / shadow panel positioning and layout | Pending | Real browser wheel and keyboard navigation; scroll position retained, cleanup |
@@ -43,4 +43,4 @@ Status "ported" means source and regression fixtures added; CI and live acceptan
 
 Current status: first slice only; no version bump, tag, release, or publication. Live provider and browser-site verification not yet performed.
 
-Second slice: advanced Gmail source port and summary tests; preserve approval on every external email request (session bypass deferred), thread/editor/subject snapshots and protected text. Key-free UI state migration does not enforce storage isolation until the trusted-context lock and privileged test fixture migration are complete. No release version change.
+Second slice: advanced Gmail source port and summary tests; preserve approval on every external email request (session bypass deferred), thread/editor/subject snapshots and protected text. Trusted-context lock now requests Chrome storage isolation and the test harness moves synthetic setup into trusted Options via CDP. Enforcement must be verified by fresh Chrome browser CI; unsupported or failing Chrome APIs do not establish isolation. No release version change.
