@@ -690,3 +690,31 @@ test('canonical writing style is private to trusted pages and preserves selected
   await send({ ...write, payload: { instructions: '', samples: [] } }, page);
   assert.deepEqual((await send({ type: 'READ_EMAIL_STYLE' }, page)).data, { instructions: '', samples: [] });
 });
+
+test('v1.7.0-shaped saved state survives the worker upgrade and stays private', async () => {
+  const settings = {
+    schemaVersion: 6, preferredEngine: 'openrouter', openrouterApiKey: 'fixture-upgrade-key',
+    openrouterModel: 'custom/upgrade-model', preferredFramework: 'custom-upgrade',
+    theme: 'light', modeId: 'coding', preferredTarget: 'claude',
+    optimizationIntensity: 'light', variantCount: 2, showDiffView: true,
+    allowCloudFallback: true, fallback1Engine: 'anthropic', fallback1Model: 'claude-haiku-4-5',
+    customSystemPrompt: 'Synthetic upgrade instruction', maxHistoryItems: 20
+  };
+  const framework = { id: 'custom-upgrade', name: 'Upgrade example', icon: '👩🏽‍💻', tagline: 'Synthetic', systemPrompt: 'Example instruction', template: '{{prompt}}' };
+  const history = [{ id: 'hist-upgrade', timestamp: 12345, original: 'Synthetic input', optimized: 'Synthetic output', engine: 'openrouter', framework: 'custom-upgrade' }];
+  const library = [{ id: 'lib-upgrade', title: 'Saved example', text: 'Synthetic library content', original: '', labels: ['example'], framework: 'custom-upgrade', engine: 'openrouter', createdAt: 12345, updatedAt: 12345 }];
+  const style = { instructions: 'Synthetic writing preference', samples: [{ name: 'fixture.txt', text: 'Synthetic sample', selected: true }] };
+  Object.assign(stub, { promptcraft_settings: settings, promptcraft_frameworks: [framework],
+    promptcraft_history: history, promptcraft_library: library, 'promptoptimizer.emailStyle.v1': style });
+  await fire('installed', { reason: 'update', previousVersion: '1.7.0' });
+  for (const key of Object.keys(settings)) assert.deepEqual(stub.promptcraft_settings[key], settings[key], key);
+  assert.deepEqual(stub.promptcraft_history, history);
+  assert.deepEqual(stub.promptcraft_library, library);
+  assert.deepEqual(stub.promptcraft_frameworks, [framework]);
+  assert.deepEqual(stub['promptoptimizer.emailStyle.v1'], style);
+  const page = { url: 'https://mail.google.com/mail/u/0/', tab: { id: 7 } };
+  const safe = await send({ type: 'READ_STATE', keys: ['settings', 'emailStyle'] }, page);
+  assert.equal(safe.success, true);
+  assert.doesNotMatch(JSON.stringify(safe), /fixture-upgrade-key|Synthetic upgrade instruction|Synthetic writing preference/);
+  assert.equal((await send({ type: 'READ_EMAIL_STYLE' }, page)).success, false);
+});
