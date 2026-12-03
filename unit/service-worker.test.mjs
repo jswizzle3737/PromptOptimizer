@@ -608,3 +608,41 @@ test('ports with other names are ignored', async () => {
   await settle();
   assert.deepEqual(port.posted, []);
 });
+
+test('page state omits credentials, custom guidelines and arbitrary keys', async () => {
+  stub.promptcraft_settings = { schemaVersion: 6, preferredEngine: 'openai', openaiApiKey: 'fixture-only', customSystemPrompt: 'private guideline', unknownSecret: 'private value' };
+  const res = await send({ type: 'READ_STATE', keys: ['settings', 'sites', 'unknownSecret'] }, { tab: { id: 7 }, url: 'https://example.com' });
+  assert.equal(res.success, true);
+  assert.equal(res.state.settings.preferredEngine, 'openai');
+  assert.ok(!JSON.stringify(res).includes('fixture-only'));
+  assert.ok(!JSON.stringify(res).includes('private'));
+  assert.ok(!Object.hasOwn(res.state, 'unknownSecret'));
+});
+test('Gmail summary asks for provider approval and sends no style or draft', async () => {
+  const gmail = 'https://mail.google.com/mail/u/0/';
+  stub.promptcraft_sites = ['https://mail.google.com'];
+  stub.promptcraft_settings = { schemaVersion: 6, preferredEngine: 'openai', openaiApiKey: 'fixture-only' };
+  const originalFetch = globalThis.fetch;
+  let calls = 0;
+  globalThis.fetch = async (_url, init) => {
+    calls++;
+    const request = JSON.parse(init.body);
+    assert.match(request.messages[1].content, /<conversation>/);
+    assert.doesNotMatch(request.messages[1].content, /private style|private draft/);
+    return new Response(JSON.stringify({ choices: [{ message: { content: 'Key points\n- Meet Thursday' } }] }));
+  };
+  try {
+    const port = fakePort('optimize', { frameId: 0, url: gmail, tab: { url: gmail } });
+    await fire('connect', port);
+    const pending = port.send({ type: 'start', payload: { action: 'draft-gmail', task: 'summary', email: 'Meet Thursday.', instructions: 'private style', draft: 'private draft' } });
+    await settle();
+    const approval = port.posted.find(m => m.type === 'approval');
+    assert.ok(approval);
+    assert.equal(approval.details.email, 'This sends the visible conversation only.');
+    assert.equal(calls, 0);
+    await port.send({ type: 'approval', id: approval.id, approved: true });
+    await pending;
+    assert.equal(calls, 1);
+    assert.equal(port.posted.at(-1).type, 'done');
+  } finally { globalThis.fetch = originalFetch; }
+});

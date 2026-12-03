@@ -891,9 +891,15 @@
     }
 
     /* Storage helpers -------------------------------------------------- */
+    async function readPageState(keys) {
+      const res = await chrome.runtime.sendMessage({ type: 'READ_STATE', keys });
+      if (!res?.success) throw new Error(res?.error || 'Could not read extension state.');
+      return { promptcraft_settings: res.state.settings, promptcraft_frameworks: res.state.frameworks,
+        promptcraft_sites: res.state.sites, promptcraft_library: res.state.library };
+    }
     async function getSettings() {
       try {
-        const stored = await chrome.storage.local.get('promptcraft_settings');
+        const stored = await readPageState(['settings']);
         return stored.promptcraft_settings || {};
       } catch {
         return {};
@@ -902,7 +908,7 @@
 
     async function getFrameworksList() {
       try {
-        const stored = await chrome.storage.local.get('promptcraft_frameworks');
+        const stored = await readPageState(['frameworks']);
         if (Array.isArray(stored.promptcraft_frameworks) && stored.promptcraft_frameworks.length) {
           return stored.promptcraft_frameworks;
         }
@@ -931,7 +937,7 @@
         settings = preloaded.settings || {};
       } else {
         try {
-          const stored = await chrome.storage.local.get(['promptcraft_frameworks', 'promptcraft_settings']);
+          const stored = await readPageState(['frameworks', 'settings']);
           if (Array.isArray(stored.promptcraft_frameworks) && stored.promptcraft_frameworks.length) {
             frameworks = stored.promptcraft_frameworks;
           }
@@ -1039,7 +1045,7 @@
 
       let stored = {};
       try {
-        stored = await chrome.storage.local.get(['promptcraft_settings', 'promptcraft_frameworks']);
+        stored = await readPageState(['settings', 'frameworks']);
       } catch {}
       if (!isModalOpen) return;
       const settings = stored.promptcraft_settings || {};
@@ -2103,7 +2109,7 @@
     const libraryPicker = ds?.assist && ds?.library
       ? ds.assist.createLibraryPicker({
         idPrefix: 'pc-lib',
-        getEntries: ds.library.getLibrary,
+        getEntries: async () => (await readPageState(['library'])).promptcraft_library || [],
         onClose: () => libraryBtn.setAttribute('aria-pressed', 'false'),
         onUse: (text, entry) => {
           setLibraryOpen(false);
@@ -2926,8 +2932,9 @@
     window.addEventListener('popstate', syncQuickResetWatchers);
     window.addEventListener('hashchange', syncQuickResetWatchers);
 
-    chrome.storage.onChanged.addListener((changes, area) => {
-      if (area !== 'local') return;
+    chrome.runtime.onMessage.addListener(message => {
+      if (message?.type !== 'STATE_CHANGED') return;
+      const changes = message.changes || {};
       if (!builtInSite && changes.promptcraft_sites) {
         const { oldValue = [], newValue = [] } = changes.promptcraft_sites;
         if (oldValue.includes(origin) !== newValue.includes(origin)) setSiteAvailable(newValue.includes(origin));
@@ -2961,7 +2968,7 @@
     (async () => {
       let stored = {};
       try {
-        stored = await chrome.storage.local.get(['promptcraft_settings', 'promptcraft_frameworks', 'promptcraft_sites']);
+        stored = await readPageState(['settings', 'frameworks', 'sites']);
       } catch {}
       const settings = stored.promptcraft_settings || {};
       widgetEnabled = settings.enableFloatingWidget !== false;
