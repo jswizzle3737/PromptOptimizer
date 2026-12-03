@@ -7,6 +7,7 @@ import { checkBuiltInPromptApiStatus, verifyProvider } from '../shared/optimizer
 import { NANO_SESSION_OPTIONS } from '../shared/nano.js';
 import { engineOptions, DEFAULT_ENGINE, ENGINE_LABELS } from '../shared/engines.js';
 import { writeUserData } from '../shared/run-client.js';
+import { createAdvancedControls } from '../shared/pco-controls.js';
 import {
   LIBRARY_KEY, LIMITS, getLibrary,
   collectLabels, filterLibrary, normalizeLabels, deriveTitle
@@ -123,6 +124,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     return {
       preferredEngine: engineSelect,
       preferredFramework: frameworkSelect,
+      ...advanced.selects,
       fallback1Engine: fallback1.engineSelect,
       fallback1Model: el.fallback1Model,
       fallback2Engine: fallback2.engineSelect,
@@ -242,6 +244,9 @@ document.addEventListener('DOMContentLoaded', async () => {
     onChange: () => syncDirtyState()
   });
   el.frameworkSlot.appendChild(frameworkSelect.element);
+  const advancedSlot = document.createElement('div');
+  el.frameworkSlot.closest('.pc-field').after(advancedSlot);
+  const advanced = createAdvancedControls({ container: advancedSlot, value: settings, onChange: () => syncDirtyState() });
 
   /* The icon is chosen from the design-system set rather than typed as an emoji.
      Emoji render at inconsistent optical weight and size across platforms, and

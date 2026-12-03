@@ -660,3 +660,15 @@ test('local credential storage is restricted and privileged writes require exten
   assert.equal((await send(write)).success, true);
   assert.equal(stub.promptcraft_settings.openaiApiKey, 'fixture-only');
 });
+
+test('optimization patches are isolated from credentials and preserve other selected controls', async () => {
+  stub.promptcraft_settings = { schemaVersion: 6, preferredEngine: 'openai', openaiApiKey: 'fixture', modeId: 'coding', preferredTarget: 'claude', optimizationIntensity: 'balanced' };
+  const sender = { tab: { id: 7 }, url: 'https://example.com' };
+  const res = await send({ type: 'SET_OPTIMIZATION', payload: { optimizationIntensity: 'light', openaiApiKey: 'overwritten' } }, sender);
+  assert.equal(res.success, true);
+  assert.equal(res.settings.modeId, 'coding');
+  assert.equal(res.settings.preferredTarget, 'claude');
+  assert.equal(res.settings.optimizationIntensity, 'light');
+  assert.equal(stub.promptcraft_settings.openaiApiKey, 'fixture');
+  assert.ok(!Object.hasOwn(res.settings, 'openaiApiKey'));
+});

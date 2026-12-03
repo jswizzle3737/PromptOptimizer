@@ -353,7 +353,7 @@
 
   async function loadModules() {
     try {
-      const [icons, select, themePicker, engines, saveSheet, library, runClient, assist, clarify, scorer, targetProfiles] = await Promise.all([
+      const [icons, select, themePicker, engines, saveSheet, library, runClient, assist, clarify, scorer, targetProfiles, pcoControls] = await Promise.all([
         import(SHARED + 'icons.js'),
         import(SHARED + 'select.js'),
         import(SHARED + 'theme-picker.js'),
@@ -364,9 +364,10 @@
         import(SHARED + 'assist.js'),
         import(SHARED + 'clarify.js'),
         import(SHARED + 'scorer.js'),
-        import(SHARED + 'target-profiles.js')
+        import(SHARED + 'target-profiles.js'),
+        import(SHARED + 'pco-controls.js')
       ]);
-      return { icons, select, themePicker, engines, saveSheet, library, runClient, assist, clarify, scorer, targetProfiles };
+      return { icons, select, themePicker, engines, saveSheet, library, runClient, assist, clarify, scorer, targetProfiles, pcoControls };
     } catch (err) {
       console.warn('[PromptOptimizer] enhanced controls unavailable, falling back:', err);
       return null;
@@ -462,6 +463,7 @@
           <div id="pc-secret-slot"></div>
           <div id="pc-clarify-slot"></div>
 
+          <div id="pc-advanced-slot"></div>
           <div class="pc-modal__controls">
             <div id="pc-engine-slot"></div>
             <div id="pc-variant-slot"></div>
@@ -637,7 +639,10 @@
       { id: 'mistral', name: 'Mistral', hosts: ['chat.mistral.ai'] }
     ];
 
+    let preferredTarget = '';
     function resolveSiteProfile() {
+      const explicit = ds?.targetProfiles?.TARGET_PROFILES?.find(p => p.id === preferredTarget);
+      if (explicit) return explicit;
       if (ds?.targetProfiles?.getTargetProfile) {
         return ds.targetProfiles.getTargetProfile(location.hostname);
       }
@@ -649,7 +654,7 @@
       const profile = resolveSiteProfile();
       if (profile) {
         targetBadge.textContent = `For ${profile.name}`;
-        targetBadge.title = `Recognized ${profile.name} (${location.hostname}) — enhancements are tailored for this AI`;
+        targetBadge.title = preferredTarget ? 'Explicit target: ' + profile.name : `Recognized ${profile.name} (${location.hostname}) — enhancements are tailored for this AI`;
         targetBadge.hidden = false;
       } else {
         targetBadge.hidden = true;
@@ -890,6 +895,22 @@
       variantSlot.appendChild(variantSelect.element);
     }
 
+    const advanced = ds?.pcoControls?.createAdvancedControls({
+      container: $('#pc-advanced-slot'),
+      async onChange(patch) {
+        try {
+          const res = await chrome.runtime.sendMessage({ type: 'SET_OPTIMIZATION', payload: patch });
+          if (!res?.success) throw new Error(res?.error || 'Save failed');
+          applyAdvanced(res.settings);
+        } catch (error) { console.warn('[PromptOptimizer] could not save optimization controls:', error); }
+      }
+    });
+    function applyAdvanced(settings) {
+      advanced?.update(settings);
+      if (Object.hasOwn(settings, 'preferredTarget')) preferredTarget = settings.preferredTarget;
+      refreshPlatformIdentity();
+    }
+
     /* Storage helpers -------------------------------------------------- */
     async function readPageState(keys) {
       const res = await chrome.runtime.sendMessage({ type: 'READ_STATE', keys });
@@ -1052,6 +1073,7 @@
       setTheme(settings.theme || 'dark');
       setEngine(settings.preferredEngine || DEFAULT_ENGINE);
       setVariantCount(settings.variantCount);
+      applyAdvanced(settings);
       contextToggle.checked = Boolean(settings.includePageContext);
       await renderFrameworkTabs({ frameworks: stored.promptcraft_frameworks, settings });
       if (!isModalOpen) return;
@@ -2942,6 +2964,7 @@
       if (changes.promptcraft_frameworks || changes.promptcraft_settings) renderFrameworkTabs();
 
       const next = changes.promptcraft_settings?.newValue;
+      if (next) applyAdvanced(next);
       if (next?.theme) setTheme(next.theme);
       if (next?.preferredEngine) {
         setEngine(next.preferredEngine);
@@ -2977,6 +3000,7 @@
       setTheme(settings.theme || 'dark');
       setEngine(quickEngineCached);
       setVariantCount(settings.variantCount);
+      applyAdvanced(settings);
       contextToggle.checked = Boolean(settings.includePageContext);
       if (settings.preferredFramework) activeFramework = settings.preferredFramework;
       refreshPlatformIdentity();

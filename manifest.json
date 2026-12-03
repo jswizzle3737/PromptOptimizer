@@ -78,6 +78,9 @@
         "shared/templates.js",
         "shared/scorer.js",
         "shared/target-profiles.js",
+        "shared/modes.js",
+        "shared/intensity.js",
+        "shared/pco-controls.js",
         "assets/logo.png"
       ],
       "matches": [

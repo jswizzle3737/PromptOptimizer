@@ -17,7 +17,8 @@ import {
 import { checkBuiltInPromptApiStatus, verifyProvider } from '../shared/optimizer-engine.js';
 import { NANO_SESSION_OPTIONS } from '../shared/nano.js';
 import { scorePrompt, contractTraitIds } from '../shared/scorer.js';
-import { getTargetProfile } from '../shared/target-profiles.js';
+import { getTargetProfile, TARGET_PROFILES } from '../shared/target-profiles.js';
+import { createAdvancedControls } from '../shared/pco-controls.js';
 import { GMAIL_ORIGIN } from '../shared/email-draft.js';
 
 document.addEventListener('DOMContentLoaded', async () => {
@@ -220,6 +221,27 @@ document.addEventListener('DOMContentLoaded', async () => {
     }
   });
   el.variantSlot.appendChild(variantSelect.element);
+  const advancedSlot = document.createElement('div');
+  el.variantSlot.parentElement.before(advancedSlot);
+  let preferredTarget = settings.preferredTarget;
+  const advanced = createAdvancedControls({
+    container: advancedSlot, value: settings,
+    async onChange(patch) {
+      try {
+        const saved = await writeUserData('saveSettings', patch);
+        advanced.update(saved);
+        preferredTarget = saved.preferredTarget;
+        refreshTargetBadge();
+      } catch (error) { toast('Could not save optimization controls: ' + error.message, 'danger'); }
+    }
+  });
+  chrome.storage.onChanged.addListener((changes, area) => {
+    if (area !== 'local' || !changes.promptcraft_settings?.newValue) return;
+    const next = changes.promptcraft_settings.newValue;
+    advanced.update(next);
+    preferredTarget = next.preferredTarget;
+    refreshTargetBadge();
+  });
 
   /* ----------------------------------------------------------- Frameworks */
   const frameworks = await getFrameworks();
@@ -725,10 +747,10 @@ document.addEventListener('DOMContentLoaded', async () => {
   async function refreshTargetBadge() {
     const host = await activeTabHost();
     state.host = host;
-    const profile = getTargetProfile(host);
+    const profile = TARGET_PROFILES.find(p => p.id === preferredTarget) || getTargetProfile(host);
     if (profile) {
       el.targetBadge.textContent = `For ${profile.name}`;
-      el.targetBadge.title = `Recognized ${profile.name} (${host}) — prompts are tailored for this AI`;
+      el.targetBadge.title = preferredTarget ? 'Explicit target: ' + profile.name : `Recognized ${profile.name} (${host}) — prompts are tailored for this AI`;
       el.targetBadge.hidden = false;
     } else {
       el.targetBadge.hidden = true;
