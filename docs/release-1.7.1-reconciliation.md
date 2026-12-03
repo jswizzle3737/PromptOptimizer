@@ -13,10 +13,10 @@ Status "ported" means source and regression fixtures added; CI and live acceptan
 | --- | --- | --- |
 | OpenAI reasoning model temperature handling (OpenAI, OpenRouter, OmniRoute) | Ported in first slice | Request bodies omit temperature for covered families; other models unchanged; real-provider smoke separately |
 | GitHub fine-grained / GitLab tokens; OpenRouter label | Ported in first slice | Synthetic token fixtures; approval required for detected secrets |
-| Gmail draft / compose / pop-out, subject, Polish, Revise, Summarize, Undo and theme | Source port; CI and remaining browser parity pending | Browser scenarios for each action; preserve stale-thread invalidation, user edits, signatures, quotes and approval gate |
+| Gmail draft / compose / pop-out, subject, Polish, Revise, Summarize, Undo and theme | Added compose, subject, polish, revise and undo browser fixtures; fresh CI pending; real Gmail and pop-out/theme parity unverified | Browser scenarios for each action; preserve stale-thread invalidation, user edits, signatures, quotes and approval gate |
 | Session-limited approval preference | Pending design and parity | Explicit opt-in only; scope by surface, destination, model, origin and operation; secrets/fallback always require approval; no silent transfer |
-| Credential access isolation and extension-origin checks | Key-free state relay, trusted-context lock and extension-origin guards implemented; browser and compatibility verification pending | Preserve legitimate page operations while restricting credentials to trusted extension contexts; test denied requests and settings migration |
-| Mode, intensity, target controls and saved settings | Pending | Preserve existing settings and frameworks; verify defaults, migrations, engine input and all surfaces |
+| Credential access isolation and extension-origin checks | Passed exact-head CI 7108933 (47216243338); recheck after new changes | Preserve legitimate page operations while restricting credentials to trusted extension contexts; test denied requests and settings migration |
+| Mode, intensity, target controls and saved settings | Restored in candidate; fresh CI pending | Preserve existing settings and frameworks; verify defaults, migrations, engine input and all surfaces |
 | Emoji picker, popup Compare and toolbar layout | Pending | Verify selection persistence, undo, variants, restore, edit and loading |
 | Scrollable dropdowns / shadow panel positioning and layout | Pending | Real browser wheel and keyboard navigation; scroll position retained, cleanup |
 | History restore does not silently change provider | Pending | Restore across fallback engine; next request uses selected provider |
@@ -44,3 +44,5 @@ Status "ported" means source and regression fixtures added; CI and live acceptan
 Current status: first slice only; no version bump, tag, release, or publication. Live provider and browser-site verification not yet performed.
 
 Second slice: advanced Gmail source port and summary tests; preserve approval on every external email request (session bypass deferred), thread/editor/subject snapshots and protected text. Trusted-context lock now requests Chrome storage isolation and the test harness moves synthetic setup into trusted Options via CDP. Enforcement must be verified by fresh Chrome browser CI; unsupported or failing Chrome APIs do not establish isolation. No release version change.
+
+Third slice: native accessible mode/intensity/target controls on popup, Options and in-page UI; partial validated settings patches, provider prompt regression and credential boundary tests. AI mode/intensity are guidance, not hard drift guarantees; offline templates do not implement every instruction. Browser fixture coverage expanded for consent, subject edits, protected draft content, and controls persistence. No release bump or publication.

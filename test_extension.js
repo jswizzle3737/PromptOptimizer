@@ -938,6 +938,31 @@ async function runTests() {
     }
     console.log('✓ Popup Clear draft resets input, result, undo, and session state');
 
+    const popupAdvanced = await popupClient.send('Runtime.evaluate', {
+      awaitPromise: true, returnByValue: true, expression: `(async () => {
+        const root = document.querySelector('.pc-advanced');
+        if (!root) return false;
+        root.open = true;
+        const fields = [...root.querySelectorAll('[data-optimization-field]')];
+        if (fields.length !== 3) return false;
+        const mode = root.querySelector('[data-optimization-field="modeId"]');
+        mode.value = 'coding';
+        mode.dispatchEvent(new Event('change', { bubbles: true }));
+        for (let i = 0; i < 30; i++) {
+          const { promptcraft_settings: s } = await chrome.storage.local.get('promptcraft_settings');
+          if (s.modeId === 'coding') break;
+          await new Promise(r => setTimeout(r, 50));
+        }
+        const { promptcraft_settings: saved } = await chrome.storage.local.get('promptcraft_settings');
+        mode.value = 'general';
+        mode.dispatchEvent(new Event('change', { bubbles: true }));
+        await new Promise(r => setTimeout(r, 300));
+        root.open = false;
+        return saved.modeId === 'coding';
+      })()`
+    });
+    if (!popupAdvanced.result.value) throw new Error('Popup optimization controls failed to persist.');
+    console.log('✓ Popup optimization controls persisted');
     popupClient.close();
 
     // 5. Test Options Page
@@ -1523,6 +1548,29 @@ async function runTests() {
     }
     console.log('✓ Options quick-repair Step 1 toggle persistence verified');
 
+    const optionsAdvanced = await optionsClient.send('Runtime.evaluate', {
+      awaitPromise: true, returnByValue: true, expression: `(async () => {
+        const root = document.querySelector('.pc-advanced');
+        if (!root) return false;
+        root.open = true;
+        const target = root.querySelector('[data-optimization-field="preferredTarget"]');
+        const intensity = root.querySelector('[data-optimization-field="optimizationIntensity"]');
+        const choose = (control, value) => { control.value = value; control.dispatchEvent(new Event('change', { bubbles: true })); };
+        choose(target, 'claude');
+        choose(intensity, 'light');
+        document.getElementById('save-btn').click();
+        await new Promise(r => setTimeout(r, 350));
+        const { promptcraft_settings: saved } = await chrome.storage.local.get('promptcraft_settings');
+        choose(target, '');
+        choose(intensity, 'balanced');
+        document.getElementById('save-btn').click();
+        await new Promise(r => setTimeout(r, 350));
+        root.open = false;
+        return saved.preferredTarget === 'claude' && saved.optimizationIntensity === 'light';
+      })()`
+    });
+    if (!optionsAdvanced.result.value) throw new Error('Options optimization controls failed to persist.');
+    console.log('✓ Options optimization controls persisted');
     // 6. Test Content Script & Floating In-Page Widget
     console.log('\n[6/6] Testing Content Script & In-Page Floating Widget on Mock Chat Interface...');
     const http = require('http');
@@ -1564,6 +1612,25 @@ async function runTests() {
             }
           };
 
+          if (userMsg.includes('<brief>') || userMsg.includes('<draft>')) {
+            emailRequests++;
+            const compose = userMsg.includes('<brief>');
+            const revise = userMsg.includes('<requested_change>');
+            const valid = userMsg.includes('Lead with the answer.') &&
+              userMsg.includes('Thanks for checking in.') && !userMsg.includes('Do not include this sample.') &&
+              !userMsg.includes('Quoted text') && !userMsg.includes('gmail_signature') &&
+              (compose ? userMsg.includes('Request the agenda') && !userMsg.includes('<incoming_email>') :
+                userMsg.includes('Ask for an agenda.') && userMsg.includes('Can we meet Thursday?')) &&
+              (!revise || userMsg.includes('Make it noticeably shorter'));
+            if (!valid) {
+              res.writeHead(400, { 'Content-Type': 'application/json' });
+              res.end(JSON.stringify({ error: { message: 'Unexpected advanced email fields' } }));
+              return;
+            }
+            respondJson(compose ? 'Subject: Meeting agenda\n\nPlease send the meeting agenda.' :
+              revise ? 'Please send the agenda.' : 'Could you please send the agenda?');
+            return;
+          }
           if (userMsg.includes('<conversation>')) {
             if (userMsg.includes('<writing_sample>') || userMsg.includes('<style_instructions>') || userMsg.includes('<draft>')) {
               res.writeHead(400, { 'Content-Type': 'application/json' });
@@ -2057,6 +2124,31 @@ async function runTests() {
       await pageClient.send('Emulation.setDeviceMetricsOverride', { width: 1280, height: 900, deviceScaleFactor: 1, mobile: false });
       console.log('✓ In-page engine picker shows all engines at 900px and 560px tall');
 
+      const pageAdvanced = await evalInIsolated(`(async () => {
+        const root = document.getElementById('promptcraft-root-host').shadowRoot;
+        const details = root.querySelector('.pc-advanced');
+        if (!details) return false;
+        details.open = true;
+        const field = details.querySelector('[data-optimization-field="preferredTarget"]');
+        const choose = value => { field.value = value; field.dispatchEvent(new Event('change', { bubbles: true })); };
+        choose('claude');
+        let ok = false;
+        for (let i = 0; i < 40; i++) {
+          const safe = await chrome.runtime.sendMessage({ type: 'READ_STATE', keys: ['settings'] });
+          if (safe.state?.settings?.preferredTarget === 'claude' && root.querySelector('#pc-target-badge')?.textContent.includes('Claude')) { ok = true; break; }
+          await new Promise(r => setTimeout(r, 50));
+        }
+        choose('');
+        for (let i = 0; i < 40; i++) {
+          const safe = await chrome.runtime.sendMessage({ type: 'READ_STATE', keys: ['settings'] });
+          if (safe.state?.settings?.preferredTarget === '') break;
+          await new Promise(r => setTimeout(r, 50));
+        }
+        details.open = false;
+        return ok;
+      })()`, true);
+      if (!pageAdvanced.result.value) throw new Error('In-page target did not persist or update the badge.');
+      console.log('✓ In-page optimization target persisted through the key-free worker');
       console.log('→ Checking Ask me first, page context and saved prompts in the in-page panel...');
       const ipAssist = (await evalInIsolated(`(async () => {
         const wait = ms => new Promise(r => setTimeout(r, ms));
@@ -3214,6 +3306,81 @@ async function runTests() {
       });
       if (!summaryCheck.result.value) throw new Error('Gmail summary did not preserve the reply.');
       console.log('✓ Gmail summary requested approval and left the reply unchanged');
+      const readGmail = async (condition) => (await gmail.send('Runtime.evaluate', {
+        expression: `(async () => {
+          for (let i = 0; i < 60; i++) {
+            const editor = document.querySelector('[g_editable]');
+            const ui = document.querySelector('[data-promptoptimizer-gmail]')?.shadowRoot;
+            if (editor && ui && (${condition})) return true;
+            await new Promise(r => setTimeout(r, 80));
+          }
+          return false;
+        })()`, awaitPromise: true, returnByValue: true
+      })).result.value;
+      const checkBody = async text => {
+        if (!await readGmail(`editor.innerText.includes(${JSON.stringify(text)}) &&
+            editor.querySelector('.gmail_signature')?.textContent === 'Alex' &&
+            editor.querySelector('.gmail_quote')?.textContent === 'Quoted text'`)) {
+          throw new Error('Gmail rewrite failed or changed protected blocks: ' + text);
+        }
+      };
+      // Each action must show fresh consent before the mock endpoint sees a request.
+      await setGmailDraft(originalGmailDraft);
+      const beforePolish = emailRequests;
+      await clickGmail('.gmail-reply__row:first-child button:nth-child(2)');
+      await gmailButton('.pc-secret-notice:not([hidden]) [data-act="send"]');
+      if (emailRequests !== beforePolish) throw new Error('Polish dispatched before consent.');
+      await clickGmail('.pc-secret-notice:not([hidden]) [data-act="send"]');
+      await checkBody('Could you please send the agenda?');
+      await clickGmail('.gmail-reply__row:first-child button:last-child');
+      await checkBody('Ask for an agenda.');
+      console.log('✓ Gmail Polish and Undo preserve signature and quoted text');
+      await setGmailDraft(originalGmailDraft);
+      const reviseOpen = await readGmail('ui.querySelector("button[aria-expanded]")?.getAttribute("aria-expanded") === "true"');
+      if (!reviseOpen) await clickGmail('.gmail-reply__row:first-child button:nth-child(3)');
+      const beforeRevise = emailRequests;
+      await clickGmail('.gmail-reply__row[aria-label="Revise the text in the box"] button:first-child');
+      await gmailButton('.pc-secret-notice:not([hidden]) [data-act="send"]');
+      if (emailRequests !== beforeRevise) throw new Error('Revise dispatched before consent.');
+      await clickGmail('.pc-secret-notice:not([hidden]) [data-act="send"]');
+      await checkBody('Please send the agenda.');
+      console.log('✓ Gmail Revise requires consent and preserves protected blocks');
+
+      // Replace the inline editor with a synthetic Compose dialog, retaining the
+      // thread behind it so accidental context inclusion is detectable.
+      await gmail.send('Runtime.evaluate', { expression: `(() => {
+        document.querySelector('[g_editable]').remove();
+        const dialog = document.createElement('section');
+        dialog.setAttribute('role', 'dialog');
+        dialog.innerHTML = '<input name="subjectbox"><div role="textbox" contenteditable="true" g_editable="true">Request the agenda</div>';
+        document.body.append(dialog);
+      })()` });
+      if (!await readGmail('ui.querySelector(".gmail-reply__button")?.textContent.includes("Write email")')) throw new Error('Compose editor not detected.');
+      const beforeCompose = emailRequests;
+      await clickGmail('.gmail-reply__button');
+      await gmailButton('.pc-secret-notice:not([hidden]) [data-act="send"]');
+      await gmail.send('Runtime.evaluate', { expression: `(() => {
+        const subject = document.querySelector('[name=subjectbox]');
+        subject.value = 'My own subject';
+        subject.dispatchEvent(new Event('input', { bubbles: true }));
+      })()` });
+      if (!await readGmail('ui.querySelector(".gmail-reply__status")?.textContent.includes("Your edits were kept") && !ui.querySelector(".pc-secret-notice:not([hidden])") && editor.innerText.includes("Request the agenda")')) throw new Error('Subject edit did not cancel stale approval.');
+      if (emailRequests !== beforeCompose) throw new Error('Compose dispatched after subject edit without consent.');
+      await clickGmail('.gmail-reply__button');
+      await clickGmail('.pc-secret-notice:not([hidden]) [data-act="send"]');
+      if (!await readGmail('editor.innerText.includes("Please send the meeting agenda.") && document.querySelector("[name=subjectbox]").value === "My own subject"')) throw new Error('Compose overwrote the existing subject.');
+      await gmail.send('Runtime.evaluate', { expression: `(() => {
+        const subject = document.querySelector('[name=subjectbox]');
+        subject.value = '';
+        subject.dispatchEvent(new Event('input', { bubbles: true }));
+        const editor = document.querySelector('[g_editable]');
+        editor.innerText = 'Request the agenda';
+        editor.dispatchEvent(new InputEvent('input', { bubbles: true }));
+      })()` });
+      await clickGmail('.gmail-reply__button');
+      await clickGmail('.pc-secret-notice:not([hidden]) [data-act="send"]');
+      if (!await readGmail('editor.innerText.includes("Please send the meeting agenda.") && document.querySelector("[name=subjectbox]").value === "Meeting agenda"')) throw new Error('Compose failed to generate subject and body.');
+      console.log('✓ Gmail Compose cancels stale approval, preserves existing subject, and generates a missing subject');
       gmail.close();
       optionsClient.close();
       otherClient.close();
