@@ -1,0 +1,44 @@
+# PromptOptimizer 1.7.1 reconciliation — release hold
+
+## Baselines
+- Current main: a12fb0f61ff0da0c5f7c92b6de5a7125629f8e99 (merged PRs #6, #7, #8).
+- Published v1.7.0: d6a95d27209a38f152d43c6bd582c431f843a333 (annotated tag v1.7.0).
+- The two histories have no common ancestor according to the GitHub compare API. Main still declares 1.4.0; v1.7.0 declares 1.7.0. Do not merge unrelated histories or replace files wholesale.
+- Main has 101 file entries, published tag has 65; 21 tag-only files, 27 common paths with different blobs, 57 main-only files. Review runtime and test behavior rather than treating file presence as feature parity.
+
+## Reconciliation matrix
+Status "ported" means source and regression fixtures added; CI and live acceptance are separate.
+
+| Feature / fix from v1.7.0 | Status | Acceptance |
+| --- | --- | --- |
+| OpenAI reasoning model temperature handling (OpenAI, OpenRouter, OmniRoute) | Ported in first slice | Request bodies omit temperature for covered families; other models unchanged; real-provider smoke separately |
+| GitHub fine-grained / GitLab tokens; OpenRouter label | Ported in first slice | Synthetic token fixtures; approval required for detected secrets |
+| Gmail draft / compose / pop-out, subject, Polish, Revise, Summarize, Undo and theme | Pending parity | Browser scenarios for each action; preserve stale-thread invalidation, user edits, signatures, quotes and approval gate |
+| Session-limited approval preference | Pending design and parity | Explicit opt-in only; scope by surface, destination, model, origin and operation; secrets/fallback always require approval; no silent transfer |
+| Credential access isolation and extension-origin checks | Pending migration | Preserve legitimate page operations while restricting credentials to trusted extension contexts; test denied requests and settings migration |
+| Mode, intensity, target controls and saved settings | Pending | Preserve existing settings and frameworks; verify defaults, migrations, engine input and all surfaces |
+| Emoji picker, popup Compare and toolbar layout | Pending | Verify selection persistence, undo, variants, restore, edit and loading |
+| Scrollable dropdowns / shadow panel positioning and layout | Pending | Real browser wheel and keyboard navigation; scroll position retained, cleanup |
+| History restore does not silently change provider | Pending | Restore across fallback engine; next request uses selected provider |
+| Library partial import / 500 limit | Pending | Accurate result and refreshed data after partial import |
+| Contrast, Gmail light approval, dialog layout | Pending | DOM/contrast checks and browser light/dark fixtures |
+| Model list and retirement migrations | Pending | Review current official provider availability before changing defaults; preserve user-selected models |
+| Email writing-style migration | Pending | Existing style retained; same source for Gmail and email page |
+| Minimum Chrome version and package contract | Pending | Verify compatibility, manifest resources, packaging and missing imports; retain main tests |
+| Tag-only developer tools and extracted UI modules | Pending | Review feature parity; port needed checks and modules without weakening main CI or adding duplicate publishing workflows |
+
+## Required release gates
+1. Preserve all merged Gmail, cancellation and redaction changes and regression fixtures.
+2. Complete parity matrix with actual source and test evidence. Do not treat a missing feature as complete.
+3. Verify exact-head PR CI (unit, DOM, contrast, browser, package and ZIP); check native composer and Gmail on real sites with synthetic data, and live provider smoke without exposing credentials.
+4. Only after parity is complete, bump manifest to 1.7.1 on the draft release candidate and verify full CI against updated main. Main's workflow automatically publishes on a new version after a successful push to main. Do not merge a version bump or create a tag/release before explicit release approval.
+5. Verify published ZIP manifest, tag commit and asset identity after authorized publishing. Chrome Web Store publishing is separate.
+
+## Draft release notes (not final)
+- Cancel stale Gmail approval and active requests when the incoming message changes.
+- Cancel provider retries promptly and clean up retry listeners.
+- Redact configured credentials from provider error diagnostics.
+- Restore reasoning model request compatibility and broaden pasted-token detection.
+- Remaining v1.7.0 parity items must be resolved before release.
+
+Current status: first slice only; no version bump, tag, release, or publication. Live provider and browser-site verification not yet performed.

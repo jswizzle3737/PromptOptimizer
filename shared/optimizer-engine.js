@@ -175,6 +175,9 @@ async function optimizeWithBuiltInNano(systemPrompt, userMessage, timeoutMs, io 
 const geminiText = candidate =>
   (candidate?.content?.parts || []).filter(p => !p.thought).map(p => p.text || '').join('');
 
+// Ported from v1.7.0: known OpenAI reasoning families reject explicit temperature.
+const fixedTemperature = model => /^(?:openai\/)?(?:o\d|gpt-5)/i.test(String(model || ''));
+
 const chatCompletionsSpec = (name, url, extraHeaders = {}, tokenField = 'max_tokens') => ({
   name,
   request: ({ systemPrompt, userMessage, apiKey, model, maxTokens, stream }) => ({
@@ -183,7 +186,7 @@ const chatCompletionsSpec = (name, url, extraHeaders = {}, tokenField = 'max_tok
     body: {
       model,
       messages: chatMessages(systemPrompt, userMessage),
-      temperature: TEMPERATURE,
+      ...(!fixedTemperature(model) && { temperature: TEMPERATURE }),
       ...(maxTokens && { [tokenField]: maxTokens }),
       ...(stream && { stream: true })
     }
@@ -265,7 +268,7 @@ const PROVIDERS = {
         body: {
           model: String(model || '').trim() || PROVIDER_DEFAULTS.omniroute.model,
           messages: chatMessages(systemPrompt, userMessage),
-          temperature: TEMPERATURE,
+          ...(!fixedTemperature(model) && { temperature: TEMPERATURE }),
           ...(maxTokens && { max_tokens: maxTokens }),
           ...(stream && { stream: true })
         }

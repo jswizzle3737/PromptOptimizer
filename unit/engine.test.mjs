@@ -86,6 +86,27 @@ for (const engine of ['openai', 'openrouter']) {
   });
 }
 
+test('reasoning model requests omit explicit temperature on OpenAI-compatible routes', () => {
+  const cases = [
+    ['openai', 'o4-mini'],
+    ['openai', 'gpt-5-mini'],
+    ['openrouter', 'openai/o3'],
+    ['openrouter', 'openai/gpt-5-mini'],
+    ['omniroute', 'openai/o4-mini'],
+    ['omniroute', 'gpt-5-mini']
+  ];
+  for (const [engine, model] of cases) {
+    const { init } = buildProviderRequest(engine, { rawPrompt: RAW, apiKey: 'fixture', model });
+    const body = JSON.parse(init.body);
+    assert.equal(body.model, model);
+    assert.equal(Object.hasOwn(body, 'temperature'), false, engine + '/' + model);
+  }
+  for (const [engine, model] of [['openai', 'gpt-4o-mini'], ['openrouter', 'anthropic/claude-sonnet'], ['omniroute', 'auto']]) {
+    const { init } = buildProviderRequest(engine, { rawPrompt: RAW, apiKey: 'fixture', model });
+    assert.equal(JSON.parse(init.body).temperature, 0.7, engine + '/' + model);
+  }
+});
+
 /* --------------------------------------------------------- optimizePrompt */
 
 test('success path: returns cleaned text, not degraded, sends the wrapped draft', async () => {
