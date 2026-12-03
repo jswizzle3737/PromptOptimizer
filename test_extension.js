@@ -3096,6 +3096,19 @@ async function runTests() {
       await verifyGmailStopped('Your edits were kept', userEdit);
       if (emailRequests !== countBeforeEdits) throw new Error('Gmail dispatched a draft without approval.');
 
+      // Gmail can change the message text in place without navigating or emitting an editor input event.
+      const setIncomingText = text => gmail.send('Runtime.evaluate', {
+        expression: `document.querySelector('.a3s').firstChild.data = ${JSON.stringify(text)}`
+      });
+      await setGmailDraft(originalGmailDraft);
+      await clickGmail('.gmail-reply__button');
+      await gmailButton('.pc-secret-notice:not([hidden]) [data-act="send"]');
+      await setIncomingText('Can we meet Friday instead?');
+      await verifyGmailStopped('Your edits were kept', originalGmailDraft);
+      if (emailRequests !== countBeforeEdits) throw new Error('Gmail dispatched a draft after the incoming message changed without approval.');
+      await setIncomingText('Can we meet Thursday?');
+      console.log('✓ Gmail message changes invalidate pending provider approval without editing the draft');
+
       const slowDraft = originalGmailDraft.replace('Keep it concise.', 'Keep it concise. __GMAIL_WAIT__');
       await setGmailDraft(slowDraft);
       await clickGmail('.gmail-reply__button');
@@ -3106,7 +3119,16 @@ async function runTests() {
       await verifyGmailStopped('Drafting cancelled', slowDraft);
       for (let i = 0; i < 30 && pendingMockTimers.size; i++) await sleep(40);
       if (pendingMockTimers.size) throw new Error('The Gmail provider request continued after cancellation.');
+      await clickGmail('.gmail-reply__button');
+      await clickGmail('.pc-secret-notice:not([hidden]) [data-act="send"]');
+      for (let i = 0; i < 30 && !pendingMockTimers.size; i++) await sleep(50);
+      if (!pendingMockTimers.size) throw new Error('Gmail thread-change fixture did not start a provider request.');
+      await setIncomingText('Can we meet Monday instead?');
+      await verifyGmailStopped('Your edits were kept', slowDraft);
+      for (let i = 0; i < 30 && pendingMockTimers.size; i++) await sleep(40);
+      if (pendingMockTimers.size) throw new Error('The Gmail provider request continued after the incoming message changed.');
       console.log('✓ Gmail edits dismiss stale approval and cancellation stops an in-flight provider request');
+      console.log('✓ Gmail message changes cancel in-flight drafts and preserve the user reply');
       gmail.close();
       optionsClient.close();
       otherClient.close();
