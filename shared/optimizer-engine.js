@@ -355,7 +355,7 @@ function parseRetryAfterMs(header, attempt) {
   return calculateRetryDelay(attempt);
 }
 
-async function readApiErrorDetail(response) {
+async function readApiErrorDetail(response, redact) {
   const raw = await response.text().catch(() => '');
   const trimmed = String(raw || '').trim();
   if (trimmed) {
@@ -363,13 +363,13 @@ async function readApiErrorDetail(response) {
       const parsed = JSON.parse(trimmed);
       const item = Array.isArray(parsed) ? parsed[0] : parsed;
       const msg = item?.error?.message || item?.message || item?.detail;
-      if (typeof msg === 'string' && msg.trim()) return msg.trim();
+      if (typeof msg === 'string' && msg.trim()) return redact(msg.trim());
     } catch { /* non-JSON error body */ }
     if (!/^<!doctype|^<html/i.test(trimmed)) {
-      return trimmed.replace(/\s+/g, ' ').slice(0, 180);
+      return redact(trimmed).replace(/\s+/g, ' ').slice(0, 180);
     }
   }
-  return response.statusText || 'Request failed';
+  return redact(response.statusText || 'Request failed');
 }
 
 function sleep(ms, signal) {
@@ -439,6 +439,13 @@ export async function sendProviderRequest(engine, params, timeoutMs, io = {}) {
   if (engine !== 'omniroute' && !String(params.apiKey || '').trim()) {
     throw new Error(`${spec.name} API key is missing. Add it in Extension Options.`);
   }
+  // Providers and gateways may echo a submitted credential in diagnostic text.
+  // Scrub it before errors reach the UI, retry status, or fallback logs.
+  const credential = String(params.apiKey || '').trim();
+  const redact = value => {
+    const text = String(value ?? '');
+    return credential ? text.split(credential).join('[redacted]') : text;
+  };
   const { signal, onToken, onStatus } = io;
   const streaming = typeof onToken === 'function';
   const { url, init } = buildProviderRequest(engine, { ...params, stream: streaming });
@@ -479,24 +486,25 @@ export async function sendProviderRequest(engine, params, timeoutMs, io = {}) {
       done();
       const e = failure(err);
       if (e !== err) throw e;
+      const detail = redact(err.message || 'Network error');
       if (attempt < MAX_RETRIES) {
         const delay = calculateRetryDelay(attempt);
-        console.warn(`${spec.name} network error (attempt ${attempt + 1}/${MAX_RETRIES + 1}), retrying in ${Math.round(delay)}ms:`, err.message);
+        console.warn(`${spec.name} network error (attempt ${attempt + 1}/${MAX_RETRIES + 1}), retrying in ${Math.round(delay)}ms:`, detail);
         onStatus?.({
           type: 'retry',
           engine,
           attempt: attempt + 1,
           maxAttempts: MAX_RETRIES + 1,
           delayMs: Math.round(delay),
-          reason: err.message || 'Network error'
+          reason: detail
         });
         await sleep(delay, signal);
         continue;
       }
       if (engine === 'omniroute') {
-        throw new Error(`${spec.name} gateway unreachable at ${url} (${err.message}). Verify the gateway is running and permitted in Extension Options.`);
+        throw new Error(`${spec.name} gateway unreachable at ${redact(url)} (${detail}). Verify the gateway is running and permitted in Extension Options.`);
       }
-      throw new Error(`${spec.name} could not be reached after ${MAX_RETRIES + 1} attempts: ${err.message}`);
+      throw new Error(`${spec.name} could not be reached after ${MAX_RETRIES + 1} attempts: ${detail}`);
     }
 
     let retryDelay = null;
@@ -504,7 +512,7 @@ export async function sendProviderRequest(engine, params, timeoutMs, io = {}) {
     let retryDetail = '';
     try {
       if (!response.ok) {
-        const detail = await readApiErrorDetail(response);
+        const detail = await readApiErrorDetail(response, redact);
         const errorMessage = `${spec.name} API error (${response.status}): ${detail}`;
         if (isRetryableStatus(response.status) && attempt < MAX_RETRIES) {
           retryDelay = parseRetryAfterMs(response.headers.get('Retry-After'), attempt);
@@ -529,7 +537,10 @@ export async function sendProviderRequest(engine, params, timeoutMs, io = {}) {
         return { spec, streamed: await readEventStream(response, spec, onToken, arm) };
       }
     } catch (err) {
-      throw failure(err);
+      const e = failure(err);
+      if (e instanceof CancelledError) throw e;
+      const detail = redact(e.message);
+      throw detail === e.message ? e : new Error(detail);
     } finally {
       done();
     }

@@ -109,6 +109,38 @@ test('provider error degrades to offline and carries the provider message', asyn
   assert.match(r.degradedReason, /Incorrect API key/);
 });
 
+test('provider errors redact the configured credential before fallback diagnostics', async () => {
+  const credential = 'fixture-provider-credential-42';
+  installChromeStub(settings({ preferredEngine: 'openai', openaiApiKey: credential }));
+  stubFetch(() => jsonResponse({ error: { message: 'Rejected credential ' + credential } }, 401));
+  const warnings = [];
+  const originalWarn = console.warn;
+  console.warn = (...args) => warnings.push(args.map(String).join(' '));
+  try {
+    const result = await optimizePrompt(RAW);
+    assert.equal(result.degraded, true);
+    assert.match(result.degradedReason, /401.*Rejected credential \[redacted\]/);
+    assert.ok(!result.degradedReason.includes(credential));
+    assert.ok(warnings.length > 0);
+    assert.ok(warnings.every(warning => !warning.includes(credential)));
+  } finally { console.warn = originalWarn; }
+});
+
+test('retry diagnostics redact echoed credentials before notifying the UI', async () => {
+  const credential = 'fixture-provider-credential-42';
+  const statuses = [];
+  let attempts = 0;
+  stubFetch(() => ++attempts === 1
+    ? jsonResponse({ error: { message: 'Busy: ' + credential } }, 503, { 'Retry-After': '0' })
+    : jsonResponse({ choices: [{ message: { content: 'Success' } }] }));
+  await sendProviderRequest('openai', { apiKey: credential, model: 'm', rawPrompt: RAW, systemPrompt: SYSTEM }, 10000, {
+    onStatus: status => statuses.push(status)
+  });
+  assert.equal(attempts, 2);
+  assert.equal(statuses.length, 1);
+  assert.equal(statuses[0].reason, 'Busy: [redacted]');
+});
+
 test('a missing key degrades with a reason that names the key', async () => {
   installChromeStub(settings({ preferredEngine: 'anthropic', anthropicApiKey: '' }));
   const calls = stubFetch(() => jsonResponse({}));
