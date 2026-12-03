@@ -1564,6 +1564,15 @@ async function runTests() {
             }
           };
 
+          if (userMsg.includes('<conversation>')) {
+            if (userMsg.includes('<writing_sample>') || userMsg.includes('<style_instructions>') || userMsg.includes('<draft>')) {
+              res.writeHead(400, { 'Content-Type': 'application/json' });
+              res.end(JSON.stringify({ error: { message: 'Summary must not send style or draft' } }));
+              return;
+            }
+            respondJson('Key points\n- Meet Thursday\nAsked of you\n- Confirm\nDates and deadlines\n- Thursday');
+            return;
+          }
           if (userMsg.includes('<incoming_email>')) {
             emailRequests++;
             if (!userMsg.includes('Can we meet Thursday?') || !userMsg.includes('Lead with the answer.') ||
@@ -3129,6 +3138,24 @@ async function runTests() {
       if (pendingMockTimers.size) throw new Error('The Gmail provider request continued after the incoming message changed.');
       console.log('✓ Gmail edits dismiss stale approval and cancellation stops an in-flight provider request');
       console.log('✓ Gmail message changes cancel in-flight drafts and preserve the user reply');
+      await setIncomingText('Can we meet Thursday?');
+      await setGmailDraft(originalGmailDraft);
+      await clickGmail('.gmail-reply__row:first-child .gmail-reply__button:nth-child(4)');
+      await clickGmail('.pc-secret-notice:not([hidden]) [data-act="send"]');
+      const summaryCheck = await gmail.send('Runtime.evaluate', {
+        expression: `(async () => {
+          const ui = document.querySelector('[data-promptoptimizer-gmail]').shadowRoot;
+          for (let i = 0; i < 50; i++) {
+            const panel = ui.querySelector('.gmail-reply__panel');
+            if (panel && !panel.hidden) return panel.textContent.includes('Meet Thursday') &&
+              document.querySelector('[g_editable]').innerHTML === ${JSON.stringify(originalGmailDraft)};
+            await new Promise(resolve => setTimeout(resolve, 80));
+          }
+          return false;
+        })()`, awaitPromise: true, returnByValue: true
+      });
+      if (!summaryCheck.result.value) throw new Error('Gmail summary did not preserve the reply.');
+      console.log('✓ Gmail summary requested approval and left the reply unchanged');
       gmail.close();
       optionsClient.close();
       otherClient.close();

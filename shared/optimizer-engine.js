@@ -1,7 +1,7 @@
 import { getFrameworks, generateOfflineOptimization, analyzePromptSignals } from './frameworks.js';
 import { checkLocalNanoStatus, runLocalNano } from './nano.js';
 import { getOfflineClarifyQuestions, parseQuestions } from './clarify.js';
-import { buildEmailDraftTask } from './email-draft.js';
+import { buildEmailDraftTask, splitSubject } from './email-draft.js';
 
 export { DEFAULT_CLARIFY_QUESTIONS, parseQuestions, withAnswers } from './clarify.js';
 import { getSettings, PROVIDER_DEFAULTS, normalizeBaseUrl } from './storage.js';
@@ -983,7 +983,8 @@ export async function draftEmailReply(input, io = {}) {
     io
   );
   if (!value.text) throw new Error('The engine returned an empty reply.');
-  return { draft: value.text, engine: usedEngine, model, fallbackReason, truncated: value.truncated };
+  const output = task.kind === 'compose' ? splitSubject(value.text) : { draft: value.text };
+  return { ...output, engine: usedEngine, model, fallbackReason, truncated: value.truncated };
 }
 
 /**

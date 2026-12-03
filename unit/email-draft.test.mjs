@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { EMAIL_LIMITS, buildEmailDraftTask } from '../shared/email-draft.js';
+import { EMAIL_LIMITS, buildEmailDraftTask, splitSubject } from '../shared/email-draft.js';
 import { draftEmailReply } from '../shared/optimizer-engine.js';
 import { installChromeStub, stubFetch, jsonResponse } from './helpers.mjs';
 
@@ -43,4 +43,20 @@ test('drafting uses the provider approval hook and returns the reply', async () 
   } finally {
     globalThis.fetch = originalFetch;
   }
+});
+
+test('advanced email tasks validate input and keep summaries free of style material', () => {
+  const summary = buildEmailDraftTask({ task: 'summary', email: 'Meet Thursday.', notes: 'private notes', instructions: 'private instructions', samples: ['private sample'], draft: 'private draft' });
+  assert.equal(summary.kind, 'summary');
+  assert.match(summary.userMessage, /<conversation>/);
+  assert.doesNotMatch(summary.userMessage, /private/);
+  const compose = buildEmailDraftTask({ task: 'compose', notes: 'Ask for an agenda.' });
+  assert.match(compose.userMessage, /<brief>/);
+  assert.match(compose.systemPrompt, /Subject:/);
+  assert.deepEqual(splitSubject('Subject: Agenda\n\nPlease send the agenda.'), { subject: 'Agenda', draft: 'Please send the agenda.' });
+  assert.match(buildEmailDraftTask({ task: 'polish', draft: 'Hello & goodbye.' }).userMessage, /Hello &amp; goodbye/);
+  assert.match(buildEmailDraftTask({ task: 'revise', draft: 'Hello', revision: 'shorter' }).userMessage, /<requested_change>\nMake it noticeably shorter/);
+  assert.throws(() => buildEmailDraftTask({ task: 'revise', draft: 'Hello' }), /say what to change/i);
+  assert.throws(() => buildEmailDraftTask({ task: 'compose' }), /type a few words/i);
+  assert.throws(() => buildEmailDraftTask({ task: 'unknown' }), /unknown email task/i);
 });

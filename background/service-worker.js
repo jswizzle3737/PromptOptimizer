@@ -11,16 +11,52 @@ import {
   setNanoBackend, setNanoJudgeBackend, CancelledError
 } from '../shared/optimizer-engine.js';
 import { nanoBridge, readSavedEmailStyle } from './nano-bridge.js';
-import { GMAIL_ORIGIN } from '../shared/email-draft.js';
+import { GMAIL_ORIGIN, EMAIL_TASKS } from '../shared/email-draft.js';
 import { isEngine } from '../shared/engines.js';
 import { detectSecrets } from '../shared/secrets.js';
 import {
-  addHistoryEntry, removeHistoryEntry, clearHistory, saveSettings, getSites, setPendingPrompt, SITES_KEY, migrateTheme
+  addHistoryEntry, removeHistoryEntry, clearHistory, saveSettings, getSettings, getSites, setPendingPrompt, SITES_KEY, migrateTheme
 } from '../shared/storage.js';
 import { saveToLibrary, updateLibraryEntry, deleteLibraryEntry, getLibrary, collectLabels } from '../shared/library.js';
 import { saveFrameworks, upsertFramework, deleteFramework, resetFrameworksToDefault } from '../shared/frameworks.js';
 
 const MENU_ID = 'promptcraft-optimize-selection';
+const GMAIL_SCOPES = {
+  reply: 'This sends the visible conversation, your reply notes, style instructions and selected samples.',
+  compose: 'This sends your brief, style instructions and selected samples.',
+  polish: 'This sends your draft, any visible conversation, style instructions and selected samples.',
+  revise: 'This sends your draft, your requested change, any visible conversation, style instructions and selected samples.',
+  summary: 'This sends the visible conversation only.'
+};
+const PUBLIC_SETTINGS = ['theme', 'preferredEngine', 'preferredFramework', 'variantCount',
+  'includePageContext', 'enableFloatingWidget', 'quickRepairEnabled'];
+function publicSettings(value) {
+  return Object.fromEntries(PUBLIC_SETTINGS.filter(key => value && Object.hasOwn(value, key)).map(key => [key, value[key]]));
+}
+async function readState(keys) {
+  const want = new Set(Array.isArray(keys) ? keys : []);
+  const state = {};
+  if (want.has('settings')) state.settings = publicSettings(await getSettings());
+  if (want.has('frameworks')) state.frameworks = (await chrome.storage.local.get('promptcraft_frameworks')).promptcraft_frameworks;
+  if (want.has('sites')) state.sites = await getSites();
+  if (want.has('library')) state.library = await getLibrary();
+  return state;
+}
+chrome.storage.onChanged.addListener(async (changes, area) => {
+  if (area !== 'local') return;
+  const relayed = {};
+  for (const key of ['promptcraft_settings', 'promptcraft_frameworks', SITES_KEY]) {
+    if (!changes[key]) continue;
+    const { oldValue, newValue } = changes[key];
+    relayed[key] = key === 'promptcraft_settings'
+      ? { oldValue: publicSettings(oldValue), newValue: publicSettings(newValue) }
+      : { oldValue, newValue };
+  }
+  if (!Object.keys(relayed).length) return;
+  for (const tab of await chrome.tabs.query({}).catch(() => [])) {
+    if (tab.id != null) chrome.tabs.sendMessage(tab.id, { type: 'STATE_CHANGED', changes: relayed }).catch(() => {});
+  }
+});
 
 // The Prompt API lives in documents, not workers: run Nano (and judge) offscreen.
 if (chrome.offscreen) {
@@ -267,6 +303,9 @@ async function runRequest(payload = {}, sender, io = {}) {
   if (action === 'draft-email' && sender?.url !== chrome.runtime.getURL('options/email-reply.html')) {
     throw new Error('Open Email replies from the extension to draft a reply.');
   }
+  const task = gmail ? (payload.task ?? 'reply') : 'reply';
+  if (gmail && !EMAIL_TASKS.includes(task)) throw new Error('Unknown email task.');
+  const emailScope = gmail ? GMAIL_SCOPES[task] : email;
   /* The host tunes the rewrite for the target model. Prefer the sender tab's
      own URL (content script) — a popup can only claim a host, the active tab
      is what it actually shows. */
@@ -278,15 +317,16 @@ async function runRequest(payload = {}, sender, io = {}) {
     async beforeSend({ engine: destination, model, origin, fallback, systemPrompt, userMessage }) {
       const secrets = [...new Set([...detectSecrets(systemPrompt), ...detectSecrets(userMessage)])];
       if (!email && !fallback && !secrets.length) return;
-      const approved = await io.requestApproval?.({ engine: destination, model, origin, fallback, secrets, ...(email && { email }) });
+      const approved = await io.requestApproval?.({ engine: destination, model, origin, fallback, secrets, ...(email && { email: emailScope }) });
       if (!approved || io.signal?.aborted) throw new CancelledError();
     }
   };
 
   if (gmail) {
-    const profile = await readSavedEmailStyle(io.signal);
+    const profile = task === 'summary' ? null : await readSavedEmailStyle(io.signal);
     const samples = (profile?.samples || []).filter(sample => sample?.selected).map(sample => sample.text);
-    return draftEmailReply({ email: payload.email, notes: payload.notes, instructions: profile?.instructions, samples }, common);
+    return draftEmailReply({ task, email: payload.email, notes: payload.notes, draft: payload.draft,
+      revision: payload.revision, change: payload.change, instructions: profile?.instructions, samples }, common);
   }
   if (email) return draftEmailReply(payload, common);
 
@@ -475,6 +515,10 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
           sendResponse({ success: true, id: entry.id });
           break;
         }
+
+        case 'READ_STATE':
+          sendResponse({ success: true, state: await readState(message.keys) });
+          break;
 
         case 'LIBRARY_LABELS':
           sendResponse({ success: true, labels: collectLabels(await getLibrary()) });
