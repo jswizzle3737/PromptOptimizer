@@ -11,7 +11,7 @@ import {
   setNanoBackend, setNanoJudgeBackend, CancelledError
 } from '../shared/optimizer-engine.js';
 import { nanoBridge, readSavedEmailStyle } from './nano-bridge.js';
-import { GMAIL_ORIGIN, EMAIL_TASKS } from '../shared/email-draft.js';
+import { GMAIL_ORIGIN, EMAIL_TASKS, EMAIL_STYLE_KEY, normalizeEmailStyle } from '../shared/email-draft.js';
 import { isEngine } from '../shared/engines.js';
 import { detectSecrets } from '../shared/secrets.js';
 import {
@@ -344,7 +344,7 @@ async function runRequest(payload = {}, sender, io = {}) {
   };
 
   if (gmail) {
-    const profile = task === 'summary' ? null : await readSavedEmailStyle(io.signal);
+    const profile = task === 'summary' ? null : await readCanonicalEmailStyle(io.signal);
     const samples = (profile?.samples || []).filter(sample => sample?.selected).map(sample => sample.text);
     return draftEmailReply({ task, email: payload.email, notes: payload.notes, draft: payload.draft,
       revision: payload.revision, change: payload.change, instructions: profile?.instructions, samples }, common);
@@ -436,7 +436,7 @@ chrome.runtime.onConnect.addListener(port => {
 /* ---------------------------------------------------------------------- */
 
 /** Messages only extension pages may send, including Options opened as a tab. */
-const PAGE_ONLY = new Set(['ENABLE_SITE', 'DISABLE_SITE', 'WRITE_USER_DATA']);
+const PAGE_ONLY = new Set(['ENABLE_SITE', 'DISABLE_SITE', 'WRITE_USER_DATA', 'READ_EMAIL_STYLE']);
 const PORT_ACTIONS = new Set(['optimize', 'refine', 'clarify', 'repair']);
 
 let writes = Promise.resolve();
@@ -446,7 +446,27 @@ function writeUserData(operation) {
   return result;
 }
 
+// Serialize migration with explicit saves: a delayed legacy read cannot
+// overwrite a newer saved profile. The canonical key wins, even if empty.
+async function readCanonicalEmailStyle(signal) {
+  if (signal?.aborted) throw new CancelledError();
+  const profile = await writeUserData(async () => {
+    const stored = await chrome.storage.local.get(EMAIL_STYLE_KEY);
+    if (Object.hasOwn(stored, EMAIL_STYLE_KEY)) return normalizeEmailStyle(stored[EMAIL_STYLE_KEY]);
+    const legacy = await readSavedEmailStyle(signal);
+    const normalized = normalizeEmailStyle(legacy);
+    if (legacy != null) await chrome.storage.local.set({ [EMAIL_STYLE_KEY]: normalized });
+    return normalized;
+  });
+  if (signal?.aborted) throw new CancelledError();
+  return profile;
+}
 const USER_WRITES = new Map([
+  ['saveEmailStyle', async value => {
+    const profile = normalizeEmailStyle(value);
+    await chrome.storage.local.set({ [EMAIL_STYLE_KEY]: profile });
+    return profile;
+  }],
   ['saveSettings', patch => saveSettings(patch)],
   ['clearHistory', () => clearHistory()],
   ['removeHistoryEntry', id => removeHistoryEntry(id)],
@@ -467,6 +487,11 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       }
 
       switch (message.type) {
+        case 'READ_EMAIL_STYLE': {
+          sendResponse({ success: true, data: await readCanonicalEmailStyle() });
+          break;
+        }
+
         case 'WRITE_USER_DATA': {
           const operation = USER_WRITES.get(message.operation);
           if (!operation) throw new Error('Unknown storage operation.');

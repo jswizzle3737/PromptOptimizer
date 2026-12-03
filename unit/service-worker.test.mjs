@@ -672,3 +672,18 @@ test('optimization patches are isolated from credentials and preserve other sele
   assert.equal(stub.promptcraft_settings.openaiApiKey, 'fixture');
   assert.ok(!Object.hasOwn(res.settings, 'openaiApiKey'));
 });
+
+test('canonical writing style is private to trusted pages and preserves selected samples', async () => {
+  const profile = { instructions: 'Synthetic guidance', samples: [{ name: 'a.txt', text: 'Synthetic sample', selected: false }] };
+  const write = { type: 'WRITE_USER_DATA', operation: 'saveEmailStyle', payload: profile };
+  const page = { url: 'chrome-extension://fixture/options/email-reply.html' };
+  const external = { url: 'https://mail.google.com/', tab: { id: 7 } };
+  assert.equal((await send(write, external)).success, false);
+  assert.equal((await send(write, page)).success, true);
+  assert.equal((await send({ type: 'READ_EMAIL_STYLE' }, external)).success, false);
+  assert.deepEqual((await send({ type: 'READ_EMAIL_STYLE' }, page)).data, profile);
+  const safe = await send({ type: 'READ_STATE', keys: ['emailStyle', 'settings'] }, external);
+  assert.ok(!JSON.stringify(safe).includes('Synthetic guidance'));
+  await send({ ...write, payload: { instructions: '', samples: [] } }, page);
+  assert.deepEqual((await send({ type: 'READ_EMAIL_STYLE' }, page)).data, { instructions: '', samples: [] });
+});

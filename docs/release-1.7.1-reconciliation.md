@@ -23,7 +23,7 @@ Status "ported" means source and regression fixtures added; CI and live acceptan
 | Library partial import / 500 limit | Passed CI 0fbe97a (47217740354) | Accurate result and refreshed data after partial import |
 | Contrast, Gmail light approval, dialog layout | Pending | DOM/contrast checks and browser light/dark fixtures |
 | Model list and retirement migrations | Pending | Review current official provider availability before changing defaults; preserve user-selected models |
-| Email writing-style migration | Pending | Existing style retained; same source for Gmail and email page |
+| Email writing-style migration | Canonical trusted storage and serialized legacy migration implemented; fresh CI pending | Existing style retained; same source for Gmail and email page |
 | Minimum Chrome version and package contract | Pending | Verify compatibility, manifest resources, packaging and missing imports; retain main tests |
 | Tag-only developer tools and extracted UI modules | Pending | Review feature parity; port needed checks and modules without weakening main CI or adding duplicate publishing workflows |
 
@@ -48,3 +48,5 @@ Second slice: advanced Gmail source port and summary tests; preserve approval on
 Third slice: native accessible mode/intensity/target controls on popup, Options and in-page UI; partial validated settings patches, provider prompt regression and credential boundary tests. AI mode/intensity are guidance, not hard drift guarantees; offline templates do not implement every instruction. Browser fixture coverage expanded for consent, subject edits, protected draft content, and controls persistence. No release bump or publication.
 
 Fifth slice: bounded Compare diff, validated emoji picker and persistence, and real wheel/Escape browser regression in the shadow-root menu. The prior exact-head CI at 0fbe97a passed all checks. New candidate requires fresh verification; no publication.
+
+Sixth slice: repaired duplicate dropdown test variable; canonical email-style reads/writes now use trusted extension storage, with legacy offscreen migration serialized against user saves. The email page removes the legacy copy only after confirmed read/migration; Gmail never exposes the profile to the content script. Synthetic migration, access denial and selected-sample tests added. No release publication.

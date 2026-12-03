@@ -4,7 +4,7 @@ import { getSettings } from '../shared/storage.js';
 import { applyTheme, watchTheme } from '../shared/theme-picker.js';
 import { hydrateIcons } from '../shared/icons.js';
 import { createSendNotice } from '../shared/assist.js';
-import { startRun } from '../shared/run-client.js';
+import { startRun, writeUserData } from '../shared/run-client.js';
 
 const byId = id => document.getElementById(id);
 const style = byId('style-instructions');
@@ -65,19 +65,22 @@ function renderSamples() {
   }
 }
 
+const saveStyle = byId('save-style');
+for (const control of [style, files, saveStyle, draft]) control.disabled = true;
+let styleLoaded = false;
 try {
-  const saved = JSON.parse(localStorage.getItem(EMAIL_STYLE_KEY) || 'null');
-  if (saved) {
-    if (typeof saved.instructions === 'string') style.value = saved.instructions.slice(0, EMAIL_LIMITS.instructions);
-    if (Array.isArray(saved.samples)) {
-      samples = saved.samples.filter(item => item && typeof item.name === 'string' &&
-        typeof item.text === 'string' && item.text.length <= EMAIL_LIMITS.sample)
-        .slice(0, EMAIL_LIMITS.samples);
-    }
-    renderSamples();
-  }
+  const res = await chrome.runtime.sendMessage({ type: 'READ_EMAIL_STYLE' });
+  if (!res?.success) throw new Error(res?.error || 'Unable to load profile.');
+  style.value = res.data.instructions;
+  samples = res.data.samples;
+  renderSamples();
+  // Delete the legacy copy only after the worker confirms the canonical write.
+  try { localStorage.removeItem(EMAIL_STYLE_KEY); } catch {}
+  styleLoaded = true;
 } catch {
-  status(styleStatus, 'Could not load your saved writing style.', true);
+  status(styleStatus, 'Could not load your saved writing style. Reload before editing or saving to avoid losing it.', true);
+} finally {
+  for (const control of [style, files, saveStyle, draft]) control.disabled = !styleLoaded;
 }
 
 style.addEventListener('input', () => status(styleStatus, 'Unsaved changes'));
@@ -115,12 +118,16 @@ files.addEventListener('change', async () => {
   }
 });
 
-byId('save-style').addEventListener('click', () => {
+saveStyle.addEventListener('click', async () => {
+  if (!styleLoaded || saveStyle.disabled) return;
+  saveStyle.disabled = true;
   try {
-    localStorage.setItem(EMAIL_STYLE_KEY, JSON.stringify({ instructions: style.value.trim(), samples }));
+    await writeUserData('saveEmailStyle', { instructions: style.value.trim(), samples });
     status(styleStatus, 'Writing style saved on this browser.');
   } catch {
     status(styleStatus, 'Could not save your writing style. Free some browser storage and try again.', true);
+  } finally {
+    saveStyle.disabled = false;
   }
 });
 

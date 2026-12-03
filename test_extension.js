@@ -3225,6 +3225,24 @@ async function runTests() {
       const replyUrl = `chrome-extension://${extensionId}/options/email-reply.html`;
       await replyClient.send('Page.navigate', { url: replyUrl });
       await sleep(700);
+      // Seed a legacy profile from an earlier installed version. Migration
+      // must preserve it and remove the old copy only after a confirmed write.
+      await evaluateReply(`(async () => {
+        await chrome.storage.local.remove('promptoptimizer.emailStyle.v1');
+        localStorage.setItem('promptoptimizer.emailStyle.v1', JSON.stringify({ instructions: 'Legacy synthetic style', samples: [] }));
+      })()`);
+      await replyClient.send('Page.reload');
+      await sleep(700);
+      const migratedStyle = await evaluateReply(`(async () => {
+        for (let i = 0; i < 50 && document.getElementById('save-style').disabled; i++) await new Promise(r => setTimeout(r, 50));
+        const key = 'promptoptimizer.emailStyle.v1';
+        const saved = (await chrome.storage.local.get(key))[key];
+        return saved?.instructions === 'Legacy synthetic style' &&
+          document.getElementById('style-instructions').value === 'Legacy synthetic style' &&
+          localStorage.getItem(key) === null;
+      })()`);
+      if (!migratedStyle) throw new Error('Legacy email style migration did not preserve profile.');
+      console.log('✓ Legacy email style migrated to trusted storage');
       const uploaded = await evaluateReply(`(async () => {
         const files = document.getElementById('sample-files');
         const upload = new DataTransfer();
@@ -3240,6 +3258,7 @@ async function runTests() {
         samples[1].click();
         document.getElementById('style-instructions').value = 'Lead with the answer.';
         document.getElementById('save-style').click();
+        for (let i = 0; i < 50 && document.getElementById('save-style').disabled; i++) await new Promise(r => setTimeout(r, 50));
         return document.getElementById('style-status').textContent.includes('saved');
       })()`);
       if (!uploaded) throw new Error('Email writing style upload or save failed.');
@@ -3272,7 +3291,8 @@ async function runTests() {
         const copy = document.getElementById('copy-reply');
         for (let i = 0; i < 30 && copy.disabled; i++) await new Promise(resolve => setTimeout(resolve, 50));
         const { promptcraft_history: history = [] } = await chrome.storage.local.get('promptcraft_history');
-        const storedStyle = localStorage.getItem('promptoptimizer.emailStyle.v1');
+        const key = 'promptoptimizer.emailStyle.v1';
+        const storedStyle = JSON.stringify((await chrome.storage.local.get(key))[key] || {});
         const savedEmail = JSON.stringify(history).includes('Can we meet Thursday?') ||
           storedStyle.includes('Can we meet Thursday?') || storedStyle.includes(draft.value);
         return { text: draft.value, editable: !draft.readOnly, canCopy: !copy.disabled, savedEmail };
