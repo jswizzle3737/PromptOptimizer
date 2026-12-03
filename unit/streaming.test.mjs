@@ -92,6 +92,16 @@ test('a stream error event fails the engine instead of returning partial text', 
   assert.match(r.degradedReason, /overloaded/);
 });
 
+test('stream errors redact echoed credentials in degraded results', async () => {
+  const credential = 'fixture-provider-credential-42';
+  installChromeStub(settings({ preferredEngine: 'openai', openaiApiKey: credential }));
+  stubFetch(() => sseResponse([{ error: { message: 'Rejected ' + credential } }]));
+  const result = await optimizePrompt(RAW, { onToken: () => {} });
+  assert.equal(result.degraded, true);
+  assert.match(result.degradedReason, /Rejected \[redacted\]/);
+  assert.ok(!result.degradedReason.includes(credential));
+});
+
 test('without onToken the request is not streamed', async () => {
   installChromeStub(settings({ preferredEngine: 'openai', openaiApiKey: 'K' }));
   const calls = stubFetch(() => jsonResponse({ choices: [{ message: { content: 'Plain' } }] }));
