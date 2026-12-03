@@ -15,7 +15,7 @@ import {
 import { getFrameworks } from '../shared/frameworks.js';
 import { createSelect, escapeHtml } from '../shared/select.js';
 import { createThemePicker, applyTheme, watchTheme, getTheme } from '../shared/theme-picker.js';
-import { icon, hydrateIcons, ICON_NAMES, hasIcon } from '../shared/icons.js';
+import { icon, hydrateIcons, ICON_NAMES, isEmoji, iconValue } from '../shared/icons.js';
 
 const CUSTOM_MODEL = '__custom__';
 const DEFAULT_FALLBACK_MODEL = '__default__';
@@ -85,7 +85,6 @@ document.addEventListener('DOMContentLoaded', async () => {
     cancelFrameworkBtn: $('cancel-framework-btn'),
     saveFrameworkBtn: $('save-framework-btn'),
     fwId: $('fw-id'),
-    fwIconSlot: $('fw-icon-slot'),
     fwName: $('fw-name'),
     fwTagline: $('fw-tagline'),
     fwSystemPrompt: $('fw-system-prompt'),
@@ -248,17 +247,71 @@ document.addEventListener('DOMContentLoaded', async () => {
   el.frameworkSlot.closest('.pc-field').after(advancedSlot);
   const advanced = createAdvancedControls({ container: advancedSlot, value: settings, onChange: () => syncDirtyState() });
 
-  /* The icon is chosen from the design-system set rather than typed as an emoji.
-     Emoji render at inconsistent optical weight and size across platforms, and
-     sit badly beside stroke icons. */
-  const fwIconSelect = createSelect({
-    options: ICON_NAMES.map(n => ({ value: n, label: n, icon: n })),
-    value: 'wand',
-    label: 'Framework icon',
-    placement: 'up',
-    onChange: () => {}
+  /* An optimizer type's icon: one picker in which an emoji and a stroke icon
+     are the same kind of choice. Picking either one sets the icon. */
+  const EMOJI_SUGGESTIONS = ['🚀', '🧠', '✍️', '💡', '🎯', '🔍', '📊', '🧪', '⚖️', '💬', '🛠️', '📚', '🎨', '⚡',
+    '📝', '🤖', '📈', '🧭', '🔧', '💼', '🗂️', '🧩', '🌐', '❤️'];
+  const fwIconTrigger = $('fw-icon-trigger');
+  const fwIconGlyph = $('fw-icon-glyph');
+  const fwIconPanel = $('fw-icon-panel');
+  const fwEmoji = $('fw-emoji');
+  let iconChoice = 'wand';
+
+  function choiceButton(value, label) {
+    const choice = document.createElement('button');
+    choice.type = 'button';
+    choice.className = 'pc-icon-choice';
+    choice.dataset.value = value;
+    choice.title = label;
+    choice.setAttribute('aria-label', label);
+    choice.setAttribute('aria-pressed', 'false');
+    choice.innerHTML = icon(value, { size: 18 });
+    choice.addEventListener('click', () => { setIcon(value); showIconPanel(false); });
+    return choice;
+  }
+  $('fw-emoji-grid').append(...EMOJI_SUGGESTIONS.map(value => choiceButton(value, value)));
+  $('fw-icon-grid').append(...ICON_NAMES.map(name => choiceButton(name, name)));
+  const iconChoices = [...fwIconPanel.querySelectorAll('.pc-icon-choice')];
+
+  function setIcon(value) {
+    iconChoice = iconValue(value);
+    fwIconGlyph.innerHTML = icon(iconChoice, { size: 18 });
+    fwIconTrigger.setAttribute('aria-label', `Icon: ${iconChoice}`);
+    for (const choice of iconChoices) choice.setAttribute('aria-pressed', String(choice.dataset.value === iconChoice));
+    // The custom box shows an emoji that is not among the suggestions.
+    const custom = isEmoji(iconChoice) && !EMOJI_SUGGESTIONS.includes(iconChoice);
+    fwEmoji.value = custom ? iconChoice : '';
+    fwEmoji.removeAttribute('aria-invalid');
+  }
+
+  function showIconPanel(open) {
+    fwIconPanel.hidden = !open;
+    fwIconTrigger.setAttribute('aria-expanded', String(open));
+    if (open) (iconChoices.find(c => c.dataset.value === iconChoice) || fwEmoji).focus();
+    else fwIconTrigger.focus();
+  }
+
+  fwIconTrigger.addEventListener('click', () => showIconPanel(fwIconPanel.hidden));
+  // Escape closes the picker, not the whole dialog.
+  fwIconPanel.addEventListener('keydown', e => {
+    if (e.key !== 'Escape') return;
+    e.stopPropagation();
+    showIconPanel(false);
   });
-  el.fwIconSlot.appendChild(fwIconSelect.element);
+
+  fwEmoji.addEventListener('input', () => {
+    const value = fwEmoji.value.trim();
+    if (!value) { fwEmoji.removeAttribute('aria-invalid'); return; }
+    if (!isEmoji(value)) { fwEmoji.setAttribute('aria-invalid', 'true'); return; }
+    iconChoice = value;
+    fwIconGlyph.innerHTML = icon(value, { size: 18 });
+    fwIconTrigger.setAttribute('aria-label', `Icon: ${value}`);
+    for (const choice of iconChoices) choice.setAttribute('aria-pressed', String(choice.dataset.value === value));
+    fwEmoji.removeAttribute('aria-invalid');
+  });
+  fwEmoji.addEventListener('keydown', e => {
+    if (e.key === 'Enter') { e.preventDefault(); if (!fwEmoji.hasAttribute('aria-invalid')) showIconPanel(false); }
+  });
 
   /* ---------------------------------------------- Ordered fallback models */
   function fallbackEngineOptions() {
@@ -790,7 +843,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     frameworkOptions = frameworks.map(fw => ({
       value: fw.id,
       label: fw.name,
-      icon: hasIcon(fw.icon) ? fw.icon : 'wand'
+      icon: iconValue(fw.icon)
     }));
 
     const keep = frameworks.some(f => f.id === frameworkSelect.getValue())
@@ -808,7 +861,7 @@ document.addEventListener('DOMContentLoaded', async () => {
       const card = document.createElement('div');
       card.className = 'pc-framework';
       card.innerHTML = `
-        <span class="pc-framework__glyph">${icon(hasIcon(fw.icon) ? fw.icon : 'wand', { size: 16 })}</span>
+        <span class="pc-framework__glyph">${icon(iconValue(fw.icon), { size: 16 })}</span>
         <div class="pc-framework__body">
           <div class="pc-framework__title">
             <span class="pc-framework__name">${escapeHtml(fw.name)}</span>
@@ -881,7 +934,7 @@ document.addEventListener('DOMContentLoaded', async () => {
           id: slug,
           name,
           tagline: String(item.tagline || '').trim(),
-          icon: hasIcon(item.icon) ? item.icon : 'wand',
+          icon: iconValue(item.icon),
           systemPrompt: systemPrompt || 'Rewrite the user prompt for optimal clarity, structure, and depth.',
           template
         });
@@ -912,7 +965,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     if (fw) {
       el.modalTitle.textContent = `Edit · ${fw.name}`;
       el.fwId.value = fw.id;
-      fwIconSelect.setValue(hasIcon(fw.icon) ? fw.icon : 'wand', { silent: true });
+      setIcon(fw.icon);
       el.fwName.value = fw.name || '';
       el.fwTagline.value = fw.tagline || '';
       el.fwSystemPrompt.value = fw.systemPrompt || '';
@@ -920,7 +973,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     } else {
       el.modalTitle.textContent = 'New optimizer type';
       el.fwId.value = '';
-      fwIconSelect.setValue('wand', { silent: true });
+      setIcon('wand');
       el.fwName.value = '';
       el.fwTagline.value = '';
       el.fwSystemPrompt.value = '';
@@ -931,6 +984,8 @@ document.addEventListener('DOMContentLoaded', async () => {
   }
 
   function closeModal() {
+    fwIconPanel.hidden = true;
+    fwIconTrigger.setAttribute('aria-expanded', 'false');
     el.modalBackdrop.hidden = true;
   }
 
@@ -954,6 +1009,12 @@ document.addEventListener('DOMContentLoaded', async () => {
   });
 
   el.saveFrameworkBtn.addEventListener('click', async () => {
+    if (fwEmoji.hasAttribute('aria-invalid')) {
+      showIconPanel(true);
+      fwEmoji.focus();
+      toast('Use a single emoji, or pick an icon', 'danger');
+      return;
+    }
     const name = el.fwName.value.trim();
     if (!name) {
       el.fwName.focus();
@@ -967,7 +1028,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     await writeUserData('upsertFramework', {
       id,
       name,
-      icon: fwIconSelect.getValue() || 'wand',
+      icon: iconChoice,
       tagline: el.fwTagline.value.trim(),
       systemPrompt: el.fwSystemPrompt.value.trim() ||
         'Rewrite the user prompt for optimal clarity, structure, and depth.',

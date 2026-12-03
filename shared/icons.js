@@ -73,12 +73,37 @@ const PATHS = {
  */
 export function icon(name, opts = {}) {
   const { size = 16, className = '', strokeWidth = 2 } = opts;
+  if (!hasIcon(name) && isEmoji(name)) return emojiGlyph(name, size, className);
   const body = PATHS[name] || PATHS.info;
   return `<svg class="pc-icon ${className}" width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="${strokeWidth}" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">${body}</svg>`;
 }
 
 export function hasIcon(name) {
   return Object.prototype.hasOwnProperty.call(PATHS, name);
+}
+
+const PICTOGRAPH = /\p{Extended_Pictographic}|\p{Regional_Indicator}/u;
+const EMOJI_PARTS = /^(?:\p{Extended_Pictographic}|\p{Emoji_Component}|\p{Emoji_Modifier}|‍|️|⃣)+$/u;
+
+/** True for exactly one emoji (flags, skin tones and ZWJ sequences included). */
+export function isEmoji(value) {
+  if (typeof value !== 'string' || !value || value.length > 32) return false;
+  if (!PICTOGRAPH.test(value) || !EMOJI_PARTS.test(value)) return false;
+  if (typeof Intl === 'undefined' || !Intl.Segmenter) return Array.from(value).length === 1;
+  return [...new Intl.Segmenter(undefined, { granularity: 'grapheme' }).segment(value)].length === 1;
+}
+
+/** An icon name or a single emoji; anything else becomes `fallback`. */
+export function iconValue(value, fallback = 'wand') {
+  return hasIcon(value) || isEmoji(value) ? value : fallback;
+}
+
+/* Emoji sit in the same box as the stroke icons, a touch smaller so their
+   colour fill reads at the same weight. Styles are inline because this markup
+   also lands in Shadow DOM and Gmail, which do not load one shared sheet. */
+function emojiGlyph(value, size, className) {
+  const glyph = value.replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
+  return `<span class="pc-icon pc-emoji ${className}" aria-hidden="true" style="display:inline-flex;align-items:center;justify-content:center;flex-shrink:0;width:${size}px;height:${size}px;font-size:${Math.round(size * 0.92)}px;line-height:1;font-family:'Segoe UI Emoji','Apple Color Emoji','Noto Color Emoji',sans-serif;font-style:normal">${glyph}</span>`;
 }
 
 /**
