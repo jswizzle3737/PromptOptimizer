@@ -6,7 +6,12 @@ import { buildEmailDraftTask, splitSubject } from './email-draft.js';
 export { DEFAULT_CLARIFY_QUESTIONS, parseQuestions, withAnswers } from './clarify.js';
 import { getSettings, PROVIDER_DEFAULTS, normalizeBaseUrl } from './storage.js';
 import { DEFAULT_ENGINE } from './engines.js';
-import { getTargetProfile, buildExplanationChips } from './target-profiles.js';
+import { getTargetProfile, buildExplanationChips, TARGET_PROFILES } from './target-profiles.js';
+import { modeInstructions } from './modes.js';
+import { intensityInstructions } from './intensity.js';
+function resolveTargetProfile(settings, host) {
+  return TARGET_PROFILES.find(p => p.id === settings.preferredTarget) || getTargetProfile(host);
+}
 import {
   scorePrompt, judgeWithNano, setNanoJudgeBackend, contractTraitIds, rankVariants, NANO_JUDGE_RULE_THRESHOLD
 } from './scorer.js';
@@ -88,8 +93,13 @@ const QUALITY_TECHNIQUES =
   'break multi-part work into ordered steps. Keep the rewrite tight — add structure only where it ' +
   'improves the answer.';
 
-export function buildSystemPrompt(base, { targetProfile = null } = {}) {
-  const parts = [base, QUALITY_TECHNIQUES];
+export function buildSystemPrompt(base, { targetProfile = null, modeId, intensity } = {}) {
+  const parts = [base];
+  const mode = modeInstructions(modeId);
+  const reach = intensityInstructions(intensity);
+  if (!mode && intensity !== 'light') parts.push(QUALITY_TECHNIQUES);
+  if (mode) parts.push(mode);
+  if (reach) parts.push(reach);
   if (targetProfile) parts.push(targetProfile.systemGuidance);
   parts.push(PRESERVATION_RULE);
   parts.push(RAW_PROMPT_RULE);
@@ -763,6 +773,8 @@ async function produceLLMResult({ engine, model = '', trimmed, task, timeoutMs, 
   const retryAllowed =
     (engine === 'nano' && options.scoreRetry !== false) || options.scoreRetry === true;
   if (
+    settings.optimizationIntensity !== 'light' &&
+    (!settings.modeId || settings.modeId === 'general') &&
     !variants.length &&
     variantCount === 1 &&
     !truncated &&
@@ -858,7 +870,7 @@ export async function optimizePrompt(rawPrompt, options = {}) {
 
   // Target-model tuning: the extension knows which AI product the prompt will
   // land in, and each model reads structure differently.
-  const targetProfile = getTargetProfile(options.host);
+  const targetProfile = resolveTargetProfile(settings, options.host);
   const target = targetProfile ? { id: targetProfile.id, name: targetProfile.name } : null;
 
   // How many alternative rewrites to produce: explicit option > setting > 1.
@@ -878,7 +890,7 @@ export async function optimizePrompt(rawPrompt, options = {}) {
   if (settings.customSystemPrompt && settings.customSystemPrompt.trim()) {
     systemPrompt += `\n\nAdditional user guidelines:\n${settings.customSystemPrompt.trim()}`;
   }
-  systemPrompt = buildSystemPrompt(systemPrompt, { targetProfile });
+  systemPrompt = buildSystemPrompt(systemPrompt, { targetProfile, modeId: settings.modeId, intensity: settings.optimizationIntensity });
   const context = String(options.context || '').trim();
   if (context) systemPrompt += `\n\n${CONTEXT_RULE}`;
 
@@ -1105,7 +1117,7 @@ export async function refinePrompt(rawPrompt, options = {}) {
     throw new Error('Refining needs an AI engine. Pick Chrome Nano, or add an API key in Options.');
   }
   const frameworkId = options.frameworkId || settings.preferredFramework || 'smart-expand';
-  const targetProfile = getTargetProfile(options.host);
+  const targetProfile = resolveTargetProfile(settings, options.host);
   const timeoutMs = options.timeoutMs ?? REQUEST_TIMEOUT_MS;
   const draft = String(rawPrompt || '').trim();
 

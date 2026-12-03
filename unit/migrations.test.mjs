@@ -279,3 +279,19 @@ test('addHistoryEntry deduplicates (original, framework), enforces clamped max, 
   assert.deepEqual(await getHistory(), []);
 });
 
+
+test('optimization settings are additive, validated and preserve provider credentials', async () => {
+  const legacy = await migrateSettings({ schemaVersion: 6, openaiApiKey: 'fixture' });
+  assert.equal(legacy.modeId, 'general');
+  assert.equal(legacy.preferredTarget, '');
+  assert.equal(legacy.optimizationIntensity, 'balanced');
+  assert.equal(legacy.openaiApiKey, 'fixture');
+  const selected = await migrateSettings({ ...legacy, modeId: 'agentic', preferredTarget: 'claude', optimizationIntensity: 'aggressive' });
+  assert.equal(selected.modeId, 'agentic');
+  assert.equal(selected.preferredTarget, 'claude');
+  assert.equal(selected.optimizationIntensity, 'aggressive');
+  const invalid = await migrateSettings({ ...selected, modeId: {}, preferredTarget: 'https://unknown.invalid', optimizationIntensity: false });
+  assert.equal(invalid.modeId, 'general');
+  assert.equal(invalid.preferredTarget, '');
+  assert.equal(invalid.optimizationIntensity, 'balanced');
+});

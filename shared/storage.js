@@ -10,6 +10,9 @@
 
 import { hasIcon } from './icons.js';
 import { isEngine } from './engines.js';
+import { isMode, DEFAULT_MODE } from './modes.js';
+import { isIntensity, DEFAULT_INTENSITY } from './intensity.js';
+import { TARGET_PROFILES } from './target-profiles.js';
 import { THEMES, DEFAULT_THEME, migrateTheme, LEGACY_THEME_IDS } from './theme-picker.js';
 
 /* Theme metadata lives in theme-picker.js — single source of truth.
@@ -146,6 +149,9 @@ export const DEFAULT_SETTINGS = {
   omnirouteBaseUrl: PROVIDER_DEFAULTS.omniroute.baseUrl,
   omnirouteApiKey: '',
   omnirouteModel: PROVIDER_DEFAULTS.omniroute.model,
+  modeId: DEFAULT_MODE,
+  preferredTarget: '',
+  optimizationIntensity: DEFAULT_INTENSITY,
   customSystemPrompt: '',
   showDiffView: true,
   /** How many alternative rewrites to produce per optimization: 1-3. */
@@ -232,6 +238,7 @@ export async function migrateSettings(stored, retiredKeyHashes = RETIRED_OPENROU
 
   merged.quickRepairEnabled = merged.quickRepairEnabled !== false;
 
+  Object.assign(merged, optimizationPatch(merged));
   merged.schemaVersion = SCHEMA_VERSION;
   return merged;
 }
@@ -346,4 +353,14 @@ export async function takePendingPrompt() {
   if (!pending) return null;
   await chrome.storage.session.remove(PENDING_KEY);
   return Date.now() - pending.at <= PENDING_TTL_MS ? pending : null;
+}
+
+/** Only these three validated fields may be changed by the optimization controls.
+ * Partial patches preserve changes made by another surface. */
+export function optimizationPatch(value = {}) {
+  const patch = {};
+  if (Object.hasOwn(value, 'modeId')) patch.modeId = isMode(value.modeId) ? value.modeId : DEFAULT_MODE;
+  if (Object.hasOwn(value, 'preferredTarget')) patch.preferredTarget = TARGET_PROFILES.some(p => p.id === value.preferredTarget) ? value.preferredTarget : '';
+  if (Object.hasOwn(value, 'optimizationIntensity')) patch.optimizationIntensity = isIntensity(value.optimizationIntensity) ? value.optimizationIntensity : DEFAULT_INTENSITY;
+  return patch;
 }

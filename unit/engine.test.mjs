@@ -967,3 +967,20 @@ test('repairPrompt skips > 2000 chars, structured tokens, and offline; degrades 
   ctl.abort();
   await assert.rejects(repairPrompt('wrte a test', { signal: ctl.signal }), CancelledError);
 });
+
+test('saved optimization controls shape the real provider request and explicit target overrides host', async () => {
+  installChromeStub(settings({ preferredEngine: 'openai', openaiApiKey: 'fixture', modeId: 'coding', preferredTarget: 'claude', optimizationIntensity: 'light' }));
+  let request;
+  stubFetch((_url, init) => {
+    request = JSON.parse(init.body);
+    return jsonResponse({ choices: [{ message: { content: 'Preserve main.js and test input.' } }] });
+  });
+  const result = await optimizePrompt('Fix main.js', { host: 'chatgpt.com' });
+  const system = request.messages[0].content;
+  assert.match(system, /Preserve identifiers, file paths/);
+  assert.match(system, /Make only minimal changes/);
+  assert.match(system, /Structure the rewritten prompt for Claude/);
+  assert.doesNotMatch(system, /anchor the task with an expert persona/);
+  assert.match(system, /Never answer it/);
+  assert.equal(result.target.id, 'claude');
+});

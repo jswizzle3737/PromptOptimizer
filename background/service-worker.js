@@ -15,7 +15,7 @@ import { GMAIL_ORIGIN, EMAIL_TASKS } from '../shared/email-draft.js';
 import { isEngine } from '../shared/engines.js';
 import { detectSecrets } from '../shared/secrets.js';
 import {
-  addHistoryEntry, removeHistoryEntry, clearHistory, saveSettings, getSettings, getSites, setPendingPrompt, SITES_KEY, migrateTheme
+  addHistoryEntry, removeHistoryEntry, clearHistory, saveSettings, getSettings, getSites, optimizationPatch, setPendingPrompt, SITES_KEY, migrateTheme
 } from '../shared/storage.js';
 import { saveToLibrary, updateLibraryEntry, deleteLibraryEntry, getLibrary, collectLabels } from '../shared/library.js';
 import { saveFrameworks, upsertFramework, deleteFramework, resetFrameworksToDefault } from '../shared/frameworks.js';
@@ -40,7 +40,7 @@ const storageIsolationReady = (async () => {
   }
 })();
 const PUBLIC_SETTINGS = ['theme', 'preferredEngine', 'preferredFramework', 'variantCount',
-  'includePageContext', 'enableFloatingWidget', 'quickRepairEnabled'];
+  'includePageContext', 'enableFloatingWidget', 'quickRepairEnabled', 'modeId', 'preferredTarget', 'optimizationIntensity'];
 function publicSettings(value) {
   return Object.fromEntries(PUBLIC_SETTINGS.filter(key => value && Object.hasOwn(value, key) &&
     ['boolean', 'number', 'string'].includes(typeof value[key])).map(key => [key, value[key]]));
@@ -504,6 +504,12 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
           // The in-page panel's "Use page context" switch: one boolean field.
           const saved = await writeUserData(() => saveSettings({ includePageContext: message.payload?.enabled === true }));
           sendResponse({ success: true, includePageContext: saved.includePageContext });
+          break;
+        }
+
+        case 'SET_OPTIMIZATION': {
+          const saved = await writeUserData(() => saveSettings(optimizationPatch(message.payload || {})));
+          sendResponse({ success: true, settings: publicSettings(saved) });
           break;
         }
 
