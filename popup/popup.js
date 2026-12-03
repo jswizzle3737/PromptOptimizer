@@ -18,7 +18,7 @@ import { checkBuiltInPromptApiStatus, verifyProvider } from '../shared/optimizer
 import { NANO_SESSION_OPTIONS } from '../shared/nano.js';
 import { scorePrompt, contractTraitIds } from '../shared/scorer.js';
 import { getTargetProfile, TARGET_PROFILES } from '../shared/target-profiles.js';
-import { createAdvancedControls } from '../shared/pco-controls.js';
+import { createAdvancedControls, createResultTabs } from '../shared/pco-controls.js';
 import { GMAIL_ORIGIN } from '../shared/email-draft.js';
 
 document.addEventListener('DOMContentLoaded', async () => {
@@ -101,6 +101,8 @@ document.addEventListener('DOMContentLoaded', async () => {
     lastData: null
   };
 
+  const resultTabs = createResultTabs({ container: document.getElementById('result-tabs-slot'), output: el.resultText.closest('.pc-output__box') });
+  function updateResultTabs() { resultTabs.refresh(state.latest, state.original, state.busy); }
   const SESSION_KEY = 'promptcraft_popup_session';
   const undoStack = createUndoStack(25);
 
@@ -326,6 +328,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     undoStack.clear();
     editableCtrl.setEditable(false);
     el.resultText.textContent = '';
+    updateResultTabs();
     el.resultText.hidden = true;
     el.resultPlaceholder.hidden = false;
     el.loadingState.hidden = true;
@@ -443,6 +446,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     el.resultPlaceholder.hidden = true;
     el.resultText.hidden = false;
     el.resultText.textContent = text;
+    updateResultTabs();
   }
 
   function setHistoryOpen(open) {
@@ -506,6 +510,7 @@ document.addEventListener('DOMContentLoaded', async () => {
 
   function setBusy(busy) {
     state.busy = busy;
+    updateResultTabs();
     el.optimizeBtn.innerHTML = busy
       ? `${icon('close', { size: 14 })}<span>Cancel</span>`
       : `${icon('wand', { size: 14 })}<span>Optimize</span>`;
@@ -599,6 +604,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     state.resultFramework = snap.framework || state.framework;
     state.variants = Array.isArray(snap.variants) ? snap.variants.slice() : [];
     el.resultText.textContent = state.latest;
+    updateResultTabs();
     el.resultText.hidden = !state.latest;
     el.resultPlaceholder.hidden = Boolean(state.latest);
     el.degradedNotice.hidden = !(state.lastData?.degraded);
@@ -643,6 +649,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     onSnapshot: () => pushUndoSnapshot(),
     onEdit: editedText => {
       state.latest = editedText;
+      updateResultTabs();
       if (state.lastData) state.lastData = { ...state.lastData, optimized: editedText };
       const rule = scorePrompt(editedText, {
         traitIds: contractTraitIds(state.resultFramework || state.framework)
@@ -680,6 +687,7 @@ document.addEventListener('DOMContentLoaded', async () => {
         state.latest = variant.text;
         if (state.lastData) state.lastData = { ...state.lastData, optimized: state.latest };
         el.resultText.textContent = variant.text;
+        updateResultTabs();
         renderVariantChips();
         renderQualityChip({ before: scoreBefore(), after: variant.score, method: 'rules' });
         resultActions.update({ ...actionState(), busy: state.busy });
