@@ -1133,9 +1133,10 @@ document.addEventListener('DOMContentLoaded', async () => {
       const seen = new Set(existing.map(e => `${e.title}\0${e.text}`));
       let added = 0;
       let skipped = 0;
+      let stoppedBy = '';
 
       for (const item of rawList) {
-        if (!item || typeof item !== 'object') continue;
+        if (!item || typeof item !== 'object') { skipped++; continue; }
         const text = String(item.text || '').trim();
         if (!text || text.length > LIMITS.text) {
           skipped++;
@@ -1147,23 +1148,33 @@ document.addEventListener('DOMContentLoaded', async () => {
           skipped++;
           continue;
         }
-        seen.add(key);
-        await writeUserData('saveToLibrary', {
+        if (existing.length + added >= LIMITS.entries) {
+          stoppedBy = `The library is full (${LIMITS.entries} prompts).`;
+          break;
+        }
+        try {
+          await writeUserData('saveToLibrary', {
           title,
           text,
           original: String(item.original || '').trim(),
           labels: item.labels,
           framework: String(item.framework || ''),
           engine: String(item.engine || '')
-        });
+          });
+        } catch (error) {
+          stoppedBy = error.message;
+          break;
+        }
+        seen.add(key);
         added++;
       }
 
-      if (!added && !skipped) throw new Error('No valid prompts found in file.');
       await refreshLibrary();
-      toast(added
+      if (!added && !skipped && !stoppedBy) throw new Error('No valid prompts found in file.');
+      const summary = added
         ? `Imported ${added} prompt${added === 1 ? '' : 's'}${skipped ? ` (${skipped} skipped)` : ''}`
-        : `No new prompts imported (${skipped} duplicate or invalid)`, added ? 'success' : 'neutral');
+        : `No new prompts imported (${skipped} duplicate or invalid)`;
+      toast(stoppedBy ? `${summary}. Stopped: ${stoppedBy}` : summary, stoppedBy ? 'danger' : added ? 'success' : 'neutral');
     } catch (err) {
       toast(`Import failed: ${err.message}`, 'danger');
     }

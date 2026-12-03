@@ -422,10 +422,8 @@ document.addEventListener('DOMContentLoaded', async () => {
         showResult(state.latest);
         editableCtrl.setEditable(Boolean(state.latest && !state.busy));
         resultActions.update(actionState());
-        if (item.engine) {
-          engineSelect.setValue(item.engine, { silent: true });
-          state.engine = item.engine;
-        }
+        // The producing provider is result metadata, not permission to route
+        // future drafts to that provider. Keep the selected engine intact.
         updateClearDraftVisibility();
         scheduleSessionSave();
         setHistoryOpen(false);

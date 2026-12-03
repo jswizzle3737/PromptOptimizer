@@ -963,6 +963,30 @@ async function runTests() {
     });
     if (!popupAdvanced.result.value) throw new Error('Popup optimization controls failed to persist.');
     console.log('✓ Popup optimization controls persisted');
+    const restoredProvider = await popupClient.send('Runtime.evaluate', {
+      awaitPromise: true, returnByValue: true,
+      expression: `(async () => {
+        const { promptcraft_history: previous = [] } = await chrome.storage.local.get('promptcraft_history');
+        const selected = document.querySelector('#engine-slot .pc-select').dataset.value;
+        const other = selected === 'openai' ? 'anthropic' : 'openai';
+        try {
+          await chrome.storage.local.set({ promptcraft_history: [{ id: 'fixture-restore', engine: other, original: 'Synthetic history input', optimized: 'Synthetic restored output', framework: 'rtf', timestamp: Date.now() }] });
+          document.getElementById('history-toggle-btn').click();
+          for (let i = 0; i < 40 && !document.querySelector('.pc-history__item'); i++) await new Promise(r => setTimeout(r, 50));
+          const row = [...document.querySelectorAll('.pc-history__item')].find(el => el.textContent.includes('Synthetic history input'));
+          if (!row) return false;
+          row.click();
+          return document.querySelector('#engine-slot .pc-select').dataset.value === selected &&
+            document.getElementById('result-text').textContent === 'Synthetic restored output';
+        } finally {
+          await chrome.storage.local.set({ promptcraft_history: previous });
+          document.getElementById('clear-draft-btn').click();
+          await new Promise(r => setTimeout(r, 200));
+        }
+      })()`
+    });
+    if (!restoredProvider.result.value) throw new Error('Restoring history silently changed provider or failed to restore content.');
+    console.log('✓ History restoration retains the selected provider');
     popupClient.close();
 
     // 5. Test Options Page
@@ -1571,6 +1595,36 @@ async function runTests() {
     });
     if (!optionsAdvanced.result.value) throw new Error('Options optimization controls failed to persist.');
     console.log('✓ Options optimization controls persisted');
+    const partialImport = await optionsClient.send('Runtime.evaluate', {
+      awaitPromise: true, returnByValue: true,
+      expression: `(async () => {
+        const { promptcraft_library: previous = [] } = await chrome.storage.local.get('promptcraft_library');
+        const fixture = Array.from({ length: 499 }, (_, i) => ({ id: 'capacity-' + i, title: 'Capacity ' + i, text: 'Synthetic fixture ' + i, labels: [], createdAt: Date.now(), updatedAt: Date.now() }));
+        try {
+          await chrome.storage.local.set({ promptcraft_library: fixture });
+          const input = document.getElementById('import-library-file');
+          const data = new DataTransfer();
+          data.items.add(new File([JSON.stringify([{ title: 'Last slot', text: 'Imported before limit' }, { title: 'Over limit', text: 'Must not save' }])], 'capacity.json', { type: 'application/json' }));
+          input.files = data.files;
+          input.dispatchEvent(new Event('change', { bubbles: true }));
+          let summary = '';
+          for (let i = 0; i < 80; i++) {
+            summary = document.getElementById('toast').textContent;
+            if (summary.includes('Stopped:')) break;
+            await new Promise(r => setTimeout(r, 50));
+          }
+          const { promptcraft_library: saved } = await chrome.storage.local.get('promptcraft_library');
+          return saved.length === 500 && saved.some(x => x.title === 'Last slot') &&
+            !saved.some(x => x.title === 'Over limit') && summary.includes('Imported 1 prompt') && summary.includes('500') &&
+            document.body.textContent.includes('Last slot');
+        } finally {
+          await chrome.storage.local.set({ promptcraft_library: previous });
+          await new Promise(r => setTimeout(r, 150));
+        }
+      })()`
+    });
+    if (!partialImport.result.value) throw new Error('Partial library import lost a successful entry or reported incorrect capacity.');
+    console.log('✓ Partial library import preserves and displays successful entries at capacity');
     // 6. Test Content Script & Floating In-Page Widget
     console.log('\n[6/6] Testing Content Script & In-Page Floating Widget on Mock Chat Interface...');
     const http = require('http');

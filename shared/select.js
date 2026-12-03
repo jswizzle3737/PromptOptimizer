@@ -149,6 +149,8 @@ export function createSelect({
        collapsed the menu to a 10px strip as wide as the page, so every
        option was clipped. Pin the box explicitly, and size it before
        measuring so the natural height is the height at this width. */
+    // Measuring with max-height: none clamps scrollTop to 0; put it back afterwards.
+    const scrollTop = menu.scrollTop;
     menu.style.position = 'fixed';
     menu.style.right = 'auto';
     menu.style.bottom = 'auto';
@@ -180,6 +182,7 @@ export function createSelect({
     menu.style.left = `${Math.round(left)}px`;
     menu.style.top = `${Math.round(top)}px`;
     menu.style.maxHeight = `${Math.round(maxH)}px`;
+    menu.scrollTop = scrollTop;
     menu.classList.toggle('pc-select__menu--up', openUp);
   }
 
@@ -197,8 +200,13 @@ export function createSelect({
   /* While the menu is open, follow the trigger across any scroll (capture:
      the modal body's own scroll never reaches window otherwise) and close if
      the trigger leaves the viewport entirely. */
-  const onViewportChange = () => {
+  const onViewportChange = event => {
     if (!open) return;
+    /* Scrolling the list itself also reaches this capture listener. Re-measuring
+       then reset the list to its top on every wheel tick, so it could never be
+       scrolled down. Only scrolls outside the menu move it. */
+    const source = event?.composedPath?.()[0] ?? event?.target;
+    if (source instanceof Node && menu.contains(source)) return;
     const rect = trigger.getBoundingClientRect();
     if (rect.bottom < 0 || rect.top > window.innerHeight) { setOpen(false); return; }
     positionFixedMenu();
@@ -206,10 +214,24 @@ export function createSelect({
   window.addEventListener('scroll', onViewportChange, { capture: true, passive: true });
   window.addEventListener('resize', onViewportChange);
 
+  /* Scroll events do not leave a shadow root, so inside the in-page panel the
+     window listener never hears the panel body scroll. Listen on the root too. */
+  let shadowRoot = null;
+  function watchShadowScroll(active) {
+    shadowRoot?.removeEventListener('scroll', onViewportChange, { capture: true });
+    shadowRoot = null;
+    const root = active ? el.getRootNode() : null;
+    if (typeof ShadowRoot !== 'undefined' && root instanceof ShadowRoot) {
+      shadowRoot = root;
+      shadowRoot.addEventListener('scroll', onViewportChange, { capture: true, passive: true });
+    }
+  }
+
   function setOpen(next) {
     open = next;
     menu.classList.toggle('is-open', open);
     trigger.setAttribute('aria-expanded', String(open));
+    watchShadowScroll(open);
     if (open) {
       const idx = items.findIndex(o => o.value === current);
       highlight = idx >= 0 ? idx : 0;
@@ -301,6 +323,7 @@ export function createSelect({
     setOptions,
     getValue: () => current,
     destroy: () => {
+      watchShadowScroll(false);
       document.removeEventListener('click', onDocClick, true);
       window.removeEventListener('scroll', onViewportChange, { capture: true });
       window.removeEventListener('resize', onViewportChange);

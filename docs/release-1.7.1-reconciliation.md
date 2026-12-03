@@ -18,9 +18,9 @@ Status "ported" means source and regression fixtures added; CI and live acceptan
 | Credential access isolation and extension-origin checks | Passed exact-head CI 7108933 (47216243338); recheck after new changes | Preserve legitimate page operations while restricting credentials to trusted extension contexts; test denied requests and settings migration |
 | Mode, intensity, target controls and saved settings | Restored in candidate; fresh CI pending | Preserve existing settings and frameworks; verify defaults, migrations, engine input and all surfaces |
 | Emoji picker, popup Compare and toolbar layout | Pending | Verify selection persistence, undo, variants, restore, edit and loading |
-| Scrollable dropdowns / shadow panel positioning and layout | Pending | Real browser wheel and keyboard navigation; scroll position retained, cleanup |
-| History restore does not silently change provider | Pending | Restore across fallback engine; next request uses selected provider |
-| Library partial import / 500 limit | Pending | Accurate result and refreshed data after partial import |
+| Scrollable dropdowns / shadow panel positioning and layout | Scroll retention and shadow-root listener ported; dedicated wheel regression pending | Real browser wheel and keyboard navigation; scroll position retained, cleanup |
+| History restore does not silently change provider | Restored; browser test pending | Restore across fallback engine; next request uses selected provider |
+| Library partial import / 500 limit | Restored; browser test pending | Accurate result and refreshed data after partial import |
 | Contrast, Gmail light approval, dialog layout | Pending | DOM/contrast checks and browser light/dark fixtures |
 | Model list and retirement migrations | Pending | Review current official provider availability before changing defaults; preserve user-selected models |
 | Email writing-style migration | Pending | Existing style retained; same source for Gmail and email page |
