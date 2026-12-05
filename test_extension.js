@@ -176,6 +176,10 @@ function prepareTestExtension() {
   const manifestPath = path.join(dest, 'manifest.json');
   const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
   manifest.content_scripts[0].matches.push('http://127.0.0.1/*');
+  // Fixture-only resource scope. The packaged manifest remains restricted to chat hosts.
+  for (const group of manifest.web_accessible_resources) {
+    if (group.resources.includes('shared/suggested-replies-ui.js')) group.matches.push('http://127.0.0.1/*');
+  }
   manifest.host_permissions = [...(manifest.host_permissions || []), 'http://127.0.0.1/*', 'http://localhost/*', 'https://mail.google.com/*'];
   fs.writeFileSync(manifestPath, JSON.stringify(manifest, null, 2));
   return dest;
@@ -3096,6 +3100,83 @@ async function runTests() {
         throw new Error(`Step 1 cancel / snapshot guard / 8000-cap / clear-reset failed: ${JSON.stringify(tsr)}`);
       }
       console.log('✓ Two-stage Repair -> Enhance, Alt+Click, in-button ↩ Revert, mid-flight Cancel, snapshot guard, 8000-char cap, and clear auto-reset verified');
+
+
+      // Real browser DOM/range/hit-testing using synthetic host markup.
+      // No live conversation, no provider request, no production sender bypass.
+      const srFixture = await evalInIsolated(`(async () => {
+        const sr=await import(chrome.runtime.getURL('shared/suggested-replies-ui.js'));
+        const hidden=[...document.body.children].filter(e=>e.id!=='promptcraft-root-host').map(e=>[e,e.style.display]);
+        hidden.forEach(([e])=>e.style.display='none');
+        const box=document.createElement('div');
+        box.style.cssText='position:fixed;inset:0;z-index:1000;background:white;color:black;font:16px sans-serif';
+        document.body.append(box);
+        const checks=[];
+        const fail=(ok,label)=>{if(!ok)throw Error(label);checks.push(label);};
+        const rect=(left,top,right,bottom)=>({left,top,right,bottom});
+        const layouts=[
+          ['chatgpt.com','main','div','div','data-message-author-role','user','assistant','textarea','id','prompt-textarea','data-testid','stop-button'],
+          ['gemini.google.com','chat-window','user-query','model-response',null,null,null,'div','class','ql-editor','aria-label','Stop response'],
+          ['claude.ai','main','div','div','data-testid','user-message',null,'div','class','ProseMirror','aria-label','Stop']
+        ];
+        try {
+          for(const [host,rootTag,userTag,assistantTag,roleAttr,userRole,assistantRole,editorTag,editorAttr,editorVal,stopAttr,stopVal] of layouts) {
+            box.replaceChildren();
+            const root=document.createElement(rootTag);
+            root.style.cssText='display:block;position:absolute;left:20px;top:20px;width:350px;height:130px;overflow:hidden';
+            const u=document.createElement(userTag), a=document.createElement(assistantTag);
+            if(roleAttr)u.setAttribute(roleAttr,userRole);
+            if(assistantRole)a.setAttribute(roleAttr,assistantRole);
+            if(host==='claude.ai')a.className='font-claude-message';
+            for(const e of [u,a])e.style.display='block';
+            u.textContent='Synthetic request.';
+            const p=document.createElement('p');p.style.margin='0';p.textContent='Synthetic answer.';
+            const off=document.createElement('p');off.style.cssText='position:absolute;top:180px';off.textContent='CLIPPED_SECRET';
+            const concealed=document.createElement('span');concealed.hidden=true;concealed.textContent='HIDDEN_SECRET';
+            a.append(p,off,concealed);root.append(u,a);box.append(root);
+            const editor=document.createElement(editorTag);
+            editor.setAttribute(editorAttr,editorVal);
+            if(editorTag==='div')editor.contentEditable='true';
+            editor.style.cssText='display:block;position:absolute;left:30px;top:220px;width:300px;height:44px';
+            if(host==='gemini.google.com'){const rich=document.createElement('rich-textarea');rich.append(editor);box.append(rich);}else box.append(editor);
+            const adapter=sr.createReplyAdapter(host);
+            fail(adapter.composer()===editor,host+' composer');
+            const snap=sr.visibleReplySnapshot(adapter);
+            fail(snap?.context.map(t=>t.text).join('|')==='Synthetic request.|Synthetic answer.',host+' visible turns only');
+            fail(sr.sameReplySnapshot(snap,sr.visibleReplySnapshot(adapter)),host+' stable snapshot');
+            p.textContent='Updated answer.';
+            fail(!sr.sameReplySnapshot(snap,sr.visibleReplySnapshot(adapter)),host+' stale snapshot');
+            const stop=document.createElement('button');stop.setAttribute(stopAttr,stopVal);stop.textContent='Stop';box.append(stop);
+            fail(adapter.streaming(),host+' streaming');
+            stop.remove();
+            fail(!adapter.streaming(),host+' stopped');
+            const read=e=>e.tagName==='TEXTAREA'?e.value:e.textContent;
+            const write=(e,v)=>{if(e.tagName==='TEXTAREA')e.value=v;else e.textContent=v;return true;};
+            write(editor,'Existing draft');
+            fail(!sr.insertReplyIntoEmptyComposer(adapter,editor,'Suggested',read,write) && read(editor)==='Existing draft',host+' draft protected');
+            write(editor,'');
+            if(editorTag==='div'){
+              const img=document.createElement('img');editor.append(img);
+              fail(!sr.isEmptyReplyComposer(editor,read),host+' attachment protected');img.remove();
+            }
+            fail(sr.insertReplyIntoEmptyComposer(adapter,editor,'Suggested',read,write) && read(editor)==='Suggested',host+' insert only');
+            const duplicate=editor.cloneNode(true);
+            duplicate.style.top='280px';editor.parentElement.append(duplicate);
+            fail(adapter.composer()===null,host+' ambiguous composer');
+            duplicate.remove();
+          }
+          const anchor=rect(100,300,460,360), star=rect(470,315,504,349), bounds=rect(0,0,640,480);
+          const args={anchor,star,blockers:[anchor,star,rect(0,0,640,250)],width:200,height:30,bounds};
+          const pos=sr.chooseReplyDockPosition(args);
+          fail(pos && pos.top>=250 && pos.bottom<=300,'unobstructed placement');
+          fail(sr.chooseReplyDockPosition({...args,blockers:[bounds]})===null,'no space hides dock');
+          return {checks};
+        } finally {box.remove();hidden.forEach(([e,d])=>e.style.display=d);}
+      })()`, true);
+      if(srFixture.exceptionDetails || !srFixture.result.value?.checks?.includes('no space hides dock')){
+        throw new Error('Suggested Replies host fixture failed: '+JSON.stringify(srFixture));
+      }
+      console.log('✓ Suggested Replies ChatGPT/Gemini/Claude synthetic DOM: '+srFixture.result.value.checks.join('; '));
 
       pageClient.close();
 

@@ -105,6 +105,16 @@ export function chooseReplyDockPosition({anchor,star,width,height,bounds,blocker
   return null;
 }
 
+// Rich-text attachments and mentions can be drafts even without visible text.
+export function isEmptyReplyComposer(target, readDraft) {
+  return Boolean(target?.isConnected && !String(readDraft(target) ?? '').trim() &&
+    !target.querySelector('img,video,audio,[contenteditable="false"],[data-mention],[data-attachment]'));
+}
+export function insertReplyIntoEmptyComposer(adapter, expected, text, readDraft, insert) {
+  const target = adapter.composer();
+  return target === expected && isEmptyReplyComposer(target, readDraft) && Boolean(insert(target, text));
+}
+
 export function mountSuggestedReplies({root,readDraft,insert,canUse,notify}) {
   const adapter=createReplyAdapter(location.hostname);
   if(!adapter)return null;
@@ -147,14 +157,15 @@ export function mountSuggestedReplies({root,readDraft,insert,canUse,notify}) {
   function render() {
     items.replaceChildren();
     if(enabled&&state==='loading')for(let i=0;i<3;i++)items.append(button('…',()=>{},true));
-    if(enabled&&state==='ready'&&cache)for(const reply of cache.replies)items.append(button(reply.text,()=>{
-      if(!valid()||adapter.streaming()||!cache)return;
-      if(!sameReplySnapshot(cache,visibleReplySnapshot(adapter))){state='empty';render();announce('Context changed. Retry.');return;}
+    const batch=cache;
+    if(enabled&&state==='ready'&&batch)for(const reply of batch.replies)items.append(button(reply.text,()=>{
+      if(!valid()||dock.hidden||adapter.streaming()||cache!==batch||state!=='ready')return;
+      if(!sameReplySnapshot(batch,visibleReplySnapshot(adapter))){state='empty';render();announce('Context changed. Retry.');return;}
       const target=adapter.composer();
-      if(!target||target!==geometry.target||readDraft(target).trim()){
+      if(target!==geometry.target||!isEmptyReplyComposer(target,readDraft)){
         notify('Existing draft preserved. Clear it before inserting a reply.');return;
       }
-      if(insert(target,reply.text)){announce('Reply inserted. Review and send manually.');notify('Suggested reply inserted.');}
+      if(insertReplyIntoEmptyComposer(adapter,target,reply.text,readDraft,insert)){announce('Reply inserted. Review and send manually.');notify('Suggested reply inserted.');}
       else notify('Insertion not confirmed. Check your composer.');
     }));
     if(enabled&&['error','empty','rate'].includes(state))items.append(button(state==='rate'?'Cooldown / retry':'Retry',()=>{

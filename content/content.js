@@ -1700,11 +1700,11 @@
       setStarVisual('idle');
     }
 
-    function writeQuickText(el, text) {
+    function writeQuickText(el, text, options) {
       if (!el?.isConnected || !isEligibleField(el)) return false;
       isQuickWriting = true;
       try {
-        return insertTextIntoElement(el, text);
+        return insertTextIntoElement(el, text, options);
       } finally {
         isQuickWriting = false;
       }
@@ -2405,15 +2405,22 @@
       } catch {}
     }
 
-    function insertTextIntoElement(el, text) {
-      if (!isEligibleField(el)) el = findChatInput();
+    function insertTextIntoElement(el, text, { onlyIfEmpty = false } = {}) {
+      if (!isEligibleField(el)) {
+        if (onlyIfEmpty) return false;
+        el = findChatInput();
+      }
       if (!el) return false;
+      const writable = () => !onlyIfEmpty || (isEligibleField(el) && suggestedReplies?.isEmptyReplyComposer(el,getElementValue));
+      if (!writable()) return false;
 
       try {
         el.focus({ preventScroll: true });
       } catch {
         el.focus();
       }
+      // Host focus handlers can populate or replace the draft synchronously.
+      if (!writable()) return false;
 
       if (el.tagName === 'TEXTAREA' || el.tagName === 'INPUT') {
         try {
@@ -2443,6 +2450,7 @@
           return true;
         }
 
+        if (!writable()) return false;
         // 2. Synthetic plain-text paste handles rich editors that ignore execCommand.
         try {
           const dt = new DataTransfer();
@@ -2463,6 +2471,7 @@
           }
         } catch {}
 
+        if (!writable()) return false;
         // 3. Direct DOM fallback (Trusted Types safe: builds <p> blots without innerHTML).
         try {
           el.dispatchEvent(new InputEvent('beforeinput', {
@@ -2472,6 +2481,7 @@
             data: text
           }));
         } catch {}
+        if (!writable()) return false;
         if (el.classList.contains('ql-editor') || el.classList.contains('ProseMirror')) {
           const lines = String(text ?? '').replace(/\r\n?/g, '\n').split('\n');
           const frag = document.createDocumentFragment();
@@ -2606,7 +2616,7 @@
             !isEligibleField(target) || !isVisibleElement(target) || getElementValue(target).trim()) return false;
         target.focus({ preventScroll: true });
         if (currentTargetElement !== target || !target.isConnected || getElementValue(target).trim()) return false;
-        return writeQuickText(target,text) && textsMatchSemantically(getElementValue(target),text);
+        return writeQuickText(target,text,{onlyIfEmpty:true}) && textsMatchSemantically(getElementValue(target),text);
       },
       canUse: () => siteAvailable && widgetEnabled && !isModalOpen && !isQuickBusy(),
       notify: message => toast(message, 'neutral')

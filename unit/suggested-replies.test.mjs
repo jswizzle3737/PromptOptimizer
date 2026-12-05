@@ -25,9 +25,9 @@ test('only top-frame allowlisted secure chat sender accepted',()=>{
   assert.equal(allowedReplySender(sender,'fixture'),true);
   for (const s of [{...sender,frameId:1},{...sender,id:'other'},{...sender,url:'https://chatgpt.com.evil.test/'},{...sender,url:'http://chatgpt.com/'},{...sender,url:'https://chatgpt.com/c/other'}]) assert.equal(allowedReplySender(s,'fixture'),false);
 });
-function fixture({storage={},deny=false,settings={},active=true,sessionDeny=false,response=null}={}) {
+function fixture({storage={},deny=false,settings={},active=true,sessionDeny=false,response=null,tabRead=null}={}) {
   const posted=[],requests=[];let message,disconnect,closed=false;
-  const api={runtime:{id:'fixture'},tabs:{get:async()=>({active,url:sender.url})},
+  const api={runtime:{id:'fixture'},tabs:{get:tabRead || (async()=>({active,url:sender.url}))},
     storage:{session:{setAccessLevel:async()=>{if(sessionDeny)throw Error('session denied');},get:async k=>({[k]:storage[k]}),set:async value=>Object.assign(storage,value)}}};
   const worker=createSuggestedRepliesWorker({api,now:()=>100000,requireStorageIsolation:async()=>{if(deny)throw Error('storage');},
     getSettings:async()=>({openrouterApiKey:'fixture-key',openrouterModel:'deepseek/deepseek-v4.1-flash-1017',...settings}),
@@ -116,4 +116,55 @@ test('cache identity requires both the original turn and exact visible slice',()
   assert.equal(sameReplySnapshot({element,signature:'a'},{element,signature:'b'}),false);
   assert.equal(sameReplySnapshot({element,signature:'a'},{element:{},signature:'a'}),false);
   assert.equal(sameReplySnapshot(null,{element,signature:'a'}),false);
+});
+
+
+test('cancellation during the asynchronous tab lookup prevents provider I/O',async()=>{
+  let resolve,started,reads=0;
+  const ready=new Promise(r=>started=r);
+  const f=fixture({tabRead:async()=>{
+    if(++reads===2){started();return new Promise(r=>resolve=r);}
+    return {active:true,url:sender.url};
+  }});
+  await enable(f);
+  const run=f.send(generate);
+  await ready;
+  await f.send({type:'cancel'});
+  resolve({active:true,url:sender.url});
+  await run;
+  assert.equal(f.requests.length,0);
+  assert.equal(f.posted.at(-1).code,'CANCELLED');
+  f.close();
+});
+
+test('a provider resolving despite abort cannot publish a stale result',async()=>{
+  let resolve,started;
+  const ready=new Promise(r=>started=r);
+  const f=fixture({response:async()=>{started();return new Promise(r=>resolve=r);}});
+  await enable(f);
+  const run=f.send(generate);await ready;f.close();
+  assert.equal(f.requests[0].init.signal.aborted,true);
+  resolve(new Response(JSON.stringify({choices:[{message:{content:JSON.stringify({replies})}}]})));
+  await run;
+  assert.ok(!f.posted.some(m=>m.code==='OK'));
+});
+
+test('navigation during an active request closes the port and suppresses output',async()=>{
+  let activeRoute=sender.url;
+  const f=fixture({tabRead:async()=>({active:true,url:activeRoute}),response:async()=>{
+    activeRoute='https://chatgpt.com/c/another';
+    return new Response(JSON.stringify({choices:[{message:{content:JSON.stringify({replies})}}]}));
+  }});
+  await enable(f);await f.send(generate);
+  assert.equal(f.requests.length,1);
+  assert.ok(!f.posted.some(m=>m.type==='result'));
+  f.close();
+});
+
+test('changed provider model cannot inherit the previous conversation approval',async()=>{
+  const settings={},f=fixture({settings});
+  await enable(f);settings.openrouterModel='other/model';await f.send(generate);
+  assert.equal(f.requests.length,0);
+  assert.equal(f.posted.at(-1).code,'SETTINGS_CHANGED');
+  f.close();
 });
