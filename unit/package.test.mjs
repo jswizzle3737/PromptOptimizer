@@ -26,7 +26,7 @@ test('every file the manifest or the Nano bridge needs is in the ship list', () 
     assert.ok(files.some(f => p === f || p.startsWith(`${f}/`)), `${p} is not shipped`);
     assert.ok(exists(p), `${p} does not exist`);
   }
-  for (const dev of ['.research', 'design-preview', 'unit', 'docs', 'test_extension.js']) {
+  for (const dev of ['.research', 'design-preview', 'unit', 'docs', 'release-tools', 'test_extension.js']) {
     assert.ok(!files.includes(dev), `${dev} must not ship`);
   }
 });
@@ -38,18 +38,18 @@ test('minimum Chrome version covers trusted local storage and the Nano bridge', 
   assert.match(read('background/nano-bridge.js'), /chrome\.runtime\.getContexts/);
 });
 
-test('release publishes only the same workflow validated artifact', () => {
+test('CI preserves validated artifact identity without a publication path', () => {
   const ci = read('.github/workflows/ci.yml');
-  const publish = ci.slice(ci.indexOf('\n  release:'));
   const testJob = ci.slice(0, ci.indexOf('\n  chrome-minimum:'));
-  assert.ok(testJob.indexOf('Validate manifest and zip') < testJob.indexOf('Upload validated ZIP'));
+  const ordered = ['Package the extension', 'Validate manifest and zip', 'Verify installed unpacked-extension upgrade', 'Record validated package identity', 'Upload validated ZIP'].map(name => testJob.indexOf('- name: ' + name));
+  assert.ok(ordered.every((index, i) => index >= 0 && (i === 0 || index > ordered[i - 1])));
   assert.match(testJob, /actions\/upload-artifact@v4/);
-  assert.match(testJob, /sha256sum/);
-  assert.match(publish, /actions\/download-artifact@v4/);
-  assert.match(publish, /needs\.test\.outputs\.artifact_name/);
-  assert.match(publish, /needs\.test\.outputs\.zip_sha256/);
-  assert.match(publish, /sha256sum --check --strict/);
-  assert.ok(publish.indexOf('sha256sum --check --strict') < publish.indexOf('gh release create'));
-  assert.doesNotMatch(publish, /node package\.mjs/);
-  assert.match(publish, /needs: \[test, chrome-minimum\]/);
+  assert.match(testJob, /sha256sum "dist\/\$zip_name"/);
+  assert.match(testJob, /validated-promptoptimizer-\$GITHUB_RUN_ID-\$GITHUB_RUN_ATTEMPT/);
+  assert.match(testJob, /zip_sha256:.*steps\.package_identity\.outputs\.zip_sha256/);
+  assert.match(testJob, /artifact_name:.*steps\.package_identity\.outputs\.artifact_name/);
+  assert.match(testJob, /path: dist\/.*steps\.package_identity\.outputs\.zip_name/);
+  assert.match(testJob, /if-no-files-found: error/);
+  assert.doesNotMatch(ci, /(?:^  release:|gh\s+release|contents:\s*write|workflow_dispatch)/m);
+  assert.ok(exists('release-tools/release-gate.mjs'));
 });
