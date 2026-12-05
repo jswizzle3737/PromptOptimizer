@@ -1277,7 +1277,7 @@
       }
       const intent = lastOriginal && latest ? ds?.scorer?.reviewPromptIntent(lastOriginal, latest) : null;
       if (intent) {
-        qualityChip.textContent += intent.limited ? ' · Intent scan partial' : intent.conflictCount ? ' · Review ' + intent.conflictCount + ' potential conflicts' : intent.missingCount ? ' · Review ' + intent.missingCount + ' potential omissions' : intent.checked ? ' · ' + intent.retained + '/' + intent.checked + ' markers retained' : ' · Intent not assessed';
+        qualityChip.textContent += intent.limited ? ' · Intent scan partial' : intent.conflictCount ? ' · Review ' + intent.conflictCount + ' potential conflicts' : intent.missingCount ? ' · Review ' + intent.missingCount + ' potential omissions' : intent.checked ? ' · ' + intent.retained + '/' + intent.checked + ' lexical markers retained · Meaning unverified' : ' · Meaning unverified (no markers)';
         bits.push(ds.scorer.intentReviewSummary(intent));
       }
       qualityChip.title = bits.join(' · ');

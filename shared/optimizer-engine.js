@@ -48,7 +48,7 @@ export function isRepairAcceptable(original, repaired) {
   // For typo-only repair, reject detected marker changes rather than silently
   // applying them to the composer. This is deliberately conservative.
   const intent = reviewPromptIntent(orig, rep);
-  return !intent.limited && intent.missingCount === 0 && intent.addedCount === 0 && intent.conflictCount === 0;
+  return !intent.limited && !intent.rawMarkerChanges && intent.missingCount === 0 && intent.addedCount === 0 && intent.conflictCount === 0;
 }
 
 /** Frameworks used to build the offline variant trio. */
