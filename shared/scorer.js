@@ -208,5 +208,77 @@ export async function judgeWithNano(rawPrompt, optimized, timeoutMs = 15000) {
  */
 export function rankVariants(variants) {
   return [...variants].sort((a, b) =>
+    ((a.intent && b.intent && !a.intent.limited && !b.intent.limited)
+      ? a.intent.missingCount - b.intent.missingCount : 0) ||
     ((b.score ?? -1) - (a.score ?? -1)) || String(a.label).localeCompare(String(b.label)));
+}
+
+
+// Intent checks are deliberately separate from framework coverage. These
+// bounded lexical signals are not a proof of semantic equivalence.
+const INTENT_LIMIT = 40000;
+const INTENT_ITEM_LIMIT = 120;
+const INTENT_PATTERNS = {
+  literals: /https?:\/\/[^\s<>"'\x60]+|(?:@file:|@)[\w./:-]+|\{\{[^{}\n]{1,120}\}\}|\x60[^\x60\n]{1,160}\x60|(?:[A-Za-z]:\\|(?:^|[\s(])\/)[\w./\\:-]+|\b[\w.-]+(?:\/[\w.-]+)*\.(?:js|mjs|cjs|ts|tsx|jsx|py|rs|go|java|css|html|json|yaml|yml|md|pdf|sql|toml|txt|docx|csv)\b/giu,
+  quantities: /(?<![\p{L}\p{N}_])(?:[$€£]\s*)?\d+(?:[.,]\d+)*(?:\s*%|\s*(?:ms|seconds?|minutes?|hours?|days?|weeks?|months?|years?|words?|tokens?|pages?))?(?![\p{L}\p{N}_])/giu,
+  formats: /\b(?:JSON|YAML|CSV|XML|Markdown|plain text|PDF|DOCX|HTML)\b/giu,
+  requirements: /\b(?:must(?:\s+not)?|do\s+not|don['’]t|never|only|exactly|at\s+least|at\s+most|required|without|no\s+(?:merge|deploy(?:ment)?|release|network|external|cloud|paid|changes?))\b[^\r\n;.!?]{0,180}/giu
+};
+
+function normalizeIntent(value) {
+  return String(value).normalize('NFKC').toLowerCase()
+    .replace(/[’‘]/g, "'").replace(/[*_#]+/g, ' ')
+    .replace(/\s+/g, ' ').trim();
+}
+
+function collectIntent(text, kind) {
+  const all = new Set();
+  const pattern = new RegExp(INTENT_PATTERNS[kind].source, INTENT_PATTERNS[kind].flags);
+  let limited = false;
+  for (const match of text.matchAll(pattern)) {
+    const raw = match[0].trim().replace(/[.,;!?]+$/, '');
+    const value = kind === 'literals' ? raw : normalizeIntent(raw);
+    if (!value || all.has(value)) continue;
+    if (all.size >= INTENT_ITEM_LIMIT) { limited = true; break; }
+    if (kind === 'requirements' && match[0].length >= 180) limited = true;
+    all.add(value);
+  }
+  return { all, limited };
+}
+
+/** Counts only: do not copy detected identifiers, potential credentials or
+ * raw clauses into result metadata, logs or telemetry. */
+export function reviewPromptIntent(original, rewrite) {
+  const a = String(original ?? ''), b = String(rewrite ?? '');
+  const source = a.slice(0, INTENT_LIMIT), target = b.slice(0, INTENT_LIMIT);
+  let limited = a.length > INTENT_LIMIT || b.length > INTENT_LIMIT;
+  const groups = [];
+  for (const kind of Object.keys(INTENT_PATTERNS)) {
+    const before = collectIntent(source, kind);
+    const after = collectIntent(target, kind);
+    limited ||= before.limited || after.limited;
+    const kept = [...before.all].filter(value => after.all.has(value)).length;
+    const added = [...after.all].filter(value => !before.all.has(value)).length;
+    groups.push({ kind, checked: before.all.size, retained: kept, missing: before.all.size - kept, added });
+  }
+  const checked = groups.reduce((n, g) => n + g.checked, 0);
+  const missingCount = groups.reduce((n, g) => n + g.missing, 0);
+  const addedCount = groups.reduce((n, g) => n + g.added, 0);
+  return {
+    checked, retained: checked - missingCount, missingCount, addedCount, groups, limited,
+    score: checked && !limited ? Math.round((checked - missingCount) * 100 / checked) : null
+  };
+}
+
+export function intentReviewSummary(review) {
+  if (!review) return '';
+  const coverage = review.checked
+    ? 'Explicit markers retained: ' + review.retained + '/' + review.checked
+    : 'No explicit markers detected';
+  const changes = review.groups.filter(g => g.missing || g.added)
+    .map(g => g.kind + ': ' + g.missing + ' potentially missing, ' + g.added + ' new')
+    .join('; ');
+  return coverage + (changes ? ' · ' + changes : '') +
+    (review.limited ? ' · Partial scan (size limit)' : '') +
+    ' · Lexical check only; review meaning and any new requirements yourself.';
 }

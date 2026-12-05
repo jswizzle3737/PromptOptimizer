@@ -16,7 +16,7 @@ import {
 } from '../shared/assist.js';
 import { checkBuiltInPromptApiStatus, verifyProvider } from '../shared/optimizer-engine.js';
 import { NANO_SESSION_OPTIONS } from '../shared/nano.js';
-import { scorePrompt, contractTraitIds } from '../shared/scorer.js';
+import { scorePrompt, contractTraitIds, reviewPromptIntent, intentReviewSummary } from '../shared/scorer.js';
 import { getTargetProfile, TARGET_PROFILES } from '../shared/target-profiles.js';
 import { createAdvancedControls, createResultTabs } from '../shared/pco-controls.js';
 import { GMAIL_ORIGIN } from '../shared/email-draft.js';
@@ -230,7 +230,7 @@ document.addEventListener('DOMContentLoaded', async () => {
   el.variantSlot.parentElement.before(advancedSlot);
   let preferredTarget = settings.preferredTarget;
   const advanced = createAdvancedControls({
-    container: advancedSlot, value: settings,
+    container: advancedSlot, value: settings, draft: el.rawPrompt,
     async onChange(patch) {
       try {
         const saved = await writeUserData('saveSettings', patch);
@@ -565,9 +565,14 @@ document.addEventListener('DOMContentLoaded', async () => {
     if (Array.isArray(score.missed) && score.missed.length) {
       bits.push(`not shown: ${score.missed.map(t => t.label).join(', ')}`);
     }
+    const intent = state.original && state.latest ? reviewPromptIntent(state.original, state.latest) : null;
+    if (intent) {
+      el.qualityChip.textContent += intent.limited ? ' · Intent scan partial' : intent.missingCount ? ' · Review ' + intent.missingCount + ' potential omissions' : intent.checked ? ' · ' + intent.retained + '/' + intent.checked + ' markers retained' : ' · Intent not assessed';
+      bits.push(intentReviewSummary(intent));
+    }
     el.qualityChip.title = bits.join(' · ');
     el.qualityChip.className = 'pc-badge pc-badge--mono ' +
-      (after >= 80 ? 'pc-badge--success' : after >= 55 ? 'pc-badge--accent' : 'pc-badge--warning');
+      (intent?.missingCount || intent?.limited ? 'pc-badge--warning' : after >= 80 ? 'pc-badge--success' : after >= 55 ? 'pc-badge--accent' : 'pc-badge--warning');
     el.qualityChip.hidden = false;
   }
 

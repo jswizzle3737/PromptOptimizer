@@ -896,7 +896,7 @@
     }
 
     const advanced = ds?.pcoControls?.createAdvancedControls({
-      container: $('#pc-advanced-slot'),
+      container: $('#pc-advanced-slot'), draft: rawInput,
       async onChange(patch) {
         try {
           const res = await chrome.runtime.sendMessage({ type: 'SET_OPTIMIZATION', payload: patch });
@@ -1256,9 +1256,14 @@
       if (Array.isArray(score.missed) && score.missed.length) {
         bits.push(`not shown: ${score.missed.map(t => t.label).join(', ')}`);
       }
+      const intent = lastOriginal && latest ? ds?.scorer?.reviewPromptIntent(lastOriginal, latest) : null;
+      if (intent) {
+        qualityChip.textContent += intent.limited ? ' · Intent scan partial' : intent.missingCount ? ' · Review ' + intent.missingCount + ' potential omissions' : intent.checked ? ' · ' + intent.retained + '/' + intent.checked + ' markers retained' : ' · Intent not assessed';
+        bits.push(ds.scorer.intentReviewSummary(intent));
+      }
       qualityChip.title = bits.join(' · ');
       qualityChip.className = 'pc-badge pc-badge--mono ' +
-        (after >= 80 ? 'pc-badge--success' : after >= 55 ? 'pc-badge--accent' : 'pc-badge--warning');
+        (intent?.missingCount || intent?.limited ? 'pc-badge--warning' : after >= 80 ? 'pc-badge--success' : after >= 55 ? 'pc-badge--accent' : 'pc-badge--warning');
       qualityChip.hidden = false;
     }
 

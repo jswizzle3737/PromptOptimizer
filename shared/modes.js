@@ -15,6 +15,11 @@ export const DEFAULT_MODE = 'general';
 
 export const MODES = [
   {
+    id: 'auto', name: 'Auto (detect task)',
+    description: 'Select task-specific guidance from the draft without changing providers, frameworks or permissions.',
+    instructions: '', validate: []
+  },
+  {
     id: 'general',
     name: 'General',
     description: 'Improve clarity and specificity without imposing a structure.',
@@ -73,4 +78,21 @@ export function isMode(id) {
 
 export function modeInstructions(id) {
   return getMode(id).instructions || '';
+}
+
+
+/** Local recommendation; no provider calls or persisted preference changes.
+ * A manually selected mode always wins, including General. */
+export function recommendMode(draft) {
+  const text = String(draft ?? '').slice(0, 20000);
+  if (/\b(?:system prompt|system instructions|persistent instructions|standing instructions|custom instructions|assistant persona)\b/i.test(text)) return 'system';
+  if (/\b(?:autonomous agent|agentic|tool permissions|tool calls|approval gates?|multi[- ]step agent|agent workflow)\b/i.test(text)) return 'agentic';
+  if (/\b(?:debug|refactor|implement|unit tests?|regression tests?|typecheck|repository|code review|pull request|typescript|javascript|python script|compile|fix (?:the |a )?bug)\b/i.test(text) ||
+      /(?:^|\s)[\w./-]+\.(?:js|mjs|ts|tsx|py|rs|go|java|css|html)(?:\s|$|[,:;])/i.test(text)) return 'coding';
+  if (/\b(?:analy[sz]e|evaluate|compare|trade[- ]offs?|investigate|assess|research|reason through|root cause)\b/i.test(text)) return 'reasoning';
+  return 'general';
+}
+
+export function resolveMode(selected, draft) {
+  return selected === 'auto' ? recommendMode(draft) : getMode(selected).id;
 }

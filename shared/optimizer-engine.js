@@ -7,13 +7,13 @@ export { DEFAULT_CLARIFY_QUESTIONS, parseQuestions, withAnswers } from './clarif
 import { getSettings, PROVIDER_DEFAULTS, normalizeBaseUrl } from './storage.js';
 import { DEFAULT_ENGINE } from './engines.js';
 import { getTargetProfile, buildExplanationChips, TARGET_PROFILES } from './target-profiles.js';
-import { modeInstructions } from './modes.js';
+import { modeInstructions, resolveMode, getMode } from './modes.js';
 import { intensityInstructions } from './intensity.js';
 function resolveTargetProfile(settings, host) {
   return TARGET_PROFILES.find(p => p.id === settings.preferredTarget) || getTargetProfile(host);
 }
 import {
-  scorePrompt, judgeWithNano, setNanoJudgeBackend, contractTraitIds, rankVariants, NANO_JUDGE_RULE_THRESHOLD
+  scorePrompt, judgeWithNano, setNanoJudgeBackend, contractTraitIds, rankVariants, NANO_JUDGE_RULE_THRESHOLD, reviewPromptIntent
 } from './scorer.js';
 
 export { setNanoJudgeBackend };
@@ -77,7 +77,10 @@ const RAW_PROMPT_RULE =
 
 const PRESERVATION_RULE =
   'Match the language(s) of the input draft (do not translate unless asked). Keep any @file, ' +
-  '@mention, /command tokens, file paths, URLs, code identifiers, and {{variables}} verbatim.';
+  '@mention, /command tokens, file paths, URLs, code identifiers, and {{variables}} verbatim. ' +
+  'Preserve explicit quantities, prohibitions, deadlines, deliverable formats, authority and scope. ' +
+  'Original requirements take precedence over framework conventions. Do not add permissions, weaken ' +
+  'restrictions, invent facts or silently change requirements. If details are absent, leave them unspecified.';
 
 /**
  * GC AI's playbook, compressed: the rewrite should give the task an expert eye
@@ -710,7 +713,8 @@ function buildScore(rawPrompt, optimized, frameworkId, scoredAfter) {
     method: scoredAfter.method,
     judgeScore: scoredAfter.judgeScore,
     ruleScore: scoredAfter.ruleScore,
-    missed: scoredAfter.missed
+    missed: scoredAfter.missed,
+    intent: reviewPromptIntent(rawPrompt, optimized)
   };
 }
 
@@ -728,7 +732,7 @@ function offlineVariants(trimmed, frameworks, frameworkId, variantCount, targetN
     const fw = frameworks.find(f => f.id === fid);
     const text = generateOfflineOptimization(trimmed, fid, frameworks, { targetNote });
     const s = scorePrompt(text, { traitIds: contractTraitIds(fid) });
-    return { label: fw?.name || fid, framework: fid, text, score: s.score };
+    return { label: fw?.name || fid, framework: fid, text, score: s.score, intent: reviewPromptIntent(trimmed, text) };
   });
   return [built[0], ...rankVariants(built.slice(1))];
 }
@@ -758,7 +762,8 @@ async function produceLLMResult({ engine, model = '', trimmed, task, timeoutMs, 
     if (parsed.length >= 2) {
       variants = parsed.slice(0, variantCount).map(v => ({
         ...v,
-        score: scorePrompt(v.text, { traitIds: contractTraitIds(frameworkId) }).score
+        score: scorePrompt(v.text, { traitIds: contractTraitIds(frameworkId) }).score,
+        intent: reviewPromptIntent(trimmed, v.text)
       }));
       variants = rankVariants(variants);
       optimizedText = variants[0].text;
@@ -803,7 +808,10 @@ async function produceLLMResult({ engine, model = '', trimmed, task, timeoutMs, 
           const retryScore = await scoreOptimized({
             engine, rawPrompt: trimmed, optimized: retry.text, frameworkId, options, timeoutMs
           });
-          if (typeof retryScore.score === 'number' && retryScore.score > after.score) {
+          const initialIntent = reviewPromptIntent(trimmed, optimizedText);
+          const retryIntent = reviewPromptIntent(trimmed, retry.text);
+          if (typeof retryScore.score === 'number' && retryScore.score > after.score &&
+              (initialIntent.limited || retryIntent.limited ? false : retryIntent.missingCount <= initialIntent.missingCount)) {
             optimizedText = retry.text;
             truncated = retry.truncated;
             after = retryScore;
@@ -884,13 +892,17 @@ export async function optimizePrompt(rawPrompt, options = {}) {
     targetProfile,
     signal: analyzePromptSignals(trimmed).signal
   });
+  const effectiveMode = resolveMode(settings.modeId, trimmed);
   const engineTechniques = buildExplanationChips({ frameworkId, targetProfile });
+  if (settings.modeId === 'auto') {
+    engineTechniques.push({ label: 'Auto: ' + getMode(effectiveMode).name, detail: 'Detected from draft text; manual selection remains available.' });
+  }
 
   let systemPrompt = frameworkConfig?.systemPrompt || 'Rewrite and elevate this prompt for optimal AI reasoning and structure.';
   if (settings.customSystemPrompt && settings.customSystemPrompt.trim()) {
     systemPrompt += `\n\nAdditional user guidelines:\n${settings.customSystemPrompt.trim()}`;
   }
-  systemPrompt = buildSystemPrompt(systemPrompt, { targetProfile, modeId: settings.modeId, intensity: settings.optimizationIntensity });
+  systemPrompt = buildSystemPrompt(systemPrompt, { targetProfile, modeId: effectiveMode, intensity: settings.optimizationIntensity });
   const context = String(options.context || '').trim();
   if (context) systemPrompt += `\n\n${CONTEXT_RULE}`;
 
