@@ -1,4 +1,5 @@
-import { MODES, DEFAULT_MODE } from './modes.js';
+import { MODES, DEFAULT_MODE, recommendMode, getMode } from './modes.js';
+import { reviewPromptIntent, intentReviewSummary } from './scorer.js';
 import { INTENSITIES, DEFAULT_INTENSITY } from './intensity.js';
 import { TARGET_PROFILES } from './target-profiles.js';
 
@@ -9,7 +10,7 @@ const fields = [
   ['optimizationIntensity', 'Intensity', DEFAULT_INTENSITY, INTENSITIES.map(i => [i.value, i.label, i.description])]
 ];
 
-export function createAdvancedControls({ container, value = {}, onChange }) {
+export function createAdvancedControls({ container, value = {}, onChange, draft }) {
   const wrapper = document.createElement('details');
   wrapper.className = 'pc-advanced';
   wrapper.style.marginBlock = '8px';
@@ -47,12 +48,19 @@ export function createAdvancedControls({ container, value = {}, onChange }) {
     selects[key] = { getValue: () => select.value, setValue };
   }
   const hint = document.createElement('small');
-  hint.textContent = 'Mode and intensity guide AI rewrites. Target shapes the prompt, not the provider. Offline templates may not follow every AI instruction.';
+  function refreshHint() {
+    const base = 'Mode guides AI and offline templates. Intensity guides AI rewrites. Target shapes the prompt, not the provider.';
+    const text = draft?.value?.trim();
+    hint.textContent = base + (text ? ' Suggested mode: ' + getMode(recommendMode(text)).name + '. Select Auto to use it, or choose a mode manually.' : '');
+  }
+  draft?.addEventListener('input', refreshHint);
+  wrapper.addEventListener('toggle', refreshHint);
+  refreshHint();
   wrapper.append(hint);
   container.append(wrapper);
   return { selects, update(next) {
     for (const key of Object.keys(selects)) if (Object.hasOwn(next, key)) selects[key].setValue(next[key]);
-  }, destroy() { wrapper.remove(); } };
+  }, destroy() { draft?.removeEventListener('input', refreshHint); wrapper.remove(); } };
 }
 
 
@@ -123,6 +131,10 @@ export function createResultTabs({ container, output }) {
     summary.className = 'pc-diff__summary';
     summary.textContent = changes ? changes + ' changed blocks · removed lines are struck through' : 'No changes from your draft';
     pane.append(summary);
+    const review = document.createElement('p');
+    review.className = 'pc-diff__summary';
+    review.textContent = intentReviewSummary(reviewPromptIntent(original, latest));
+    pane.append(review);
     const body = document.createElement('div');
     body.className = 'pc-diff';
     for (const h of hunks) {

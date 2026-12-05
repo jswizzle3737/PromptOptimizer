@@ -70,6 +70,21 @@
       pointer-events: auto;
     }
 
+    .pc-suggested-replies { position: fixed; display: flex; align-items:center; gap:4px; z-index:2147483646; pointer-events:auto; max-width:calc(100vw - 16px); }
+    .pc-suggested-replies[hidden], .pc-sr-items[hidden], .pc-sr-chip[hidden] { display:none !important; }
+    .pc-suggested-replies.is-vertical, .pc-suggested-replies.is-vertical .pc-sr-items { flex-direction:column; align-items:stretch; }
+    .pc-sr-items { display:flex; gap:4px; }
+    .pc-sr-chip { font:inherit; font-size:var(--text-xs); height:30px; max-width:112px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; padding:0 9px; color:var(--accent-fg); background:var(--bg-raised); border:1px solid var(--accent-border); border-radius:var(--radius-full); box-shadow:var(--shadow-2); cursor:pointer; }
+    .pc-sr-chip:focus-visible { outline:2px solid var(--border-focus); outline-offset:2px; }
+    .pc-sr-chip[aria-pressed="true"] { background:var(--accent-soft); }
+    .pc-sr-status { position:absolute; clip-path:inset(50%); width:1px; height:1px; overflow:hidden; }
+    .pc-sr-consent[hidden] { display:none !important; }
+    .pc-sr-consent { position:fixed; top:50%; left:50%; transform:translate(-50%,-50%); width:min(420px,calc(100vw - 32px)); max-height:calc(100vh - 32px); overflow:auto; padding:18px; pointer-events:auto; z-index:2147483647; background:var(--bg-raised,Canvas); color:var(--text-primary,CanvasText); border:1px solid var(--accent-border,GrayText); border-radius:14px; box-shadow:var(--shadow-3,0 12px 40px #0005); font:inherit; line-height:1.5; }
+    .pc-sr-consent strong { font-size:var(--text-sm,14px); }
+    .pc-sr-consent p { margin:10px 0 14px; font-size:var(--text-sm,14px); overflow-wrap:anywhere; }
+    .pc-sr-consent-actions { display:flex; justify-content:flex-end; gap:8px; }
+    .pc-sr-consent-actions button { min-width:76px; height:34px; }
+
     .pc-star-btn {
       position: fixed;
       pointer-events: auto;
@@ -395,7 +410,11 @@
     shadow.appendChild(root);
 
     const ds = await loadModules();
-    wire({ root, ds });
+    let suggestedReplies = null;
+    if (builtInSite && window.top === window && ['chatgpt.com','chat.openai.com','gemini.google.com','claude.ai'].includes(location.hostname)) {
+      try { suggestedReplies = await import(SHARED + 'suggested-replies-ui.js'); } catch { /* optional feature fails closed */ }
+    }
+    wire({ root, ds, suggestedReplies });
   }
 
   /* SPAs sometimes replace the whole body; put the host back if that happens. */
@@ -537,7 +556,7 @@
   /* Wiring                                                             */
   /* ------------------------------------------------------------------ */
 
-  function wire({ root, ds }) {
+  function wire({ root, ds, suggestedReplies }) {
     const $ = sel => root.querySelector(sel);
 
     const starBtn = $('#pc-star-btn');
@@ -896,7 +915,7 @@
     }
 
     const advanced = ds?.pcoControls?.createAdvancedControls({
-      container: $('#pc-advanced-slot'),
+      container: $('#pc-advanced-slot'), draft: rawInput,
       async onChange(patch) {
         try {
           const res = await chrome.runtime.sendMessage({ type: 'SET_OPTIMIZATION', payload: patch });
@@ -1256,9 +1275,14 @@
       if (Array.isArray(score.missed) && score.missed.length) {
         bits.push(`not shown: ${score.missed.map(t => t.label).join(', ')}`);
       }
+      const intent = lastOriginal && latest ? ds?.scorer?.reviewPromptIntent(lastOriginal, latest) : null;
+      if (intent) {
+        qualityChip.textContent += intent.limited ? ' · Intent scan partial' : intent.conflictCount ? ' · Review ' + intent.conflictCount + ' potential conflicts' : intent.missingCount ? ' · Review ' + intent.missingCount + ' potential omissions' : intent.checked ? ' · ' + intent.retained + '/' + intent.checked + ' markers retained' : ' · Intent not assessed';
+        bits.push(ds.scorer.intentReviewSummary(intent));
+      }
       qualityChip.title = bits.join(' · ');
       qualityChip.className = 'pc-badge pc-badge--mono ' +
-        (after >= 80 ? 'pc-badge--success' : after >= 55 ? 'pc-badge--accent' : 'pc-badge--warning');
+        (intent?.missingCount || intent?.conflictCount || intent?.limited ? 'pc-badge--warning' : after >= 80 ? 'pc-badge--success' : after >= 55 ? 'pc-badge--accent' : 'pc-badge--warning');
       qualityChip.hidden = false;
     }
 
@@ -1682,11 +1706,11 @@
       setStarVisual('idle');
     }
 
-    function writeQuickText(el, text) {
+    function writeQuickText(el, text, options) {
       if (!el?.isConnected || !isEligibleField(el)) return false;
       isQuickWriting = true;
       try {
-        return insertTextIntoElement(el, text);
+        return insertTextIntoElement(el, text, options);
       } finally {
         isQuickWriting = false;
       }
@@ -2023,7 +2047,12 @@
             : (profile
               ? `Enhanced for ${profile.name}${engineLabel ? ` · ${engineLabel}` : ''}`
               : `Prompt enhanced${engineLabel ? ` · ${engineLabel}` : ''}`);
-          toast(data.historyWarning ? msg + '. ' + data.historyWarning : msg, data.degraded || data.historyWarning ? 'neutral' : 'success', {
+          const intent = ds?.scorer?.reviewPromptIntent?.(quickState.originalBackup ?? draftForEnhance, data.optimized);
+          const intentWarning = intent?.limited ? 'Intent scan partial; review before sending.'
+            : intent?.conflictCount ? 'Potential conflicting instructions; review before sending.'
+            : intent?.missingCount ? 'Potential omitted or changed requirements; review before sending.' : '';
+          const notices = [msg, data.historyWarning, intentWarning].filter(Boolean).join('. ');
+          toast(notices, data.degraded || data.historyWarning || intentWarning ? 'neutral' : 'success', {
             actionLabel: 'Undo',
             duration: 6000,
             onAction: revertQuickDraft
@@ -2382,16 +2411,25 @@
       } catch {}
     }
 
-    function insertTextIntoElement(el, text) {
-      if (!isEligibleField(el)) el = findChatInput();
+    function insertTextIntoElement(el, text, { onlyIfEmpty = false } = {}) {
+      if (!isEligibleField(el)) {
+        if (onlyIfEmpty) return false;
+        el = findChatInput();
+      }
       if (!el) return false;
+      if (onlyIfEmpty) {
+        const inserted = suggestedReplies?.insertEmptyReplyText(el,text,{
+          readDraft:getElementValue,eligible:isEligibleField,matches:textsMatchSemantically
+        });
+        if (inserted) syncQuillState(el,text);
+        return Boolean(inserted);
+      }
 
       try {
         el.focus({ preventScroll: true });
       } catch {
         el.focus();
       }
-
       if (el.tagName === 'TEXTAREA' || el.tagName === 'INPUT') {
         try {
           const proto = el.tagName === 'TEXTAREA'
@@ -2570,12 +2608,27 @@
     }
 
     let targetResizeObserver = null;
+    let targetLayoutObserver = null;
     let observedTarget = null;
     let observedAnchor = null;
     let positionRafId = 0;
     let lastStarRender = null;
 
+    const replies = suggestedReplies?.mountSuggestedReplies({
+      root, readDraft: getElementValue,
+      insert: (target, text) => {
+        if (isQuickBusy() || !siteAvailable || isModalOpen || currentTargetElement !== target ||
+            !isEligibleField(target) || !isVisibleElement(target) || getElementValue(target).trim()) return false;
+        target.focus({ preventScroll: true });
+        if (currentTargetElement !== target || !target.isConnected || getElementValue(target).trim()) return false;
+        return writeQuickText(target,text,{onlyIfEmpty:true}) && textsMatchSemantically(getElementValue(target),text);
+      },
+      canUse: () => siteAvailable && widgetEnabled && !isModalOpen && !isQuickBusy(),
+      notify: message => toast(message, 'neutral')
+    });
+
     function hideFloatingControls() {
+      replies?.hide();
       if (positionRafId) {
         cancelAnimationFrame(positionRafId);
         positionRafId = 0;
@@ -2593,14 +2646,27 @@
       const nextAnchor = anchorEl && anchorEl.isConnected && anchorEl !== nextTarget ? anchorEl : null;
       if (nextTarget === observedTarget && nextAnchor === observedAnchor) return;
       targetResizeObserver?.disconnect();
+      targetLayoutObserver?.disconnect();
       observedTarget = nextTarget;
       observedAnchor = nextAnchor;
-      if (!observedTarget || typeof ResizeObserver !== 'function') return;
-      try {
-        targetResizeObserver ??= new ResizeObserver(reposition);
-        targetResizeObserver.observe(observedTarget);
-        if (observedAnchor) targetResizeObserver.observe(observedAnchor);
-      } catch {}
+      if (!observedTarget) return;
+      if (typeof ResizeObserver === 'function') {
+        try {
+          targetResizeObserver ??= new ResizeObserver(reposition);
+          targetResizeObserver.observe(observedTarget);
+          if (observedAnchor) targetResizeObserver.observe(observedAnchor);
+        } catch {}
+      }
+      // A margin, transform or class change can move the composer without
+      // changing its size or children (notably on Chrome 140). Observe only
+      // the active composer ancestry, rather than every page attribute.
+      if (typeof MutationObserver === 'function') {
+        targetLayoutObserver ??= new MutationObserver(reposition);
+        const options = { attributes: true, attributeFilter: ['style', 'class', 'hidden'] };
+        for (let node = observedTarget; node; node = getParentAcrossShadow(node)) {
+          if (node instanceof Element) targetLayoutObserver.observe(node, options);
+        }
+      }
     }
 
     function collectControlRects(scanRoot, visRect) {
@@ -2732,6 +2798,7 @@
       const chosen = candidates.find(c => !rectOverlapsAny(c.left, c.top, starSize, controlRects)) ||
         { left: fallbackLeft, top: fallbackTop };
 
+      replies?.position(targetEl, visRect, {left:chosen.left,top:chosen.top,right:chosen.left+starSize,bottom:chosen.top+starSize}, controlRects);
       if (
         lastStarRender &&
         lastStarRender.target === targetEl &&
@@ -2873,6 +2940,7 @@
         if (widgetEnabled) autoDetectAndPosition();
       } else {
         pageObserver.disconnect();
+        observeTarget(null, null);
         clearTimeout(scanTimer);
         scanTimer = 0;
         cancelQuickRun();
@@ -2982,6 +3050,7 @@
         } else {
           cancelQuickRun({ preserveRevert: false });
           resetQuickState();
+          observeTarget(null, null);
           hideFloatingControls();
         }
       }

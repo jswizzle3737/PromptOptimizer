@@ -7,13 +7,13 @@ export { DEFAULT_CLARIFY_QUESTIONS, parseQuestions, withAnswers } from './clarif
 import { getSettings, PROVIDER_DEFAULTS, normalizeBaseUrl } from './storage.js';
 import { DEFAULT_ENGINE } from './engines.js';
 import { getTargetProfile, buildExplanationChips, TARGET_PROFILES } from './target-profiles.js';
-import { modeInstructions } from './modes.js';
+import { modeInstructions, resolveMode, getMode, RESPONSE_STYLE } from './modes.js';
 import { intensityInstructions } from './intensity.js';
 function resolveTargetProfile(settings, host) {
   return TARGET_PROFILES.find(p => p.id === settings.preferredTarget) || getTargetProfile(host);
 }
 import {
-  scorePrompt, judgeWithNano, setNanoJudgeBackend, contractTraitIds, rankVariants, NANO_JUDGE_RULE_THRESHOLD
+  scorePrompt, judgeWithNano, setNanoJudgeBackend, contractTraitIds, rankVariants, NANO_JUDGE_RULE_THRESHOLD, reviewPromptIntent
 } from './scorer.js';
 
 export { setNanoJudgeBackend };
@@ -43,7 +43,12 @@ export function isRepairAcceptable(original, repaired) {
   const rep = String(repaired ?? '').trim();
   if (!rep || rep === orig) return false;
   const maxDrift = Math.max(8, Math.round(orig.length * 0.15));
-  return Math.abs(rep.length - orig.length) <= maxDrift;
+  if (Math.abs(rep.length - orig.length) > maxDrift) return false;
+  // A short repair can still reverse a prohibition or change a quantity.
+  // For typo-only repair, reject detected marker changes rather than silently
+  // applying them to the composer. This is deliberately conservative.
+  const intent = reviewPromptIntent(orig, rep);
+  return !intent.limited && intent.missingCount === 0 && intent.addedCount === 0 && intent.conflictCount === 0;
 }
 
 /** Frameworks used to build the offline variant trio. */
@@ -77,7 +82,10 @@ const RAW_PROMPT_RULE =
 
 const PRESERVATION_RULE =
   'Match the language(s) of the input draft (do not translate unless asked). Keep any @file, ' +
-  '@mention, /command tokens, file paths, URLs, code identifiers, and {{variables}} verbatim.';
+  '@mention, /command tokens, file paths, URLs, code identifiers, and {{variables}} verbatim. ' +
+  'Preserve explicit quantities, prohibitions, deadlines, deliverable formats, authority and scope. ' +
+  'Original requirements take precedence over framework conventions. Do not add permissions, weaken ' +
+  'restrictions, invent facts or silently change requirements. If details are absent, leave them unspecified.';
 
 /**
  * GC AI's playbook, compressed: the rewrite should give the task an expert eye
@@ -97,10 +105,11 @@ export function buildSystemPrompt(base, { targetProfile = null, modeId, intensit
   const parts = [base];
   const mode = modeInstructions(modeId);
   const reach = intensityInstructions(intensity);
-  if (!mode && intensity !== 'light') parts.push(QUALITY_TECHNIQUES);
+  if ((!modeId || modeId === 'general') && intensity !== 'light') parts.push(QUALITY_TECHNIQUES);
   if (mode) parts.push(mode);
   if (reach) parts.push(reach);
   if (targetProfile) parts.push(targetProfile.systemGuidance);
+  parts.push('Include this response standard in the rewritten prompt, without unnecessary extra sections: ' + RESPONSE_STYLE);
   parts.push(PRESERVATION_RULE);
   parts.push(RAW_PROMPT_RULE);
   return parts.join('\n\n');
@@ -710,12 +719,13 @@ function buildScore(rawPrompt, optimized, frameworkId, scoredAfter) {
     method: scoredAfter.method,
     judgeScore: scoredAfter.judgeScore,
     ruleScore: scoredAfter.ruleScore,
-    missed: scoredAfter.missed
+    missed: scoredAfter.missed,
+    intent: reviewPromptIntent(rawPrompt, optimized)
   };
 }
 
 /** Deterministic offline variants. The requested framework always stays primary. */
-function offlineVariants(trimmed, frameworks, frameworkId, variantCount, targetNote) {
+function offlineVariants(trimmed, frameworks, frameworkId, variantCount, targetNote, modeId) {
   if (variantCount <= 1) return [];
   const available = id => frameworks.some(f => f.id === id);
   const ids = [
@@ -726,9 +736,9 @@ function offlineVariants(trimmed, frameworks, frameworkId, variantCount, targetN
     .slice(0, variantCount);
   const built = ids.map(fid => {
     const fw = frameworks.find(f => f.id === fid);
-    const text = generateOfflineOptimization(trimmed, fid, frameworks, { targetNote });
+    const text = generateOfflineOptimization(trimmed, fid, frameworks, { targetNote, modeId });
     const s = scorePrompt(text, { traitIds: contractTraitIds(fid) });
-    return { label: fw?.name || fid, framework: fid, text, score: s.score };
+    return { label: fw?.name || fid, framework: fid, text, score: s.score, intent: reviewPromptIntent(trimmed, text) };
   });
   return [built[0], ...rankVariants(built.slice(1))];
 }
@@ -758,7 +768,8 @@ async function produceLLMResult({ engine, model = '', trimmed, task, timeoutMs, 
     if (parsed.length >= 2) {
       variants = parsed.slice(0, variantCount).map(v => ({
         ...v,
-        score: scorePrompt(v.text, { traitIds: contractTraitIds(frameworkId) }).score
+        score: scorePrompt(v.text, { traitIds: contractTraitIds(frameworkId) }).score,
+        intent: reviewPromptIntent(trimmed, v.text)
       }));
       variants = rankVariants(variants);
       optimizedText = variants[0].text;
@@ -803,7 +814,11 @@ async function produceLLMResult({ engine, model = '', trimmed, task, timeoutMs, 
           const retryScore = await scoreOptimized({
             engine, rawPrompt: trimmed, optimized: retry.text, frameworkId, options, timeoutMs
           });
-          if (typeof retryScore.score === 'number' && retryScore.score > after.score) {
+          const initialIntent = reviewPromptIntent(trimmed, optimizedText);
+          const retryIntent = reviewPromptIntent(trimmed, retry.text);
+          if (typeof retryScore.score === 'number' && retryScore.score > after.score &&
+              (initialIntent.limited || retryIntent.limited ? false : retryIntent.missingCount <= initialIntent.missingCount &&
+                retryIntent.conflictCount <= initialIntent.conflictCount)) {
             optimizedText = retry.text;
             truncated = retry.truncated;
             after = retryScore;
@@ -884,20 +899,26 @@ export async function optimizePrompt(rawPrompt, options = {}) {
     targetProfile,
     signal: analyzePromptSignals(trimmed).signal
   });
+  const effectiveMode = resolveMode(settings.modeId, trimmed);
   const engineTechniques = buildExplanationChips({ frameworkId, targetProfile });
+  if (settings.modeId === 'auto') {
+    const chip = { label: 'Auto: ' + getMode(effectiveMode).name, detail: 'Detected from draft text; manual selection remains available.' };
+    engineTechniques.push(chip);
+    offlineTechniques.push(chip);
+  }
 
   let systemPrompt = frameworkConfig?.systemPrompt || 'Rewrite and elevate this prompt for optimal AI reasoning and structure.';
   if (settings.customSystemPrompt && settings.customSystemPrompt.trim()) {
     systemPrompt += `\n\nAdditional user guidelines:\n${settings.customSystemPrompt.trim()}`;
   }
-  systemPrompt = buildSystemPrompt(systemPrompt, { targetProfile, modeId: settings.modeId, intensity: settings.optimizationIntensity });
+  systemPrompt = buildSystemPrompt(systemPrompt, { targetProfile, modeId: effectiveMode, intensity: settings.optimizationIntensity });
   const context = String(options.context || '').trim();
   if (context) systemPrompt += `\n\n${CONTEXT_RULE}`;
 
   // If offline engine requested, return instant heuristic.
   // This is an explicit user choice, so it is NOT a degraded result.
   if (engine === 'offline') {
-    const offlineText = generateOfflineOptimization(trimmed, frameworkId, frameworks, { targetNote: targetProfile?.offlineNote });
+    const offlineText = generateOfflineOptimization(trimmed, frameworkId, frameworks, { targetNote: targetProfile?.offlineNote, modeId: effectiveMode });
     return {
       optimized: offlineText,
       engine: 'offline',
@@ -907,12 +928,12 @@ export async function optimizePrompt(rawPrompt, options = {}) {
       techniques: offlineTechniques,
       target,
       score: buildScore(trimmed, offlineText, frameworkId, { score: scorePrompt(offlineText, { traitIds: contractTraitIds(frameworkId) }).score, method: 'rules' }),
-      variants: offlineVariants(trimmed, frameworks, frameworkId, variantCount, targetProfile?.offlineNote)
+      variants: offlineVariants(trimmed, frameworks, frameworkId, variantCount, targetProfile?.offlineNote, effectiveMode)
     };
   }
 
   // Built up front: it is the visible fallback if the chosen engine fails.
-  const offlineResult = generateOfflineOptimization(trimmed, frameworkId, frameworks, { targetNote: targetProfile?.offlineNote });
+  const offlineResult = generateOfflineOptimization(trimmed, frameworkId, frameworks, { targetNote: targetProfile?.offlineNote, modeId: effectiveMode });
   return runLLMOptimization({
     engine,
     trimmed,

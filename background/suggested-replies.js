@@ -1,0 +1,173 @@
+import { allowedReplySender, validateReplyContext, validateSuggestedReplies, REPLY_PORT,
+  REPLY_PROMPT, REPLY_COOLDOWN, REPLY_TIMEOUT } from '../shared/suggested-replies.js';
+
+import { detectSecrets } from '../shared/secrets.js';
+
+const ENDPOINT = 'https://openrouter.ai/api/v1/chat/completions';
+const RATE_KEY = 'promptcraft_suggested_replies_next_at';
+// Keep every configured provider credential in the worker. Pattern detection
+// alone misses custom gateway tokens and other nonstandard keys.
+function containsConfiguredCredential(text,settings) {
+  return Object.entries(settings).some(([name,value]) =>
+    /ApiKey$/.test(name) && typeof value === 'string' &&
+    value.trim() && String(text).includes(value.trim()));
+}
+
+// One worker, one serialized reservation. Only a timestamp survives restarts.
+// No prompt, result or credential is stored by this feature.
+export function createSuggestedRepliesWorker({ requireStorageIsolation, getSettings, api = globalThis.chrome, request = (...args) => fetch(...args), now = Date.now }) {
+  const sessions = new Set();
+  let reservations = Promise.resolve();
+  let active = false;
+  let blockedUntil = 0;
+
+  async function protect() {
+    await requireStorageIsolation();
+    if (typeof api.storage.session?.setAccessLevel !== 'function') throw Error('storage');
+    await api.storage.session.setAccessLevel({ accessLevel: 'TRUSTED_CONTEXTS' });
+  }
+  function reserve() {
+    const result = reservations.then(async () => {
+      const stored = (await api.storage.session.get(RATE_KEY))[RATE_KEY];
+      const next = Math.max(blockedUntil, typeof stored === 'number' && Number.isFinite(stored) ? stored : 0);
+      const wait = Math.max(0, next - now());
+      if (wait) return wait;
+      await api.storage.session.set({ [RATE_KEY]: now() + REPLY_COOLDOWN });
+      return 0;
+    });
+    reservations = result.catch(() => {});
+    return result;
+  }
+
+  async function current(port) {
+    const tab = await api.tabs.get(port.sender.tab.id);
+    return tab?.active === true && (!tab.url || tab.url === port.sender.url);
+  }
+  async function boundedResponse(response) {
+    const reader = response.body?.getReader();
+    if (!reader) throw Error('response');
+    const decoder = new TextDecoder();
+    let count = 0, value = '';
+    try {
+      while (true) {
+        const { done, value: chunk } = await reader.read();
+        if (done) break;
+        count += chunk.byteLength;
+        if (count > 32768) throw Error('size');
+        value += decoder.decode(chunk, { stream: true });
+      }
+      return JSON.parse(value + decoder.decode());
+    } finally { try { await reader.cancel(); } catch {} }
+  }
+
+  function connect(port) {
+    if (port.name !== REPLY_PORT) return;
+    if (!allowedReplySender(port.sender, api.runtime.id)) {
+      port.disconnect(); return;
+    }
+    let closed = false, preparing = false, prepared = false, consent = false, model = '', controller = null;
+    const close = () => {
+      if (closed) return;
+      closed = true; consent = false; controller?.abort(); sessions.delete(close);
+      try { port.disconnect(); } catch {}
+    };
+    const post = m => { if (!closed) { try { port.postMessage(m); } catch { close(); } } };
+    sessions.add(close);
+    port.onDisconnect.addListener(close);
+    port.onMessage.addListener(async m => {
+      if (closed) return;
+      if (m?.type === 'cancel') { controller?.abort(); return; }
+      if (m?.type === 'prepare' && !preparing && !prepared) {
+        preparing = true;
+        try {
+          await protect();
+          if (closed || !(await current(port)) || closed) { close(); return; }
+          const settings = await getSettings();
+          if (closed) return;
+          if (!settings.openrouterApiKey || settings.enableFloatingWidget === false) {
+            post({ type: 'unavailable', code: 'NO_KEY' }); return;
+          }
+          const candidate = String(settings.openrouterModel || '').trim();
+          const key = String(settings.openrouterApiKey || '').trim();
+          if (!key || !/^[A-Za-z0-9_.:/-]{1,200}$/.test(candidate) || containsConfiguredCredential(candidate,settings) || detectSecrets(candidate).length) {
+            post({type:'unavailable',code:'SETTINGS'}); return;
+          }
+          model = candidate; prepared = true;
+          post({ type: 'ready', model });
+        } catch { post({ type: 'unavailable', code: 'STORAGE_BLOCKED' }); }
+        finally { preparing = false; }
+        return;
+      }
+      if (m?.type === 'approve' && prepared && model && !consent && m.approved === true && m.model === model && m.route === port.sender.url) {
+        consent = true; post({ type: 'enabled' }); return;
+      }
+      if (m?.type !== 'generate' || !consent || m.route !== port.sender.url ||
+          typeof m.id !== 'string' || !/^[a-zA-Z0-9-]{1,64}$/.test(m.id)) return;
+      const finish = (code, extra = {}) => post({type:'result', id:m.id, code, ...extra});
+      if (controller || active) { finish('RATE_LIMIT',{retryMs:REPLY_COOLDOWN}); return; }
+      const turns = validateReplyContext(m.turns);
+      if (!turns) { finish('UNSAFE_OR_EMPTY'); return; }
+      controller = new AbortController();
+      const signal = controller.signal;
+      active = true;
+      const timer = setTimeout(() => controller?.abort(), REPLY_TIMEOUT);
+      // Recheck after every asynchronous tab lookup. Closing or cancelling
+      // while the lookup is pending must never allow a subsequent fetch.
+      async function stillCurrent() {
+        if (closed) return false;
+        if (signal.aborted) { finish('CANCELLED'); return false; }
+        if (!(await current(port))) { close(); return false; }
+        if (closed) return false;
+        if (signal.aborted) { finish('CANCELLED'); return false; }
+        return true;
+      }
+      try {
+        await protect();
+        if (!(await stillCurrent())) return;
+        const settings = await getSettings();
+        const key = String(settings.openrouterApiKey || '').trim();
+        if (!key || settings.enableFloatingWidget === false || String(settings.openrouterModel || '').trim() !== model) {
+          finish('SETTINGS_CHANGED'); return;
+        }
+        if (containsConfiguredCredential(turns.map(t => t.text).join('\n'),settings)) { finish('UNSAFE_OR_EMPTY'); return; }
+        const wait = await reserve();
+        if (wait) { finish('RATE_LIMIT',{retryMs:wait}); return; }
+        if (!(await stillCurrent())) return;
+        const response = await request(ENDPOINT, {
+          method:'POST', redirect:'error', credentials:'omit', cache:'no-store', signal,
+          headers:{'Authorization':'Bearer '+key, 'Content-Type':'application/json'},
+          body:JSON.stringify({model,max_tokens:384,messages:[
+            {role:'system',content:REPLY_PROMPT},
+            {role:'user',content:JSON.stringify({conversation:turns})}
+          ]})
+        });
+        if (response.status === 429) {
+          const retry = response.headers.get('Retry-After');
+          const seconds = retry && Number(retry);
+          const dateDelay = retry ? Date.parse(retry) - now() : 0;
+          const retryMs = Math.max(60000, Math.min(300000, Number.isFinite(seconds) ? seconds * 1000 : (Number.isFinite(dateDelay) ? dateDelay : 0)));
+          // Keep the cooldown in memory too, even if persistence temporarily fails.
+          blockedUntil = Math.max(blockedUntil, now() + retryMs);
+          await api.storage.session.set({[RATE_KEY]:blockedUntil});
+          finish('RATE_LIMIT',{retryMs}); return;
+        }
+        if (!(await stillCurrent())) return;
+        if (!response.ok) {
+          const code=[401,403].includes(response.status)?'PROVIDER_AUTH':
+            response.status===402?'PROVIDER_CREDIT':response.status===404?'PROVIDER_MODEL':'PROVIDER_ERROR';
+          finish(code); return;
+        }
+        const data = await boundedResponse(response);
+        if (!(await stillCurrent())) return;
+        const raw = data.choices?.[0]?.message?.content;
+        const replies = validateSuggestedReplies(raw, turns);
+        if (!replies || replies.some(r => containsConfiguredCredential(r.text,settings))) finish('EMPTY');
+        else finish('OK',{replies});
+      } catch {
+        if (!closed) finish(signal.aborted ? 'CANCELLED' : 'ERROR');
+      } finally { clearTimeout(timer); controller = null; active = false; }
+    });
+  }
+  function invalidate() { for (const close of [...sessions]) close(); }
+  return { connect, invalidate };
+}

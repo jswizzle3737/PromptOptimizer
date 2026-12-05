@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "PromptOptimizer",
-  "version": "1.7.2",
+  "version": "1.8.0",
   "minimum_chrome_version": "140",
   "description": "Turn rough prompts into structured, high-performance ones, right inside ChatGPT, Claude, Gemini, Perplexity, Grok, Copilot and more.",
   "icons": {
@@ -86,6 +86,18 @@
       ],
       "matches": [
         "<all_urls>"
+      ]
+    },
+    {
+      "resources": [
+        "shared/suggested-replies.js",
+        "shared/suggested-replies-ui.js"
+      ],
+      "matches": [
+        "https://chatgpt.com/*",
+        "https://chat.openai.com/*",
+        "https://gemini.google.com/*",
+        "https://claude.ai/*"
       ]
     }
   ],

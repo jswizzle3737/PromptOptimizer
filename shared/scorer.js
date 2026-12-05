@@ -208,5 +208,138 @@ export async function judgeWithNano(rawPrompt, optimized, timeoutMs = 15000) {
  */
 export function rankVariants(variants) {
   return [...variants].sort((a, b) =>
+    ((a.intent && b.intent && !a.intent.limited && !b.intent.limited)
+      ? (a.intent.conflictCount ?? 0) - (b.intent.conflictCount ?? 0) ||
+        a.intent.missingCount - b.intent.missingCount : 0) ||
     ((b.score ?? -1) - (a.score ?? -1)) || String(a.label).localeCompare(String(b.label)));
+}
+
+
+// Intent checks are deliberately separate from framework coverage. These
+// bounded lexical signals are not a proof of semantic equivalence.
+const INTENT_LIMIT = 40000;
+const INTENT_ITEM_LIMIT = 120;
+const INTENT_PATTERNS = {
+  literals: /https?:\/\/[^\s<>"'\x60]+|(?:@file:|@)[\w./:-]+|\{\{[^{}\n]{1,120}\}\}|\x60[^\x60\n]{1,160}\x60|(?:[A-Za-z]:\\|(?:^|[\s(])\/)[\w./\\:-]+|\b[\w.-]+(?:\/[\w.-]+)*\.(?:js|mjs|cjs|ts|tsx|jsx|py|rs|go|java|css|html|json|yaml|yml|md|pdf|sql|toml|txt|docx|csv)\b/giu,
+  quantities: /(?<![\p{L}\p{N}_])(?:[+\-−]\s*)?(?:[$€£]\s*)?\d+(?:[.,]\d+)*(?:\s*%|\s*(?:ms|seconds?|minutes?|hours?|days?|weeks?|months?|years?|words?|tokens?|pages?))?(?![\p{L}\p{N}_])/giu,
+  formats: /\b(?:JSON|YAML|CSV|XML|Markdown|plain text|PDF|DOCX|HTML)\b/giu,
+  requirements: /\b(?:must(?:\s+not)?|do\s+not|don['’]t|never|only|exactly|at\s+least|at\s+most|required|without|no\s+(?:merge|deploy(?:ment)?|release|network|external|cloud|paid|changes?))\b[^\r\n;.!?]{0,180}/giu
+};
+
+function normalizeIntent(value) {
+  return String(value).normalize('NFKC').toLowerCase()
+    .replace(/[’‘]/g, "'").replace(/−/g, '-').replace(/[*_#]+/g, ' ')
+    .replace(/\s+/g, ' ').trim();
+}
+
+function collectIntent(text, kind) {
+  const all = new Set();
+  const pattern = new RegExp(INTENT_PATTERNS[kind].source, INTENT_PATTERNS[kind].flags);
+  let limited = false;
+  for (const match of text.matchAll(pattern)) {
+    const raw = match[0].trim().replace(/[.,;!?]+$/, '');
+    const value = kind === 'literals' ? raw : normalizeIntent(raw);
+    if (!value || all.has(value)) continue;
+    if (all.size >= INTENT_ITEM_LIMIT) { limited = true; break; }
+    if (kind === 'requirements' && match[0].length >= 180) limited = true;
+    all.add(value);
+  }
+  return { all, limited };
+}
+
+// Local quantity context catches a changed association even when the same
+// numbers are present. Rewording may also trigger this conservative check.
+function collectQuantityContexts(text) {
+  const all = new Set();
+  let limited = false;
+  const pattern = new RegExp(INTENT_PATTERNS.quantities.source, INTENT_PATTERNS.quantities.flags);
+  for (const match of text.matchAll(pattern)) {
+    const prefix = text.slice(Math.max(0, match.index - 80), match.index);
+    const clause = prefix.split(/[\r\n;,.!?]/).at(-1);
+    const words = (clause.match(/[\p{L}_][\p{L}\p{N}_-]*/gu) || []).slice(-2);
+    if (!words.length) continue;
+    const value = normalizeIntent(words.join(' ') + ' = ' + match[0]);
+    if (all.has(value)) continue;
+    if (all.size >= INTENT_ITEM_LIMIT) { limited = true; break; }
+    all.add(value);
+  }
+  return { all, limited };
+}
+
+// Narrow, bounded English imperative check. Not a semantic contradiction
+// detector: conditional, quoted, indirect and other-language statements may
+// need human review. Keep only action polarity internally, never prompt text.
+function actionPolarities(text) {
+  const positive = new Set(), negative = new Set();
+  const actions = /^(merge|deploy|publish|release|delete|send|submit|upload|install|execute|purchase|pay|share|disclose|modify|overwrite)\b/i;
+  for (const part of text.split(/[\r\n;!?]+|\.(?=\s|$)/)) {
+    let clause = part.trim().replace(/^(?:[-*#]+\s*|\d+[.)]\s*)+/, '');
+    clause = clause.replace(/^(?:(?:please|then|now)\s+)+/i, '');
+    const prohibited = /^(?:you\s+)?(?:do\s+not|don['’]t|must\s+not|never|no)\s+/i;
+    const neg = prohibited.test(clause);
+    clause = neg ? clause.replace(prohibited, '') : clause.replace(/^(?:you\s+must|must|go ahead and|proceed to)\s+/i, '');
+    // Match only a leading action or directly coordinated actions, not
+    // incidental words elsewhere in the sentence.
+    while (clause) {
+      const found = clause.match(actions);
+      if (!found) break;
+      (neg ? negative : positive).add(found[1].toLowerCase());
+      const tail = clause.slice(found[0].length);
+      const conjunction = tail.match(/^\s*(?:and|or)\s+/i);
+      if (!conjunction) break;
+      clause = tail.slice(conjunction[0].length);
+    }
+  }
+  return { positive, negative };
+}
+
+function countNewActionConflicts(source, target) {
+  const before = actionPolarities(source), after = actionPolarities(target);
+  const conflicts = new Set();
+  for (const action of before.negative) {
+    if (after.positive.has(action) && !before.positive.has(action)) conflicts.add(action);
+  }
+  for (const action of before.positive) {
+    if (after.negative.has(action) && !before.negative.has(action)) conflicts.add(action);
+  }
+  return conflicts.size;
+}
+
+/** Counts only: do not copy detected identifiers, potential credentials or
+ * raw clauses into result metadata, logs or telemetry. */
+export function reviewPromptIntent(original, rewrite) {
+  const a = String(original ?? ''), b = String(rewrite ?? '');
+  const source = a.slice(0, INTENT_LIMIT), target = b.slice(0, INTENT_LIMIT);
+  let limited = a.length > INTENT_LIMIT || b.length > INTENT_LIMIT;
+  const groups = [];
+  for (const kind of [...Object.keys(INTENT_PATTERNS), 'quantity context']) {
+    const before = kind === 'quantity context' ? collectQuantityContexts(source) : collectIntent(source, kind);
+    const after = kind === 'quantity context' ? collectQuantityContexts(target) : collectIntent(target, kind);
+    limited ||= before.limited || after.limited;
+    const kept = [...before.all].filter(value => after.all.has(value)).length;
+    const added = [...after.all].filter(value => !before.all.has(value)).length;
+    groups.push({ kind, checked: before.all.size, retained: kept, missing: before.all.size - kept, added });
+  }
+  const checked = groups.reduce((n, g) => n + g.checked, 0);
+  const missingCount = groups.reduce((n, g) => n + g.missing, 0);
+  const addedCount = groups.reduce((n, g) => n + g.added, 0);
+  const conflictCount = countNewActionConflicts(source, target);
+  return {
+    checked, retained: checked - missingCount, missingCount, addedCount, conflictCount, groups, limited,
+    score: checked && !limited && !conflictCount ? Math.round((checked - missingCount) * 100 / checked) : null
+  };
+}
+
+export function intentReviewSummary(review) {
+  if (!review) return '';
+  const coverage = review.checked
+    ? 'Explicit markers retained: ' + review.retained + '/' + review.checked
+    : 'No explicit markers detected';
+  const changes = review.groups.filter(g => g.missing || g.added)
+    .map(g => g.kind + ': ' + g.missing + ' potentially missing, ' + g.added + ' new')
+    .join('; ');
+  return coverage + (review.conflictCount ? ' · ' + review.conflictCount + ' potential action conflicts' : '') +
+    (changes ? ' · ' + changes : '') +
+    (review.limited ? ' · Partial scan (size limit)' : '') +
+    ' · Lexical check only; review meaning and any new requirements yourself.';
 }
