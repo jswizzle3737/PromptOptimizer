@@ -9,7 +9,7 @@ const ADAPTERS = {
 };
 const intersects = (a,b) => a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top;
 const viewport = () => ({left:0,top:0,right:innerWidth,bottom:innerHeight});
-const visible = e => !!(e?.isConnected && e.getClientRects().length && e.checkVisibility({checkOpacity:true,checkVisibilityCSS:true}));
+const visible = e => !!(e?.isConnected && e.getClientRects().length && typeof e.checkVisibility === 'function' && e.checkVisibility({checkOpacity:true,checkVisibilityCSS:true}));
 const onScreen = e => visible(e) && intersects(e.getBoundingClientRect(),viewport());
 
 export function createReplyAdapter(hostname) {
@@ -20,16 +20,30 @@ export function createReplyAdapter(hostname) {
       const list = [...document.querySelectorAll(cfg[0])].filter(e => onScreen(e) && (e.tagName==='TEXTAREA' || e.isContentEditable));
       return list.length === 1 ? list[0] : null;
     },
-    turns() {
+    threadRoot() {
       const roots = [...document.querySelectorAll(cfg[1])].filter(visible);
-      if (roots.length !== 1) return [];
+      return roots.length === 1 ? roots[0] : null;
+    },
+    turns() {
+      const root = this.threadRoot();
+      if (!root) return [];
       const selector = cfg[2]+','+cfg[3];
-      const nodes = [...roots[0].querySelectorAll(selector)];
+      const nodes = [...root.querySelectorAll(selector)];
       if (nodes.length > 500) return [];
-      return nodes.filter(e => !e.parentElement?.closest(selector) && e.matches(cfg[2]) !== e.matches(cfg[3]))
+      if (nodes.some(e => e.matches(cfg[2]) && e.matches(cfg[3]))) return [];
+      return nodes.filter(e => !e.parentElement?.closest(selector) && !e.closest('nav,aside,[aria-hidden="true"],[hidden]') && e.matches(cfg[2]) !== e.matches(cfg[3]))
         .map(element=>({element,role:element.matches(cfg[2])?'user':'assistant'}));
     },
-    streaming() { return [...document.querySelectorAll(cfg[4])].some(visible); }
+    streaming() { return [...document.querySelectorAll(cfg[4])].some(visible); },
+    relevant(records) {
+      const selector = cfg[2]+','+cfg[3];
+      const hasTurn = n => n?.nodeType === 1 && (n.matches(selector) || n.querySelector(selector));
+      return records.some(r => {
+        const el = r.target?.nodeType === 1 ? r.target : r.target?.parentElement;
+        return Boolean(el?.closest(selector) || (r.type === 'childList' &&
+          [...r.addedNodes, ...r.removedNodes].some(hasTurn)));
+      });
+    }
   };
 }
 
@@ -41,7 +55,7 @@ function visibleText(element, remaining) {
   let value='', node, scanned=0;
   while ((node=walker.nextNode()) && scanned++<1200) {
     const p=node.parentElement;
-    if (!p || !visible(p) || p.closest('button,textarea,input,[contenteditable="true"],[aria-hidden="true"],script,style,nav,aside,[hidden]')) continue;
+    if (!p || !visible(p) || p.closest('button,[role="button"],textarea,input,[contenteditable="true"],[aria-hidden="true"],script,style,nav,aside,[hidden],svg,figure,[data-testid*="attachment" i],a[download]')) continue;
     const bounds=viewport();
     for(let a=p;a;a=a.parentElement) {
       const s=getComputedStyle(a), r=a.getBoundingClientRect();
@@ -74,149 +88,211 @@ export function visibleReplySnapshot(adapter) {
   return {element:latest.element,context,signature:JSON.stringify(context)};
 }
 
+// Snapshot equality is deliberately identity + visible slice. Scrolling may
+// hide an existing batch but cannot authorize a new request by itself.
+export function sameReplySnapshot(a,b) {
+  return Boolean(a && b && a.element === b.element && a.signature === b.signature);
+}
+export function chooseReplyDockPosition({anchor,star,width,height,bounds,blockers,clear=()=>true}) {
+  if(width<=0||height<=0)return null;
+  const candidates=[[anchor.right-width,anchor.top-height-8],[star.right+6,star.top],[star.left-width-6,star.top],
+    [anchor.right+8,anchor.top],[anchor.left-width-8,anchor.top],[star.left,star.top-height-8],[star.left,star.bottom+8]];
+  for(const [left,top] of candidates) {
+    const r={left,top,right:left+width,bottom:top+height};
+    if(r.left>=bounds.left+8 && r.top>=bounds.top+8 && r.right<=bounds.right-8 && r.bottom<=bounds.bottom-8 &&
+        !blockers.some(o=>intersects(r,o)) && clear(r)) return r;
+  }
+  return null;
+}
+
 export function mountSuggestedReplies({root,readDraft,insert,canUse,notify}) {
   const adapter=createReplyAdapter(location.hostname);
-  if (!adapter) return null;
-  const dock=document.createElement('div');
-  dock.className='pc-suggested-replies';
-  dock.hidden=true;
-  dock.setAttribute('role','group'); dock.setAttribute('aria-label','Suggested Replies');
+  if(!adapter)return null;
+  const dock=document.createElement('div');dock.className='pc-suggested-replies';dock.hidden=true;
+  dock.setAttribute('role','group');dock.setAttribute('aria-label','Suggested Replies');
   const toggle=document.createElement('button'), items=document.createElement('div'), status=document.createElement('span');
-  toggle.type='button'; toggle.className='pc-sr-chip'; toggle.textContent='Replies';
-  toggle.setAttribute('aria-pressed','false');
-  items.className='pc-sr-items';
-  status.className='pc-sr-status'; status.setAttribute('role','status'); status.setAttribute('aria-live','polite');
-  dock.append(toggle,items,status); root.append(dock);
-  let port=null, enabled=false, route=location.href, geometry=null, timer=0, state='idle', pending=null,
-    cache=null,lastTurn=null,stable=null,streaming=false,retryAt=0,collapsed=false;
-  const announce=text=>{ status.textContent=text; toggle.title=text; };
-  const valid=()=>canUse() && !document.hidden && document.hasFocus() && location.href===route &&
-    geometry && adapter.composer()===geometry.target;
+  toggle.type='button';toggle.className='pc-sr-chip';toggle.textContent='Replies';
+  toggle.setAttribute('aria-pressed','false');toggle.setAttribute('aria-label','Enable Suggested Replies');
+  items.className='pc-sr-items';items.setAttribute('role','group');items.setAttribute('aria-label','Suggested replies');
+  status.className='pc-sr-status';status.setAttribute('role','status');status.setAttribute('aria-live','polite');
+  const expand=document.createElement('button');expand.type='button';expand.className='pc-sr-chip';expand.textContent='3';
+  expand.hidden=true;expand.setAttribute('aria-label','Expand suggested replies');expand.setAttribute('aria-expanded','false');
+  dock.append(toggle,expand,items,status);root.append(dock);
+  let port=null,enabled=false,route=location.href,geometry=null,threadAtConsent=null,composerAtConsent=null,
+    timer=0,requestTimer=0,handshake=0,surfaceTimer=0,threadObserver=null,surfaceObserver=null,
+    state='idle',pending=null,cache=null,lastAttempt=null,stable=null,streaming=false,retryAt=0,collapsed=false;
+  const announce=text=>{status.textContent=text;toggle.title=(enabled?'Visible chat excerpts go to OpenRouter. ':'')+text;};
+  const valid=()=>canUse()&&!document.hidden&&document.hasFocus()&&location.href===route&&geometry&&
+    adapter.composer()===geometry.target&&geometry.target===composerAtConsent&&adapter.threadRoot()===threadAtConsent;
+
   function close(message='Suggested Replies off.') {
-    const p=port; port=null; enabled=false;
-    clearTimeout(timer); timer=0; pending=null; cache=null; stable=null; lastTurn=null; streaming=false;
-    state='idle'; collapsed=false; retryAt=0; items.replaceChildren();
-    toggle.textContent='Replies'; toggle.setAttribute('aria-pressed','false'); announce(message);
-    try { p?.disconnect(); } catch {}
-    place();
+    const p=port;port=null;enabled=false;
+    for(const id of [timer,requestTimer,handshake,surfaceTimer])clearTimeout(id);
+    timer=requestTimer=handshake=surfaceTimer=0;
+    threadObserver?.disconnect();surfaceObserver?.disconnect();threadObserver=surfaceObserver=null;
+    pending=null;cache=null;stable=null;lastAttempt=null;streaming=false;threadAtConsent=composerAtConsent=null;
+    state='idle';collapsed=false;retryAt=0;items.replaceChildren();
+    toggle.textContent='Replies';toggle.setAttribute('aria-pressed','false');toggle.setAttribute('aria-label','Enable Suggested Replies');
+    announce(message);try{p?.disconnect();}catch{}place();
   }
   function button(text,action,disabled=false) {
-    const b=document.createElement('button');
-    b.type='button'; b.className='pc-sr-chip'; b.textContent=text; b.title=text;
-    b.setAttribute('aria-label',text); b.disabled=disabled;
-    b.addEventListener('click',e=>{ if(e.isTrusted) action(); });
-    return b;
+    const b=document.createElement('button');b.type='button';b.className='pc-sr-chip';b.textContent=text;b.title=text;
+    b.setAttribute('aria-label',text);b.disabled=disabled;
+    b.addEventListener('click',e=>{if(e.isTrusted)action();});return b;
   }
   function cancel() {
-    if (pending) { try {port?.postMessage({type:'cancel'});}catch{} }
-    pending=null; stable=null;
+    clearTimeout(timer);clearTimeout(requestTimer);timer=requestTimer=0;stable=null;
+    if(pending){pending=null;try{port?.postMessage({type:'cancel'});}catch{}}
   }
   function render() {
     items.replaceChildren();
-    if (enabled && state==='loading') for(let i=0;i<3;i++) items.append(button('…',()=>{},true));
-    if (enabled && state==='ready' && cache) for(const reply of cache.replies) items.append(button(reply.text,()=>{
-      if (!valid() || adapter.streaming()) return;
-      const current=visibleReplySnapshot(adapter);
-      if (current?.element!==cache.element || current.signature!==cache.signature) { cache=null; state='empty'; render(); announce('Context changed. Retry.'); return; }
+    if(enabled&&state==='loading')for(let i=0;i<3;i++)items.append(button('…',()=>{},true));
+    if(enabled&&state==='ready'&&cache)for(const reply of cache.replies)items.append(button(reply.text,()=>{
+      if(!valid()||adapter.streaming()||!cache)return;
+      if(!sameReplySnapshot(cache,visibleReplySnapshot(adapter))){state='empty';render();announce('Context changed. Retry.');return;}
       const target=adapter.composer();
-      if (target!==geometry.target || readDraft(target).trim()) { notify('Existing draft preserved. Clear it before inserting a reply.'); return; }
-      if (insert(target,reply.text)) { announce('Reply inserted. Review and send manually.'); notify('Suggested reply inserted.'); }
+      if(!target||target!==geometry.target||readDraft(target).trim()){
+        notify('Existing draft preserved. Clear it before inserting a reply.');return;
+      }
+      if(insert(target,reply.text)){announce('Reply inserted. Review and send manually.');notify('Suggested reply inserted.');}
       else notify('Insertion not confirmed. Check your composer.');
     }));
-    if (enabled && ['error','empty','rate'].includes(state)) items.append(button(state==='rate'?'Cooldown / retry':'Retry',()=>{
-      if(Date.now()<retryAt) { announce('Cooldown active. Retry later.'); return; }
-      state='idle'; lastTurn=null; cache=null; stable=null; render();
+    if(enabled&&['error','empty','rate'].includes(state))items.append(button(state==='rate'?'Cooldown / retry':'Retry',()=>{
+      if(Date.now()<retryAt){announce('Cooldown active. Retry later.');return;}
+      cancel();state='idle';lastAttempt=null;cache=null;render();consider();
     }));
     place();
   }
   function place() {
-    if (!geometry || !canUse() || document.hidden || adapter.composer()!==geometry.target) { dock.hidden=true; return; }
+    if(!geometry||!canUse()||document.hidden||adapter.composer()!==geometry.target){dock.hidden=true;return;}
     const {anchor,star,controls}=geometry;
     const blockers=[anchor,star,...controls,...adapter.turns().filter(t=>onScreen(t.element)).map(t=>t.element.getBoundingClientRect())];
-    dock.hidden=false;
-    for(const layout of ['full','compact']) {
-      if(collapsed && layout==='full') continue;
-      items.hidden=layout==='compact';
-      const w=dock.offsetWidth,h=dock.offsetHeight;
-      const candidates=[[anchor.right-w,anchor.top-h-8],[star.right+6,star.top],[star.left-w-6,star.top],
-        [anchor.right+8,anchor.top],[anchor.left-w-8,anchor.top]];
-      for(const [x,y] of candidates) {
-        const r={left:x,top:y,right:x+w,bottom:y+h};
-        if(x>=8 && y>=8 && r.right<=innerWidth-8 && r.bottom<=innerHeight-8 && !blockers.some(o=>intersects(r,o))) {
-          dock.style.left=x+'px';dock.style.top=y+'px';return;
-        }
-      }
+    dock.hidden=false;dock.style.visibility='hidden';
+    const clear=r=>[[r.left+2,r.top+2],[r.right-2,r.top+2],[(r.left+r.right)/2,(r.top+r.bottom)/2],
+      [r.left+2,r.bottom-2],[r.right-2,r.bottom-2]].every(([x,y])=>
+      !document.elementFromPoint(x,y)?.closest('button,a,input,textarea,[role="button"],[contenteditable="true"],nav,aside'));
+    for(const layout of ['full','vertical','compact']){
+      if(collapsed&&layout!=='compact')continue;
+      dock.classList.toggle('is-vertical',layout==='vertical');items.hidden=layout==='compact';
+      expand.hidden=!(enabled&&items.hidden&&items.childElementCount);
+      expand.setAttribute('aria-expanded',String(!items.hidden));
+      const r=chooseReplyDockPosition({anchor,star,width:dock.offsetWidth,height:dock.offsetHeight,bounds:viewport(),blockers,clear});
+      if(r){dock.style.left=r.left+'px';dock.style.top=r.top+'px';dock.style.visibility='visible';return;}
     }
-    dock.hidden=true;
+    dock.hidden=true;dock.style.visibility='visible';
   }
 
-  function tick() {
-    timer=0;
-    if(!enabled) return;
-    if(!valid()) { close('Conversation changed or tab inactive. Enable again.'); return; }
-    if(adapter.streaming()) {
-      if(!streaming) {cancel();cache=null;lastTurn=null;state='idle';render();}
-      streaming=true;
-    } else {
-      streaming=false;
-      const current=visibleReplySnapshot(adapter);
-      if(!current) {
-        cancel();cache=null;
-        if(state!=='empty'){state='empty';render();announce('No eligible visible response.');}
-      } else if(cache && current.element===cache.element) {
-        if(current.signature!==cache.signature) {state='empty';cache=null;render();announce('Visible context changed. Retry.');}
-      } else if(!pending && current.element!==lastTurn && Date.now()>=retryAt) {
-        if(!stable || stable.element!==current.element || stable.signature!==current.signature) stable={...current,since:performance.now()};
-        else if(performance.now()-stable.since>=1500) {
-          const id=crypto.randomUUID();
-          pending={...current,id};lastTurn=current.element;cache=null;state='loading';render();
-          try{port.postMessage({type:'generate',id,route,turns:current.context});}
-          catch{close('Connection unavailable.');return;}
-        }
-      }
+  function consider() {
+    if(!enabled)return;
+    if(!valid()){close('Conversation changed or tab inactive. Enable again.');return;}
+    if(adapter.streaming()){
+      if(!streaming){cancel();cache=null;lastAttempt=null;state='idle';render();}
+      streaming=true;return;
     }
-    if(enabled) timer=setTimeout(tick,500);
+    streaming=false;
+    const current=visibleReplySnapshot(adapter);
+    if(!current){cancel();cache=null;state='empty';render();announce('No eligible visible response.');return;}
+    if(sameReplySnapshot(pending,current))return;
+    if(pending){cancel();state='idle';}
+    if(sameReplySnapshot(cache,current)){state='ready';render();return;}
+    if(cache){cache=null;state='idle';}
+    if(sameReplySnapshot(lastAttempt,current)||Date.now()<retryAt){render();return;}
+    if(sameReplySnapshot(stable,current)&&timer)return;
+    clearTimeout(timer);stable=current;
+    timer=setTimeout(()=>{
+      timer=0;
+      if(!enabled||!valid()){if(port)close('Conversation changed or tab inactive.');return;}
+      if(adapter.streaming()){consider();return;}
+      const next=visibleReplySnapshot(adapter);
+      if(!sameReplySnapshot(stable,next)){stable=null;state='empty';render();announce('Visible context changed. Retry.');return;}
+      place();if(dock.hidden){stable=null;state='empty';render();return;}
+      const id=crypto.randomUUID();pending={...next,id};lastAttempt=next;stable=null;cache=null;
+      state='loading';render();
+      requestTimer=setTimeout(()=>{
+        if(pending?.id!==id)return;
+        cancel();state='error';render();announce('Request timed out. Retry.');
+      },12000);
+      try{port.postMessage({type:'generate',id,route,turns:next.context});}
+      catch{close('Connection unavailable.');}
+    },1500);
   }
-
+  function syncSurface() {
+    if(!port)return;
+    if(!valid()){close('Conversation changed or tab inactive. Enable again.');return;}
+    if(enabled&&adapter.streaming()!==streaming)consider();
+  }
+  function observe() {
+    threadObserver=new MutationObserver(records=>{if(adapter.relevant(records))consider();});
+    threadObserver.observe(threadAtConsent,{childList:true,subtree:true,characterData:true,attributes:true,attributeFilter:['hidden','aria-hidden','aria-busy']});
+    // A stop control can be outside the conversation root. Watch only
+    // structure/indicator attributes there; no text extraction in this watcher.
+    surfaceObserver=new MutationObserver(()=>{
+      if(surfaceTimer)return;
+      surfaceTimer=setTimeout(()=>{surfaceTimer=0;syncSurface();},100);
+    });
+    surfaceObserver.observe(document.body,{childList:true,subtree:true,attributes:true,attributeFilter:['aria-label','aria-busy','data-testid','hidden','disabled']});
+  }
   toggle.addEventListener('click',e=>{
-    if(!e.isTrusted) return;
-    if(port) {close();return;}
-    if(!geometry || !canUse() || document.hidden || adapter.composer()!==geometry.target) return;
-    route=location.href;
-    const p=chrome.runtime.connect({name:REPLY_PORT});port=p;
-    announce('Checking OpenRouter settings…');
+    if(!e.isTrusted)return;
+    if(port){close();return;}
+    if(!geometry||!canUse()||document.hidden||!document.hasFocus()||adapter.composer()!==geometry.target)return;
+    const thread=adapter.threadRoot();if(!thread)return;
+    route=location.href;threadAtConsent=thread;composerAtConsent=geometry.target;
+    let p;try{p=chrome.runtime.connect({name:REPLY_PORT});}catch{close('Extension unavailable.');return;}
+    port=p;toggle.textContent='Connecting…';announce('Checking OpenRouter settings…');
+    handshake=setTimeout(()=>close('Connection timed out.'),10000);
     p.onDisconnect.addListener(()=>{if(port===p)close('Connection closed. Enable again.');});
     p.onMessage.addListener(m=>{
-      if(port!==p || !valid()) {close();return;}
+      if(port!==p)return;
+      if(!valid()){close();return;}
       if(m.type==='unavailable'){close(m.code==='NO_KEY'?'Configure OpenRouter in extension Settings.':'Suggested Replies unavailable.');notify(status.textContent);return;}
       if(m.type==='ready'){
-        if(!confirm('Suggested Replies sends up to six visible conversation turns to OpenRouter and '+m.model+'. API charges may apply. Enable for this conversation?')) {close();return;}
+        clearTimeout(handshake);
+        if(!confirm('Suggested Replies sends up to six visible conversation turns (4,000 bytes) to OpenRouter and its model provider using '+m.model+'. API charges may apply. Enable for this conversation?')){close();return;}
         if(!valid()){close();return;}
-        p.postMessage({type:'approve',model:m.model,route});return;
+        handshake=setTimeout(()=>close('Connection timed out.'),10000);
+        try{p.postMessage({type:'approve',model:m.model,route,approved:true});}catch{close('Connection unavailable.');}
+        return;
       }
-      if(m.type==='enabled' && !enabled) {
-        enabled=true;toggle.textContent='Replies · Cloud';toggle.setAttribute('aria-pressed','true');
-        announce('On: visible conversation excerpts leave this device.');render();tick();return;
+      if(m.type==='enabled'&&!enabled){
+        clearTimeout(handshake);enabled=true;toggle.textContent='Replies · Cloud';toggle.setAttribute('aria-pressed','true');
+        toggle.setAttribute('aria-label','Disable Suggested Replies');
+        announce('On: visible conversation excerpts leave this device.');render();observe();consider();return;
       }
-      if(m.type!=='result'||!pending||m.id!==pending.id) return;
+      if(m.type!=='result'||!pending||m.id!==pending.id)return;
+      clearTimeout(requestTimer);requestTimer=0;
       const prior=pending;pending=null;
-      const current=visibleReplySnapshot(adapter);
-      if(adapter.streaming() || current?.element!==prior.element || current.signature!==prior.signature){state='empty';render();announce('Conversation changed. Retry.');return;}
+      if(adapter.streaming()||!sameReplySnapshot(prior,visibleReplySnapshot(adapter))){state='empty';render();announce('Conversation changed. Retry.');return;}
+      if(m.code==='SETTINGS_CHANGED'){close('Provider settings changed. Enable again.');return;}
       const replies=m.code==='OK'?validateSuggestedReplies(JSON.stringify({replies:m.replies})):null;
       if(replies){cache={...prior,replies};state='ready';announce('Three replies ready.');}
-      else{cache=null;state=m.code==='RATE_LIMIT'?'rate':['EMPTY','UNSAFE_OR_EMPTY'].includes(m.code)?'empty':'error';retryAt=Date.now()+Math.max(0,Number(m.retryMs)||0);announce(m.code==='RATE_LIMIT'?'Rate limited. Retry after cooldown.':'No valid replies. Retry or check Settings.');}
+      else{cache=null;state=m.code==='RATE_LIMIT'?'rate':['EMPTY','UNSAFE_OR_EMPTY'].includes(m.code)?'empty':'error';
+        retryAt=Date.now()+Math.max(0,Number(m.retryMs)||0);announce(m.code==='RATE_LIMIT'?'Rate limited. Retry after cooldown.':'No valid replies. Retry or check Settings.');}
       render();
     });
     try{p.postMessage({type:'prepare'});}catch{close('Connection unavailable.');}
   });
+  expand.addEventListener('click',e=>{if(e.isTrusted){collapsed=false;place();}});
   dock.addEventListener('keydown',e=>{if(e.key==='Escape'){collapsed=true;place();toggle.focus();}});
-  document.addEventListener('visibilitychange',()=>{if(document.hidden && port)close('Tab inactive. Enable again.');});
+  document.addEventListener('visibilitychange',()=>{if(document.hidden&&port)close('Tab inactive. Enable again.');});
   window.addEventListener('pagehide',()=>close());
+  window.addEventListener('popstate',syncSurface);window.addEventListener('hashchange',syncSurface);
   return {
     position(target,anchor,star,controls){
-      if(location.href!==route && port) close('Conversation changed. Enable again.');
-      geometry={target,anchor,star,controls};place();
+      geometry={target,anchor,star,controls};
+      if(port&&!valid()){close('Conversation changed. Enable again.');return;}
+      place();
+      if(!enabled)return;
+      if(adapter.streaming()!==streaming){consider();return;}
+      // Reposition on scrolling without producing a new generation.
+      if(pending&&!sameReplySnapshot(pending,visibleReplySnapshot(adapter))){
+        cancel();state='empty';render();announce('Visible context changed. Retry.');return;
+      }
+      if(cache){
+        const next=sameReplySnapshot(cache,visibleReplySnapshot(adapter))?'ready':'idle';
+        if(state!==next){state=next;render();}
+      }
     },
-    hide(){geometry=null; if(port) close(); dock.hidden=true;}
+    hide(){geometry=null;if(port)close();dock.hidden=true;}
   };
 }

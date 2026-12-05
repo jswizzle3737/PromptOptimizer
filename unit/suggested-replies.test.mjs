@@ -2,6 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { validateReplyContext, validateSuggestedReplies, allowedReplySender, REPLY_PORT } from '../shared/suggested-replies.js';
 import { createSuggestedRepliesWorker } from '../background/suggested-replies.js';
+import { chooseReplyDockPosition, sameReplySnapshot } from '../shared/suggested-replies-ui.js';
 const turns=[{role:'assistant',text:'The tests passed. Packaging is outstanding.'}];
 const replies=[{intent:'advance',text:'Build the release candidate.'},{intent:'verify',text:'Which integration checks remain?'},{intent:'alternative',text:'Prepare a rollback plan.'}];
 const sender={id:'fixture',frameId:0,url:'https://chatgpt.com/c/test',tab:{id:1,url:'https://chatgpt.com/c/test'}};
@@ -24,13 +25,13 @@ test('only top-frame allowlisted secure chat sender accepted',()=>{
   assert.equal(allowedReplySender(sender,'fixture'),true);
   for (const s of [{...sender,frameId:1},{...sender,id:'other'},{...sender,url:'https://chatgpt.com.evil.test/'},{...sender,url:'http://chatgpt.com/'},{...sender,url:'https://chatgpt.com/c/other'}]) assert.equal(allowedReplySender(s,'fixture'),false);
 });
-function fixture({storage={},deny=false,settings={},active=true}={}) {
+function fixture({storage={},deny=false,settings={},active=true,sessionDeny=false,response=null}={}) {
   const posted=[],requests=[];let message,disconnect,closed=false;
   const api={runtime:{id:'fixture'},tabs:{get:async()=>({active,url:sender.url})},
-    storage:{session:{setAccessLevel:async()=>{},get:async k=>({[k]:storage[k]}),set:async value=>Object.assign(storage,value)}}};
+    storage:{session:{setAccessLevel:async()=>{if(sessionDeny)throw Error('session denied');},get:async k=>({[k]:storage[k]}),set:async value=>Object.assign(storage,value)}}};
   const worker=createSuggestedRepliesWorker({api,now:()=>100000,requireStorageIsolation:async()=>{if(deny)throw Error('storage');},
     getSettings:async()=>({openrouterApiKey:'fixture-key',openrouterModel:'deepseek/deepseek-v4.1-flash-1017',...settings}),
-    request:async(url,init)=>{requests.push({url,init});return new Response(JSON.stringify({choices:[{message:{content:JSON.stringify({replies})}}]}),{status:200});}});
+    request:async(url,init)=>{requests.push({url,init});if(response)return response(url,init);return new Response(JSON.stringify({choices:[{message:{content:JSON.stringify({replies})}}]}),{status:200});}});
   const port={name:REPLY_PORT,sender,onDisconnect:{addListener:fn=>disconnect=fn},onMessage:{addListener:fn=>message=fn},postMessage:m=>posted.push(m),disconnect(){if(closed)return;closed=true;disconnect?.();}};
   worker.connect(port);
   return {posted,requests,send:m=>message(m),close:()=>worker.invalidate()};
@@ -38,12 +39,12 @@ function fixture({storage={},deny=false,settings={},active=true}={}) {
 const generate={type:'generate',route:sender.url,id:'test-1',turns};
 async function enable(f) {
   await f.send({type:'prepare'});
-  await f.send({type:'approve',route:sender.url,model:'deepseek/deepseek-v4.1-flash-1017'});
+  await f.send({type:'approve',approved:true,route:sender.url,model:'deepseek/deepseek-v4.1-flash-1017'});
 }
 test('generation requires explicit approval, uses fixed endpoint and never returns key',async()=>{
   const f=fixture();await f.send(generate);assert.equal(f.requests.length,0);
   await f.send({type:'prepare'});await f.send(generate);assert.equal(f.requests.length,0);
-  await f.send({type:'approve',route:sender.url,model:'deepseek/deepseek-v4.1-flash-1017'});
+  await f.send({type:'approve',approved:true,route:sender.url,model:'deepseek/deepseek-v4.1-flash-1017'});
   await f.send(generate);
   assert.equal(f.requests.length,1);
   assert.equal(f.requests[0].url,'https://openrouter.ai/api/v1/chat/completions');
@@ -63,4 +64,56 @@ test('persistent cooldown survives worker recreation and blocks unapproved/unsaf
 test('local storage denial fails closed without provider request',async()=>{
   const f=fixture({deny:true});await enable(f);await f.send(generate);
   assert.equal(f.requests.length,0);assert.equal(f.posted[0].code,'STORAGE_BLOCKED');f.close();
+});
+
+test('failed preparation never exposes an API credential configured as a model',async()=>{
+  const f=fixture({settings:{openrouterModel:'fixture-key'}});
+  await f.send({type:'prepare'});
+  assert.equal(f.posted.at(-1).code,'SETTINGS');
+  assert.doesNotMatch(JSON.stringify(f.posted),/fixture-key/);
+  await f.send({type:'approve',approved:true,route:sender.url,model:'fixture-key'});
+  await f.send(generate);assert.equal(f.requests.length,0);f.close();
+});
+test('approval must be affirmative and protected session storage is required',async()=>{
+  const f=fixture();await f.send({type:'prepare'});
+  await f.send({type:'approve',approved:false,route:sender.url,model:'deepseek/deepseek-v4.1-flash-1017'});
+  await f.send(generate);assert.equal(f.requests.length,0);f.close();
+  const h=fixture({sessionDeny:true});await enable(h);await h.send(generate);
+  assert.equal(h.requests.length,0);assert.equal(h.posted[0].code,'STORAGE_BLOCKED');h.close();
+});
+test('provider Retry-After persists across worker restart, with no automatic retry',async()=>{
+  const storage={};
+  const f=fixture({storage,response:async()=>new Response('',{status:429,headers:{'Retry-After':'120'}})});
+  await enable(f);await f.send(generate);
+  assert.equal(f.requests.length,1);assert.equal(f.posted.at(-1).retryMs,120000);f.close();
+  const g=fixture({storage});await enable(g);await g.send(generate);
+  assert.equal(g.requests.length,0);assert.equal(g.posted.at(-1).retryMs,120000);g.close();
+});
+test('disconnect aborts the provider and suppresses any stale result',async()=>{
+  let signal,started;
+  const ready=new Promise(r=>{started=r;});
+  const f=fixture({response:async(_url,init)=>{
+    signal=init.signal;started();
+    return new Promise((_,reject)=>signal.addEventListener('abort',()=>reject(Error('cancelled')),{once:true}));
+  }});
+  await enable(f);
+  const running=f.send(generate);await ready;f.close();await running;
+  assert.equal(signal.aborted,true);
+  assert.equal(f.posted.filter(m=>m.type==='result').length,0);
+});
+test('layout rejects composer, star, conversation and other blocked controls',()=>{
+  const rect=(left,top,right,bottom)=>({left,top,right,bottom});
+  const anchor=rect(200,400,700,500),star=rect(710,430,744,464),bounds=rect(0,0,1000,600);
+  const args={anchor,star,width:250,height:34,bounds,blockers:[anchor,star,rect(200,0,700,350)]};
+  const found=chooseReplyDockPosition(args);assert.ok(found);
+  assert.ok(found.bottom<=anchor.top||found.left>=anchor.right||found.right<=anchor.left);
+  assert.equal(chooseReplyDockPosition({...args,blockers:[bounds]}),null);
+  assert.equal(chooseReplyDockPosition({...args,clear:()=>false}),null);
+});
+test('cache identity requires both the original turn and exact visible slice',()=>{
+  const element={};
+  assert.equal(sameReplySnapshot({element,signature:'a'},{element,signature:'a'}),true);
+  assert.equal(sameReplySnapshot({element,signature:'a'},{element,signature:'b'}),false);
+  assert.equal(sameReplySnapshot({element,signature:'a'},{element:{},signature:'a'}),false);
+  assert.equal(sameReplySnapshot(null,{element,signature:'a'}),false);
 });

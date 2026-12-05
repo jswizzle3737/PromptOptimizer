@@ -46,7 +46,7 @@ export function validateSuggestedReplies(raw) {
 export function allowedReplySender(sender, extensionId) {
   try {
     const u = new URL(sender.url);
-    return sender.id === extensionId && sender.frameId === 0 && Number.isInteger(sender.tab?.id) &&
+    return Boolean(extensionId) && sender.id === extensionId && sender.frameId === 0 && Number.isInteger(sender.tab?.id) && sender.tab.id >= 0 &&
       u.protocol === 'https:' && REPLY_HOSTS.includes(u.hostname) && !u.port && !u.username && !u.password &&
       (!sender.tab.url || sender.tab.url === sender.url);
   } catch { return false; }

@@ -1,6 +1,8 @@
 import { allowedReplySender, validateReplyContext, validateSuggestedReplies, REPLY_PORT,
   REPLY_PROMPT, REPLY_COOLDOWN, REPLY_TIMEOUT, byteLength } from '../shared/suggested-replies.js';
 
+import { detectSecrets } from '../shared/secrets.js';
+
 const ENDPOINT = 'https://openrouter.ai/api/v1/chat/completions';
 const RATE_KEY = 'promptcraft_suggested_replies_next_at';
 
@@ -10,6 +12,7 @@ export function createSuggestedRepliesWorker({ requireStorageIsolation, getSetti
   const sessions = new Set();
   let reservations = Promise.resolve();
   let active = false;
+  let blockedUntil = 0;
 
   async function protect() {
     await requireStorageIsolation();
@@ -19,7 +22,7 @@ export function createSuggestedRepliesWorker({ requireStorageIsolation, getSetti
   function reserve() {
     const result = reservations.then(async () => {
       const stored = (await api.storage.session.get(RATE_KEY))[RATE_KEY];
-      const next = typeof stored === 'number' && Number.isFinite(stored) ? stored : 0;
+      const next = Math.max(blockedUntil, typeof stored === 'number' && Number.isFinite(stored) ? stored : 0);
       const wait = Math.max(0, next - now());
       if (wait) return wait;
       await api.storage.session.set({ [RATE_KEY]: now() + REPLY_COOLDOWN });
@@ -55,7 +58,7 @@ export function createSuggestedRepliesWorker({ requireStorageIsolation, getSetti
     if (!allowedReplySender(port.sender, api.runtime.id)) {
       port.disconnect(); return;
     }
-    let closed = false, prepared = false, consent = false, model = '', controller = null;
+    let closed = false, preparing = false, prepared = false, consent = false, model = '', controller = null;
     const close = () => {
       if (closed) return;
       closed = true; consent = false; controller?.abort(); sessions.delete(close);
@@ -67,22 +70,28 @@ export function createSuggestedRepliesWorker({ requireStorageIsolation, getSetti
     port.onMessage.addListener(async m => {
       if (closed) return;
       if (m?.type === 'cancel') { controller?.abort(); return; }
-      if (m?.type === 'prepare' && !prepared) {
-        prepared = true;
+      if (m?.type === 'prepare' && !preparing && !prepared) {
+        preparing = true;
         try {
           await protect();
-          if (closed || !(await current(port))) { close(); return; }
+          if (closed || !(await current(port)) || closed) { close(); return; }
           const settings = await getSettings();
+          if (closed) return;
           if (!settings.openrouterApiKey || settings.enableFloatingWidget === false) {
             post({ type: 'unavailable', code: 'NO_KEY' }); return;
           }
-          model = String(settings.openrouterModel || '').trim();
-          if (!/^[A-Za-z0-9_.:/-]{1,200}$/.test(model)) { post({type:'unavailable',code:'SETTINGS'}); return; }
+          const candidate = String(settings.openrouterModel || '').trim();
+          const key = String(settings.openrouterApiKey || '').trim();
+          if (!key || !/^[A-Za-z0-9_.:/-]{1,200}$/.test(candidate) || candidate.includes(key) || detectSecrets(candidate).length) {
+            post({type:'unavailable',code:'SETTINGS'}); return;
+          }
+          model = candidate; prepared = true;
           post({ type: 'ready', model });
         } catch { post({ type: 'unavailable', code: 'STORAGE_BLOCKED' }); }
+        finally { preparing = false; }
         return;
       }
-      if (m?.type === 'approve' && prepared && model && !consent && m.model === model && m.route === port.sender.url) {
+      if (m?.type === 'approve' && prepared && model && !consent && m.approved === true && m.model === model && m.route === port.sender.url) {
         consent = true; post({ type: 'enabled' }); return;
       }
       if (m?.type !== 'generate' || !consent || m.route !== port.sender.url ||
@@ -95,18 +104,28 @@ export function createSuggestedRepliesWorker({ requireStorageIsolation, getSetti
       const signal = controller.signal;
       active = true;
       const timer = setTimeout(() => controller?.abort(), REPLY_TIMEOUT);
+      // Recheck after every asynchronous tab lookup. Closing or cancelling
+      // while the lookup is pending must never allow a subsequent fetch.
+      async function stillCurrent() {
+        if (closed) return false;
+        if (signal.aborted) { finish('CANCELLED'); return false; }
+        if (!(await current(port))) { close(); return false; }
+        if (closed) return false;
+        if (signal.aborted) { finish('CANCELLED'); return false; }
+        return true;
+      }
       try {
         await protect();
-        if (closed || signal.aborted || !(await current(port))) return;
+        if (!(await stillCurrent())) return;
         const settings = await getSettings();
         const key = String(settings.openrouterApiKey || '').trim();
-        if (!key || settings.enableFloatingWidget === false || settings.openrouterModel !== model) {
+        if (!key || settings.enableFloatingWidget === false || String(settings.openrouterModel || '').trim() !== model) {
           finish('SETTINGS_CHANGED'); return;
         }
-        if (turns.some(t => t.text.includes(key))) { finish('UNSAFE_OR_EMPTY'); return; }
+        if (turns.map(t => t.text).join('\n').includes(key)) { finish('UNSAFE_OR_EMPTY'); return; }
         const wait = await reserve();
         if (wait) { finish('RATE_LIMIT',{retryMs:wait}); return; }
-        if (closed || signal.aborted || !(await current(port))) return;
+        if (!(await stillCurrent())) return;
         const response = await request(ENDPOINT, {
           method:'POST', redirect:'error', credentials:'omit', cache:'no-store', signal,
           headers:{'Authorization':'Bearer '+key, 'Content-Type':'application/json'},
@@ -115,14 +134,20 @@ export function createSuggestedRepliesWorker({ requireStorageIsolation, getSetti
             {role:'user',content:JSON.stringify({conversation:turns})}
           ]})
         });
-        if (signal.aborted || closed) return;
         if (response.status === 429) {
-          await api.storage.session.set({[RATE_KEY]:now()+60000});
-          finish('RATE_LIMIT',{retryMs:60000}); return;
+          const retry = response.headers.get('Retry-After');
+          const seconds = retry && Number(retry);
+          const dateDelay = retry ? Date.parse(retry) - now() : 0;
+          const retryMs = Math.max(60000, Math.min(300000, Number.isFinite(seconds) ? seconds * 1000 : (Number.isFinite(dateDelay) ? dateDelay : 0)));
+          // Keep the cooldown in memory too, even if persistence temporarily fails.
+          blockedUntil = Math.max(blockedUntil, now() + retryMs);
+          await api.storage.session.set({[RATE_KEY]:blockedUntil});
+          finish('RATE_LIMIT',{retryMs}); return;
         }
+        if (!(await stillCurrent())) return;
         if (!response.ok) { finish('PROVIDER_ERROR'); return; }
         const data = await boundedResponse(response);
-        if (closed || signal.aborted || !(await current(port))) return;
+        if (!(await stillCurrent())) return;
         const raw = data.choices?.[0]?.message?.content;
         const replies = validateSuggestedReplies(raw);
         if (!replies || replies.some(r => r.text.includes(key))) finish('EMPTY');

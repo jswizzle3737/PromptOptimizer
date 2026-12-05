@@ -71,7 +71,8 @@
     }
 
     .pc-suggested-replies { position: fixed; display: flex; align-items:center; gap:4px; z-index:2147483646; pointer-events:auto; max-width:calc(100vw - 16px); }
-    .pc-suggested-replies[hidden], .pc-sr-items[hidden] { display:none !important; }
+    .pc-suggested-replies[hidden], .pc-sr-items[hidden], .pc-sr-chip[hidden] { display:none !important; }
+    .pc-suggested-replies.is-vertical, .pc-suggested-replies.is-vertical .pc-sr-items { flex-direction:column; align-items:stretch; }
     .pc-sr-items { display:flex; gap:4px; }
     .pc-sr-chip { font:inherit; font-size:var(--text-xs); height:30px; max-width:112px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; padding:0 9px; color:var(--accent-fg); background:var(--bg-raised); border:1px solid var(--accent-border); border-radius:var(--radius-full); box-shadow:var(--shadow-2); cursor:pointer; }
     .pc-sr-chip:focus-visible { outline:2px solid var(--border-focus); outline-offset:2px; }
@@ -404,7 +405,7 @@
 
     const ds = await loadModules();
     let suggestedReplies = null;
-    if (builtInSite && window.top === window) {
+    if (builtInSite && window.top === window && ['chatgpt.com','chat.openai.com','gemini.google.com','claude.ai'].includes(location.hostname)) {
       try { suggestedReplies = await import(SHARED + 'suggested-replies-ui.js'); } catch { /* optional feature fails closed */ }
     }
     wire({ root, ds, suggestedReplies });
@@ -2600,8 +2601,13 @@
 
     const replies = suggestedReplies?.mountSuggestedReplies({
       root, readDraft: getElementValue,
-      insert: (target, text) => isEligibleField(target) && target.isConnected && !getElementValue(target).trim() &&
-        insertTextIntoElement(target,text) && textsMatchSemantically(getElementValue(target),text),
+      insert: (target, text) => {
+        if (isQuickBusy() || !siteAvailable || isModalOpen || currentTargetElement !== target ||
+            !isEligibleField(target) || !isVisibleElement(target) || getElementValue(target).trim()) return false;
+        target.focus({ preventScroll: true });
+        if (currentTargetElement !== target || !target.isConnected || getElementValue(target).trim()) return false;
+        return writeQuickText(target,text) && textsMatchSemantically(getElementValue(target),text);
+      },
       canUse: () => siteAvailable && widgetEnabled && !isModalOpen && !isQuickBusy(),
       notify: message => toast(message, 'neutral')
     });

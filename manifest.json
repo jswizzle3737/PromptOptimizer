@@ -82,12 +82,22 @@
         "shared/modes.js",
         "shared/intensity.js",
         "shared/pco-controls.js",
-        "shared/suggested-replies.js",
-        "shared/suggested-replies-ui.js",
         "assets/logo.png"
       ],
       "matches": [
         "<all_urls>"
+      ]
+    },
+    {
+      "resources": [
+        "shared/suggested-replies.js",
+        "shared/suggested-replies-ui.js"
+      ],
+      "matches": [
+        "https://chatgpt.com/*",
+        "https://chat.openai.com/*",
+        "https://gemini.google.com/*",
+        "https://claude.ai/*"
       ]
     }
   ],
