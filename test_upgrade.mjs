@@ -10,8 +10,20 @@ import { createHash } from 'node:crypto';
 const [oldArg,newArg]=process.argv.slice(2);
 assert.ok(oldArg&&newArg&&process.env.BROWSER_PATH,'Usage: BROWSER_PATH=... node test_upgrade.mjs OLD.zip NEW.zip');
 const oldZip=resolve(oldArg),newZip=resolve(newArg);
-const oldDigest='cfd88244c752fbf9bd5162431c06f712bcf59036490012a82db68de01dbb126e';
-assert.equal(createHash('sha256').update(await readFile(oldZip)).digest('hex'),oldDigest,'Published v1.7.2 baseline checksum');
+// A published baseline is identified by its immutable SHA-256, not its filename.
+const publishedBaselines = Object.freeze({
+  'cfd88244c752fbf9bd5162431c06f712bcf59036490012a82db68de01dbb126e': '1.7.2',
+  '78c3bed31482dc37dd89d709953c34d9f18aff7db311f8a1eeb1fd508f1c2072': '1.8.0'
+});
+const oldDigest=createHash('sha256').update(await readFile(oldZip)).digest('hex');
+assert.ok(Object.hasOwn(publishedBaselines,oldDigest),'Published upgrade baseline checksum not recognized');
+const oldVersion=publishedBaselines[oldDigest];
+const newVersion=JSON.parse(await readFile(new URL('./manifest.json',import.meta.url),'utf8')).version;
+const semver=/^\d+\.\d+\.\d+$/;
+assert.ok(semver.test(newVersion),'Candidate manifest version');
+const before=oldVersion.split('.').map(Number),after=newVersion.split('.').map(Number);
+const firstDifference=after.findIndex((part,i)=>part!==before[i]);
+assert.ok(firstDifference!==-1&&after[firstDifference]>before[firstDifference],'Candidate version must be newer than the published baseline');
 const tmp=await mkdtemp(join(tmpdir(),'promptoptimizer-upgrade-'));
 const extension=join(tmp,'extension'),profile=join(tmp,'profile');
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
@@ -96,7 +108,7 @@ const settings={preferredEngine:'offline',openrouterModel:'openrouter/free',open
 const history=[{id:'upgrade-history',original:'Synthetic original',optimized:'Synthetic optimized',engine:'offline',framework:'rtf',timestamp:1700000000000}];
 const library=[{id:'upgrade-library',title:'Synthetic saved prompt',prompt:'Synthetic library content',tags:[],createdAt:1700000000000,updatedAt:1700000000000}];
 try{
-  await unpack(oldZip,'1.7.2');
+  await unpack(oldZip,oldVersion);
   const id=await launch();
   const old=await evaluate(async fixture=>{
     const storage=await import(chrome.runtime.getURL('shared/storage.js'));
@@ -112,10 +124,10 @@ try{
     return {id:chrome.runtime.id,version:chrome.runtime.getManifest().version,
       settingsMatch:Object.entries(fixture.settings).every(([k,v])=>saved[k]===v),defaults,customized};
   },{settings,history,library});
-  assert.equal(old.id,id);assert.equal(old.version,'1.7.2');assert.ok(old.settingsMatch);
+  assert.equal(old.id,id);assert.equal(old.version,oldVersion);assert.ok(old.settingsMatch);
   assert.equal(old.defaults.length,5);
   await stop();
-  await unpack(newZip,'1.8.0');
+  await unpack(newZip,newVersion);
   await launch(id);
   const after=await evaluate(async fixture=>{
     const storage=await import(chrome.runtime.getURL('shared/storage.js'));
@@ -130,7 +142,7 @@ try{
       history:data.promptcraft_history,library:data.promptcraft_library};
   },{settings});
   assert.equal(after.id,id,'Stable unpacked extension identity');
-  assert.equal(after.version,'1.8.0');assert.ok(after.settingsMatch,'Settings and synthetic credential survived');
+  assert.equal(after.version,newVersion);assert.ok(after.settingsMatch,'Settings and synthetic credential survived');
   assert.equal(after.frameworks.length,6);
   assert.deepEqual(after.frameworks.slice(1,5),after.defaults.slice(1,5),'Untouched built-ins refreshed');
   assert.deepEqual(after.frameworks[0],{...after.defaults[0],template:old.customized[0].template});
@@ -138,7 +150,7 @@ try{
   assert.deepEqual(after.frameworks,after.second,'Idempotent framework migration');
   assert.deepEqual(after.frameworks,after.persisted,'Migrated frameworks persisted');
   assert.deepEqual(after.history,history);assert.deepEqual(after.library,library);
-  console.log('PASS: actual isolated Chromium v1.7.2 -> v1.8.0 unpacked restart: stable identity, preferences, synthetic credential, refreshed defaults, edited/custom frameworks, history, library, persisted migration.');
+  console.log(`PASS: actual isolated Chromium v${oldVersion} -> v${newVersion} unpacked restart: stable identity, preferences, synthetic credential, refreshed defaults, edited/custom frameworks, history, library, persisted migration.`);
 }finally{
   try{await stop();}finally{await rm(tmp,{recursive:true,force:true});}
 }

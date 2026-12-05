@@ -53,3 +53,21 @@ test('CI preserves validated artifact identity without a publication path', () =
   assert.doesNotMatch(ci, /(?:^  release:|gh\s+release|contents:\s*write|workflow_dispatch)/m);
   assert.ok(exists('release-tools/release-gate.mjs'));
 });
+
+
+test('patch release validates both pinned published upgrade baselines', () => {
+  const workflow = read('.github/workflows/ci.yml');
+  const upgrade = read('test_upgrade.mjs');
+  for (const [version, digest] of [
+    ['1.7.2', 'cfd88244c752fbf9bd5162431c06f712bcf59036490012a82db68de01dbb126e'],
+    ['1.8.0', '78c3bed31482dc37dd89d709953c34d9f18aff7db311f8a1eeb1fd508f1c2072']
+  ]) {
+    assert.ok(workflow.includes('/releases/download/v' + version + '/promptoptimizer-' + version + '.zip'));
+    assert.ok(workflow.includes(digest));
+    assert.ok(upgrade.includes(digest));
+    assert.ok(workflow.includes('node test_upgrade.mjs "$RUNNER_TEMP/promptoptimizer-' + version + '.zip" "dist/promptoptimizer-$version.zip"'));
+  }
+  assert.ok(upgrade.includes('Object.hasOwn(publishedBaselines,oldDigest)'));
+  assert.ok(upgrade.includes('Candidate version must be newer than the published baseline'));
+  assert.ok(upgrade.includes('assert.equal(after.version,newVersion)'));
+});
