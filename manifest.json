@@ -82,6 +82,8 @@
         "shared/modes.js",
         "shared/intensity.js",
         "shared/pco-controls.js",
+        "shared/suggested-replies.js",
+        "shared/suggested-replies-ui.js",
         "assets/logo.png"
       ],
       "matches": [

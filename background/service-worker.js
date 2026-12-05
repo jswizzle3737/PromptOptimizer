@@ -14,6 +14,7 @@ import { nanoBridge, readSavedEmailStyle } from './nano-bridge.js';
 import { GMAIL_ORIGIN, EMAIL_TASKS, EMAIL_STYLE_KEY, normalizeEmailStyle } from '../shared/email-draft.js';
 import { isEngine } from '../shared/engines.js';
 import { detectSecrets } from '../shared/secrets.js';
+import { createSuggestedRepliesWorker } from './suggested-replies.js';
 import {
   addHistoryEntry, removeHistoryEntry, clearHistory, saveSettings, getSettings, getSites, optimizationPatch, setPendingPrompt, SITES_KEY, migrateTheme
 } from '../shared/storage.js';
@@ -43,6 +44,7 @@ const ISOLATION_ERROR = 'PromptOptimizer is disabled because private storage cou
 async function requireStorageIsolation() {
   if (!(await storageIsolationReady)) throw new Error(ISOLATION_ERROR);
 }
+const suggestedReplies = createSuggestedRepliesWorker({ requireStorageIsolation, getSettings });
 const PUBLIC_SETTINGS = ['theme', 'preferredEngine', 'preferredFramework', 'variantCount',
   'includePageContext', 'enableFloatingWidget', 'quickRepairEnabled', 'modeId', 'preferredTarget', 'optimizationIntensity'];
 function publicSettings(value) {
@@ -69,6 +71,10 @@ async function readState(keys) {
 }
 chrome.storage.onChanged.addListener(async (changes, area) => {
   if (area !== 'local' || !(await storageIsolationReady)) return;
+  if (changes.promptcraft_settings) {
+    const {oldValue = {}, newValue = {}} = changes.promptcraft_settings;
+    if (['openrouterApiKey','openrouterModel','enableFloatingWidget'].some(key => oldValue[key] !== newValue[key])) suggestedReplies.invalidate();
+  }
   const relayed = {};
   for (const key of ['promptcraft_settings', 'promptcraft_frameworks', SITES_KEY]) {
     if (!changes[key]) continue;
@@ -398,6 +404,7 @@ async function runRequest(payload = {}, sender, io = {}) {
  * Posting { type: 'cancel' } or disconnecting aborts the request.
  */
 chrome.runtime.onConnect.addListener(port => {
+  if (port.name === 'suggested-replies-v1') { suggestedReplies.connect(port); return; }
   if (port.name !== 'optimize') return;
   const ctl = new AbortController();
   port.onDisconnect.addListener(() => ctl.abort());

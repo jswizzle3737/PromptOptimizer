@@ -70,6 +70,14 @@
       pointer-events: auto;
     }
 
+    .pc-suggested-replies { position: fixed; display: flex; align-items:center; gap:4px; z-index:2147483646; pointer-events:auto; max-width:calc(100vw - 16px); }
+    .pc-suggested-replies[hidden], .pc-sr-items[hidden] { display:none !important; }
+    .pc-sr-items { display:flex; gap:4px; }
+    .pc-sr-chip { font:inherit; font-size:var(--text-xs); height:30px; max-width:112px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; padding:0 9px; color:var(--accent-fg); background:var(--bg-raised); border:1px solid var(--accent-border); border-radius:var(--radius-full); box-shadow:var(--shadow-2); cursor:pointer; }
+    .pc-sr-chip:focus-visible { outline:2px solid var(--border-focus); outline-offset:2px; }
+    .pc-sr-chip[aria-pressed="true"] { background:var(--accent-soft); }
+    .pc-sr-status { position:absolute; clip-path:inset(50%); width:1px; height:1px; overflow:hidden; }
+
     .pc-star-btn {
       position: fixed;
       pointer-events: auto;
@@ -395,7 +403,11 @@
     shadow.appendChild(root);
 
     const ds = await loadModules();
-    wire({ root, ds });
+    let suggestedReplies = null;
+    if (builtInSite && window.top === window) {
+      try { suggestedReplies = await import(SHARED + 'suggested-replies-ui.js'); } catch { /* optional feature fails closed */ }
+    }
+    wire({ root, ds, suggestedReplies });
   }
 
   /* SPAs sometimes replace the whole body; put the host back if that happens. */
@@ -537,7 +549,7 @@
   /* Wiring                                                             */
   /* ------------------------------------------------------------------ */
 
-  function wire({ root, ds }) {
+  function wire({ root, ds, suggestedReplies }) {
     const $ = sel => root.querySelector(sel);
 
     const starBtn = $('#pc-star-btn');
@@ -2586,7 +2598,16 @@
     let positionRafId = 0;
     let lastStarRender = null;
 
+    const replies = suggestedReplies?.mountSuggestedReplies({
+      root, readDraft: getElementValue,
+      insert: (target, text) => isEligibleField(target) && target.isConnected && !getElementValue(target).trim() &&
+        insertTextIntoElement(target,text) && textsMatchSemantically(getElementValue(target),text),
+      canUse: () => siteAvailable && widgetEnabled && !isModalOpen && !isQuickBusy(),
+      notify: message => toast(message, 'neutral')
+    });
+
     function hideFloatingControls() {
+      replies?.hide();
       if (positionRafId) {
         cancelAnimationFrame(positionRafId);
         positionRafId = 0;
@@ -2756,6 +2777,7 @@
       const chosen = candidates.find(c => !rectOverlapsAny(c.left, c.top, starSize, controlRects)) ||
         { left: fallbackLeft, top: fallbackTop };
 
+      replies?.position(targetEl, visRect, {left:chosen.left,top:chosen.top,right:chosen.left+starSize,bottom:chosen.top+starSize}, controlRects);
       if (
         lastStarRender &&
         lastStarRender.target === targetEl &&
