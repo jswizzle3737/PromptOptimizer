@@ -9,7 +9,7 @@ const ADAPTERS = {
 };
 const intersects = (a,b) => a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top;
 const viewport = () => ({left:0,top:0,right:innerWidth,bottom:innerHeight});
-const visible = e => !!(e?.isConnected && e.getClientRects().length && typeof e.checkVisibility === 'function' && e.checkVisibility({checkOpacity:true,checkVisibilityCSS:true}));
+const visible = e => !!(e?.isConnected && !e.closest('[hidden],[aria-hidden="true"],inert,[inert]') && e.getClientRects().length && typeof e.checkVisibility === 'function' && e.checkVisibility({checkOpacity:true,checkVisibilityCSS:true}));
 const onScreen = e => visible(e) && intersects(e.getBoundingClientRect(),viewport());
 
 export function createReplyAdapter(hostname) {
@@ -47,6 +47,15 @@ export function createReplyAdapter(hostname) {
   };
 }
 
+// Sample both edges as well as the middle; a partially covered text range is
+// not eligible. Hit testing is conservative, not pixel-perfect occlusion proof.
+function visibleRangeSamples(parent,r) {
+  const dx=Math.min(1,r.width/4),dy=Math.min(1,r.height/4);
+  const xs=[r.left+dx,(r.left+r.right)/2,r.right-dx];
+  const ys=[r.top+dy,(r.top+r.bottom)/2,r.bottom-dy];
+  return xs.every(x=>ys.every(y=>parent.contains(document.elementFromPoint(x,y))));
+}
+
 // Read only complete, rendered text nodes in the viewport and clipping ancestors.
 // Never read innerText of an entire turn, which may include off-screen text.
 function visibleText(element, remaining) {
@@ -65,7 +74,7 @@ function visibleText(element, remaining) {
     const range=document.createRange(); range.selectNodeContents(node);
     const rects=[...range.getClientRects()];
     if (!rects.length || !rects.every(r=>r.width>0 && r.height>0 && r.left>=bounds.left && r.right<=bounds.right &&
-      r.top>=bounds.top && r.bottom<=bounds.bottom && p.contains(document.elementFromPoint((r.left+r.right)/2,(r.top+r.bottom)/2)))) continue;
+      r.top>=bounds.top && r.bottom<=bounds.bottom && visibleRangeSamples(p,r)))) continue;
     const text=node.data.replace(/\s+/g,' ').trim();
     if (!text || byteLength(value+(value?' ':'')+text)>remaining) continue;
     value+=(value?' ':'')+text;
@@ -149,8 +158,11 @@ export function insertEmptyReplyText(target, text, {readDraft, eligible, matches
   } catch { return false; }
 }
 
-export function mountSuggestedReplies({root,readDraft,insert,canUse,notify}) {
-  const adapter=createReplyAdapter(location.hostname);
+export function mountSuggestedReplies({root,readDraft,insert,canUse,notify}, {
+  adapter=createReplyAdapter(location.hostname),
+  connect=()=>chrome.runtime.connect({name:REPLY_PORT}),
+  approve=message=>confirm(message)
+}={}) {
   if(!adapter)return null;
   const dock=document.createElement('div');dock.className='pc-suggested-replies';dock.hidden=true;
   dock.setAttribute('role','group');dock.setAttribute('aria-label','Suggested Replies');
@@ -160,22 +172,25 @@ export function mountSuggestedReplies({root,readDraft,insert,canUse,notify}) {
   items.className='pc-sr-items';items.setAttribute('role','group');items.setAttribute('aria-label','Suggested replies');
   status.className='pc-sr-status';status.setAttribute('role','status');status.setAttribute('aria-live','polite');
   const expand=document.createElement('button');expand.type='button';expand.className='pc-sr-chip';expand.textContent='3';
-  expand.hidden=true;expand.setAttribute('aria-label','Expand suggested replies');expand.setAttribute('aria-expanded','false');
+  items.id='pc-suggested-reply-items';
+  expand.hidden=true;expand.setAttribute('aria-label','Expand suggested replies');expand.setAttribute('aria-controls',items.id);expand.setAttribute('aria-expanded','false');
   dock.append(toggle,expand,items,status);root.append(dock);
   let port=null,enabled=false,route=location.href,geometry=null,threadAtConsent=null,composerAtConsent=null,
     timer=0,requestTimer=0,handshake=0,surfaceTimer=0,threadObserver=null,surfaceObserver=null,
-    state='idle',pending=null,cache=null,lastAttempt=null,stable=null,streaming=false,retryAt=0,collapsed=false;
+    state='idle',pending=null,cache=null,lastAttempt=null,stable=null,streaming=false,retryAt=0,collapsed=false,
+    renderedState=null,renderedBatch=null,renderedEnabled=false,threadTimer=0;
   const announce=text=>{status.textContent=text;toggle.title=(enabled?'Visible chat excerpts go to OpenRouter. ':'')+text;};
   const valid=()=>canUse()&&!document.hidden&&document.hasFocus()&&location.href===route&&geometry&&
     adapter.composer()===geometry.target&&geometry.target===composerAtConsent&&adapter.threadRoot()===threadAtConsent;
 
   function close(message='Suggested Replies off.') {
     const p=port;port=null;enabled=false;
-    for(const id of [timer,requestTimer,handshake,surfaceTimer])clearTimeout(id);
-    timer=requestTimer=handshake=surfaceTimer=0;
+    for(const id of [timer,requestTimer,handshake,surfaceTimer,threadTimer])clearTimeout(id);
+    timer=requestTimer=handshake=surfaceTimer=threadTimer=0;
     threadObserver?.disconnect();surfaceObserver?.disconnect();threadObserver=surfaceObserver=null;
     pending=null;cache=null;stable=null;lastAttempt=null;streaming=false;threadAtConsent=composerAtConsent=null;
-    state='idle';collapsed=false;retryAt=0;items.replaceChildren();
+    state='idle';collapsed=false;retryAt=0;
+    renderedState=null;renderedBatch=null;renderedEnabled=false;items.replaceChildren();
     toggle.textContent='Replies';toggle.setAttribute('aria-pressed','false');toggle.setAttribute('aria-label','Enable Suggested Replies');
     announce(message);try{p?.disconnect();}catch{}place();
   }
@@ -189,11 +204,15 @@ export function mountSuggestedReplies({root,readDraft,insert,canUse,notify}) {
     if(pending){pending=null;try{port?.postMessage({type:'cancel'});}catch{}}
   }
   function render() {
+    const batch=cache;
+    if(renderedEnabled===enabled && renderedState===state && renderedBatch===batch){place();return;}
+    const focus=items.getRootNode().activeElement;
+    const hadItemFocus=items.contains(focus);
+    renderedEnabled=enabled;renderedState=state;renderedBatch=batch;
     items.replaceChildren();
     if(enabled&&state==='loading')for(let i=0;i<3;i++)items.append(button('…',()=>{},true));
-    const batch=cache;
     if(enabled&&state==='ready'&&batch)for(const reply of batch.replies)items.append(button(reply.text,()=>{
-      if(!valid()||dock.hidden||adapter.streaming()||cache!==batch||state!=='ready')return;
+      if(!valid()||dock.hidden||items.hidden||adapter.streaming()||cache!==batch||state!=='ready')return;
       if(!sameReplySnapshot(batch,visibleReplySnapshot(adapter))){state='empty';render();announce('Context changed. Retry.');return;}
       const target=adapter.composer();
       if(target!==geometry.target||!isEmptyReplyComposer(target,readDraft)){
@@ -207,10 +226,13 @@ export function mountSuggestedReplies({root,readDraft,insert,canUse,notify}) {
       cancel();state='idle';lastAttempt=null;cache=null;render();consider();
     }));
     place();
+    if(hadItemFocus&&!dock.hidden)toggle.focus({preventScroll:true});
   }
   function place() {
     if(!geometry||!canUse()||document.hidden||adapter.composer()!==geometry.target){dock.hidden=true;return;}
     const {anchor,star,controls}=geometry;
+    const focused=items.getRootNode().activeElement;
+    const hadItemFocus=items.contains(focused);
     const blockers=[anchor,star,...controls,...adapter.turns().filter(t=>onScreen(t.element)).map(t=>t.element.getBoundingClientRect())];
     dock.hidden=false;dock.style.visibility='hidden';
     const clear=r=>[[r.left+2,r.top+2],[r.right-2,r.top+2],[(r.left+r.right)/2,(r.top+r.bottom)/2],
@@ -222,7 +244,11 @@ export function mountSuggestedReplies({root,readDraft,insert,canUse,notify}) {
       expand.hidden=!(enabled&&items.hidden&&items.childElementCount);
       expand.setAttribute('aria-expanded',String(!items.hidden));
       const r=chooseReplyDockPosition({anchor,star,width:dock.offsetWidth,height:dock.offsetHeight,bounds:viewport(),blockers,clear});
-      if(r){dock.style.left=r.left+'px';dock.style.top=r.top+'px';dock.style.visibility='visible';return;}
+      if(r){
+        dock.style.left=r.left+'px';dock.style.top=r.top+'px';dock.style.visibility='visible';
+        if(hadItemFocus&&items.hidden&&!expand.hidden)expand.focus({preventScroll:true});
+        return;
+      }
     }
     dock.hidden=true;dock.style.visibility='visible';
   }
@@ -267,7 +293,10 @@ export function mountSuggestedReplies({root,readDraft,insert,canUse,notify}) {
     if(enabled&&adapter.streaming()!==streaming)consider();
   }
   function observe() {
-    threadObserver=new MutationObserver(records=>{if(adapter.relevant(records))consider();});
+    threadObserver=new MutationObserver(records=>{
+      if(!adapter.relevant(records)||threadTimer)return;
+      threadTimer=setTimeout(()=>{threadTimer=0;consider();},100);
+    });
     threadObserver.observe(threadAtConsent,{childList:true,subtree:true,characterData:true,attributes:true,attributeFilter:['hidden','aria-hidden','aria-busy']});
     // A stop control can be outside the conversation root. Watch only
     // structure/indicator attributes there; no text extraction in this watcher.
@@ -283,7 +312,7 @@ export function mountSuggestedReplies({root,readDraft,insert,canUse,notify}) {
     if(!geometry||!canUse()||document.hidden||!document.hasFocus()||adapter.composer()!==geometry.target)return;
     const thread=adapter.threadRoot();if(!thread)return;
     route=location.href;threadAtConsent=thread;composerAtConsent=geometry.target;
-    let p;try{p=chrome.runtime.connect({name:REPLY_PORT});}catch{close('Extension unavailable.');return;}
+    let p;try{p=connect();}catch{close('Extension unavailable.');return;}
     port=p;toggle.textContent='Connecting…';announce('Checking OpenRouter settings…');
     handshake=setTimeout(()=>close('Connection timed out.'),10000);
     p.onDisconnect.addListener(()=>{if(port===p)close('Connection closed. Enable again.');});
@@ -293,7 +322,7 @@ export function mountSuggestedReplies({root,readDraft,insert,canUse,notify}) {
       if(m.type==='unavailable'){close(m.code==='NO_KEY'?'Configure OpenRouter in extension Settings.':'Suggested Replies unavailable.');notify(status.textContent);return;}
       if(m.type==='ready'){
         clearTimeout(handshake);
-        if(!confirm('Suggested Replies sends up to six visible conversation turns (4,000 bytes) to OpenRouter and its model provider using '+m.model+'. API charges may apply. Enable for this conversation?')){close();return;}
+        if(!approve('Suggested Replies sends up to six visible conversation turns (4,000 bytes) to OpenRouter and its model provider using '+m.model+'. API charges may apply. Enable for this conversation?')){close();return;}
         if(!valid()){close();return;}
         handshake=setTimeout(()=>close('Connection timed out.'),10000);
         try{p.postMessage({type:'approve',model:m.model,route,approved:true});}catch{close('Connection unavailable.');}
@@ -317,10 +346,16 @@ export function mountSuggestedReplies({root,readDraft,insert,canUse,notify}) {
     });
     try{p.postMessage({type:'prepare'});}catch{close('Connection unavailable.');}
   });
-  expand.addEventListener('click',e=>{if(e.isTrusted){collapsed=false;place();}});
+  expand.addEventListener('click',e=>{
+    if(!e.isTrusted)return;
+    collapsed=false;place();
+    if(!dock.hidden&&!items.hidden){items.querySelector('button:not(:disabled)')?.focus({preventScroll:true});}
+    else announce('Not enough unobstructed space. Resize the window or scroll to clear space.');
+  });
   dock.addEventListener('keydown',e=>{if(e.key==='Escape'){collapsed=true;place();toggle.focus();}});
   document.addEventListener('visibilitychange',()=>{if(document.hidden&&port)close('Tab inactive. Enable again.');});
   window.addEventListener('pagehide',()=>close());
+  window.addEventListener('blur',()=>{if(enabled)close('Window inactive. Enable again.');});
   window.addEventListener('popstate',syncSurface);window.addEventListener('hashchange',syncSurface);
   return {
     position(target,anchor,star,controls){
@@ -330,7 +365,7 @@ export function mountSuggestedReplies({root,readDraft,insert,canUse,notify}) {
       if(!enabled)return;
       if(adapter.streaming()!==streaming){consider();return;}
       // Reposition on scrolling without producing a new generation.
-      if(pending&&!sameReplySnapshot(pending,visibleReplySnapshot(adapter))){
+      if(pending&&(dock.hidden||!sameReplySnapshot(pending,visibleReplySnapshot(adapter)))){
         cancel();state='empty';render();announce('Visible context changed. Retry.');return;
       }
       if(cache){

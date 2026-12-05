@@ -3190,6 +3190,122 @@ async function runTests() {
       }
       console.log('✓ Suggested Replies ChatGPT/Gemini/Claude synthetic DOM: '+srFixture.result.value.checks.join('; '));
 
+      // Mounted lifecycle fixture: actual UI, trusted mouse/keyboard events,
+      // real MutationObservers and mock port. No real provider request.
+      await pageClient.send('Page.bringToFront');
+      const lifecycleSetup=await evalInIsolated(`(async()=>{
+        const sr=await import(chrome.runtime.getURL('shared/suggested-replies-ui.js'));
+        const app=document.getElementById('promptcraft-root-host');
+        const hidden=[...document.body.children].map(e=>[e,e.style.display]);
+        const css=app.shadowRoot.querySelector('style').textContent;
+        hidden.forEach(([e])=>e.style.display='none');
+        const box=document.createElement('div');
+        box.style.cssText='position:fixed;inset:0;z-index:1000;background:white;color:black;font:16px sans-serif';
+        document.body.append(box);
+        const thread=document.createElement('main');
+        thread.style.cssText='position:absolute;left:20px;top:20px;width:300px;height:100px;overflow:hidden';
+        const user=document.createElement('div'),answer=document.createElement('div');
+        user.dataset.messageAuthorRole='user';answer.dataset.messageAuthorRole='assistant';
+        user.textContent='Synthetic release request.';answer.textContent='Synthetic release answer.';
+        thread.append(user,answer);box.append(thread);
+        const editor=document.createElement('textarea');editor.id='prompt-textarea';
+        editor.style.cssText='position:absolute;left:30px;top:300px;width:360px;height:60px';
+        box.append(editor);
+        const overlay=document.createElement('div');box.append(overlay);
+        const shadow=overlay.attachShadow({mode:'open'});
+        const style=document.createElement('style');
+        style.textContent=css+'\\n:host{--text-xs:12px;--accent-fg:#222;--bg-raised:#fff;--accent-border:#444;--radius-full:18px;--border-focus:#2255bb}.pc-suggested-replies{z-index:5000}';
+        const root=document.createElement('div');shadow.append(style,root);
+        const messages=[],notifications=[];
+        const candidates=[{intent:'advance',text:'Prepare the release checklist.'},{intent:'verify',text:'Which checks remain unverified?'},{intent:'alternative',text:'Explore a smaller pilot.'}];
+        let handler,onDisconnect,closed=false,consent=false,submits=0,available=true;
+        const p={onMessage:{addListener(fn){handler=fn;}},onDisconnect:{addListener(fn){onDisconnect=fn;}},
+          postMessage(m){messages.push(m);if(m.type==='prepare')queueMicrotask(()=>handler({type:'ready',model:'synthetic/model'}));
+            if(m.type==='approve')queueMicrotask(()=>handler({type:'enabled'}));},
+          disconnect(){if(closed)return;closed=true;onDisconnect?.();}};
+        const adapter=sr.createReplyAdapter('chatgpt.com');
+        const mount=sr.mountSuggestedReplies({root,readDraft:e=>e.value,canUse:()=>available,notify:m=>notifications.push(m),
+          insert:(target,text)=>sr.insertEmptyReplyText(target,text,{readDraft:e=>e.value,eligible:e=>adapter.composer()===e,matches:(a,b)=>a===b})},
+          {adapter,connect:()=>p,approve:()=>consent});
+        editor.addEventListener('keydown',e=>{if(e.key==='Enter')submits++;});
+        const rect=(left,top,right,bottom)=>({left,top,right,bottom});
+        const place=()=>mount.position(editor,rect(30,300,390,360),rect(400,315,434,349),[]);
+        place();
+        globalThis.__srLife={
+          box,root,thread,answer,editor,messages,notifications,candidates,mount,place,
+          approve:()=>{consent=true;closed=false;},
+          deliver(){const m=messages.filter(x=>x.type==='generate').at(-1);handler({type:'result',id:m.id,code:'OK',replies:candidates});},
+          state(){const dock=root.querySelector('.pc-suggested-replies'),items=dock.querySelector('.pc-sr-items');
+            return {enabled:dock.querySelector('button').getAttribute('aria-pressed'),hidden:dock.hidden,
+              replies:[...items.querySelectorAll('button')].map(b=>b.textContent),collapsed:items.hidden,
+              focus:shadow.activeElement?.textContent,itemsBusy:items.hidden,
+              generated:messages.filter(m=>m.type==='generate').length,cancelled:messages.filter(m=>m.type==='cancel').length,
+              closed,submits,draft:editor.value,notifications:[...notifications]};},
+          point(selector){const b=root.querySelector(selector),r=b?.getBoundingClientRect();
+            return b&&!b.hidden&&r.width&&r.height?{x:r.left+r.width/2,y:r.top+r.height/2}:null;},
+          cleanup(){available=false;mount.hide();box.remove();hidden.forEach(([e,d])=>e.style.display=d);delete globalThis.__srLife;}
+        };
+        return __srLife.state();
+      })()`,true);
+      if(lifecycleSetup.exceptionDetails||lifecycleSetup.result.value?.hidden)throw Error('Suggested Replies mounted fixture setup failed: '+JSON.stringify(lifecycleSetup));
+      const srEval=async expression=>{
+        const r=await evalInIsolated(expression,true);
+        if(r.exceptionDetails)throw Error('Suggested Replies lifecycle: '+JSON.stringify(r.exceptionDetails));
+        return r.result.value;
+      };
+      const srState=()=>srEval('__srLife.state()');
+      const srWait=async(predicate,label)=>{
+        for(let i=0;i<65;i++){const v=await srState();if(predicate(v))return v;await sleep(80);}
+        throw Error('Suggested Replies lifecycle '+label+': '+JSON.stringify(await srState()));
+      };
+      const srClick=async selector=>{
+        const point=await srEval('__srLife.point('+JSON.stringify(selector)+')');
+        if(!point)throw Error('Suggested Replies button not hit-testable: '+selector);
+        await pageClient.send('Input.dispatchMouseEvent',{...point,type:'mousePressed',button:'left',clickCount:1});
+        await pageClient.send('Input.dispatchMouseEvent',{...point,type:'mouseReleased',button:'left',clickCount:1});
+      };
+      const srToggle='.pc-suggested-replies > button:first-child',srExpand='.pc-suggested-replies > button:nth-child(2)',srFirst='.pc-sr-items > button:first-child';
+      try{
+        if((await srState()).generated!==0)throw Error('Generated before opt-in');
+        await srClick(srToggle);
+        await srWait(v=>v.closed&&v.enabled==='false','declined consent');
+        if((await srState()).generated!==0)throw Error('Declined consent generated');
+        await srEval('__srLife.approve()');
+        await srClick(srToggle);
+        await srWait(v=>v.generated===1&&v.enabled==='true','generation after consent');
+        await srEval('__srLife.deliver()');
+        await srWait(v=>v.replies.length===3&&v.replies[0]==="Prepare the release checklist.",'three replies');
+        // Focus a chip, then induce an unchanged mutation; the focused button
+        // must survive rather than being replaced by an equivalent new node.
+        await srEval('(__srLife.root.querySelector(".pc-sr-items > button").focus(),__srLife.answer.append(document.createTextNode("")),true)');
+        await sleep(300);
+        if((await srState()).focus!=='Prepare the release checklist.')throw Error('Keyboard focus lost on unchanged render');
+        await pageClient.send('Input.dispatchKeyEvent',{type:'keyDown',key:'Escape',code:'Escape',windowsVirtualKeyCode:27});
+        await pageClient.send('Input.dispatchKeyEvent',{type:'keyUp',key:'Escape',code:'Escape',windowsVirtualKeyCode:27});
+        await srWait(v=>v.collapsed&&v.focus==='Replies · Cloud','Escape collapse and focus');
+        await srClick(srExpand);
+        await srWait(v=>!v.collapsed&&v.focus==='Prepare the release checklist.','keyboard expansion');
+        await srEval('(__srLife.editor.value="Existing draft",true)');
+        await srClick(srFirst);
+        if((await srState()).draft!=='Existing draft')throw Error('Existing draft was overwritten');
+        await srEval('(__srLife.editor.value="",true)');
+        await srClick(srFirst);
+        const inserted=await srState();
+        if(inserted.draft!=='Prepare the release checklist.'||inserted.submits!==0)throw Error('Reply was not inserted safely');
+        // Changing geometry alone must not create another request.
+        await srEval('(__srLife.place(),true)');await sleep(250);
+        if((await srState()).generated!==1)throw Error('Reposition regenerated replies');
+        await srEval('(__srLife.answer.textContent="Second synthetic answer.",true)');
+        await srWait(v=>v.generated===2,'regeneration on changed answer');
+        await srEval('(__srLife.mount.hide(),true)');
+        await srWait(v=>v.closed&&v.enabled==='false','disable disconnect');
+        await srEval('(__srLife.deliver(),true)');
+        const end=await srState();
+        if(end.replies.length||end.enabled!=='false'||end.submits)throw Error('Late result restored disabled suggestions');
+        console.log('✓ Suggested Replies mounted lifecycle: consent decline/approve, generation, focus retention, Escape/expand, existing draft, insertion-only, no geometry regeneration, changed response, disconnect and stale result');
+      } finally {await srEval('(__srLife.cleanup(),true)');}
+
+
       pageClient.close();
 
       // Scope: the same page under an unlisted hostname must get no injection.
