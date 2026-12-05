@@ -914,6 +914,10 @@ test('isRepairAcceptable permits small repairs and rejects empty, identical, or 
   const hundred = 'a'.repeat(100);
   assert.equal(isRepairAcceptable(hundred, 'a'.repeat(115)), true);
   assert.equal(isRepairAcceptable(hundred, 'a'.repeat(120)), false);
+  assert.equal(isRepairAcceptable('Do not deploy.', 'Do deploy.'), false);
+  assert.equal(isRepairAcceptable('Return 5 pages.', 'Return 6 pages.'), false);
+  assert.equal(isRepairAcceptable('Edit src/main.ts.', 'Edit src/mane.ts.'), false);
+  assert.equal(isRepairAcceptable('Wrte JSON.', 'Write JSON.'), true);
 });
 
 test('repairPrompt skips > 2000 chars, structured tokens, and offline; degrades safely; and rethrows cancel', async () => {
@@ -955,6 +959,13 @@ test('repairPrompt skips > 2000 chars, structured tokens, and offline; degrades 
   assert.equal(driftRejected.changed, false);
   assert.equal(driftRejected.skipped, 'drift_rejected');
   assert.equal(driftRejected.repaired, 'wrte a test');
+
+  // Small edits must not silently remove an explicit release restriction.
+  stubFetch(() => jsonResponse({ choices: [{ message: { content: 'Deploy now.' } }] }));
+  const removedRestriction = await repairPrompt('Do not deploy now.');
+  assert.equal(removedRestriction.changed, false);
+  assert.equal(removedRestriction.skipped, 'drift_rejected');
+  assert.equal(removedRestriction.repaired, 'Do not deploy now.');
 
   // Non-blocking error fallback
   stubFetch(() => jsonResponse({ error: { message: 'bad key' } }, 401));

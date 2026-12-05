@@ -43,7 +43,12 @@ export function isRepairAcceptable(original, repaired) {
   const rep = String(repaired ?? '').trim();
   if (!rep || rep === orig) return false;
   const maxDrift = Math.max(8, Math.round(orig.length * 0.15));
-  return Math.abs(rep.length - orig.length) <= maxDrift;
+  if (Math.abs(rep.length - orig.length) > maxDrift) return false;
+  // A short repair can still reverse a prohibition or change a quantity.
+  // For typo-only repair, reject detected marker changes rather than silently
+  // applying them to the composer. This is deliberately conservative.
+  const intent = reviewPromptIntent(orig, rep);
+  return !intent.limited && intent.missingCount === 0 && intent.addedCount === 0;
 }
 
 /** Frameworks used to build the offline variant trio. */

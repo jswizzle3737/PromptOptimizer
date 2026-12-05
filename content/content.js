@@ -2028,7 +2028,11 @@
             : (profile
               ? `Enhanced for ${profile.name}${engineLabel ? ` · ${engineLabel}` : ''}`
               : `Prompt enhanced${engineLabel ? ` · ${engineLabel}` : ''}`);
-          toast(data.historyWarning ? msg + '. ' + data.historyWarning : msg, data.degraded || data.historyWarning ? 'neutral' : 'success', {
+          const intent = ds?.scorer?.reviewPromptIntent?.(quickState.originalBackup ?? draftForEnhance, data.optimized);
+          const intentWarning = intent?.limited ? 'Intent scan partial; review before sending.'
+            : intent?.missingCount ? 'Potential omitted requirements; review before sending.' : '';
+          const notices = [msg, data.historyWarning, intentWarning].filter(Boolean).join('. ');
+          toast(notices, data.degraded || data.historyWarning || intentWarning ? 'neutral' : 'success', {
             actionLabel: 'Undo',
             duration: 6000,
             onAction: revertQuickDraft
@@ -2575,6 +2579,7 @@
     }
 
     let targetResizeObserver = null;
+    let targetLayoutObserver = null;
     let observedTarget = null;
     let observedAnchor = null;
     let positionRafId = 0;
@@ -2598,14 +2603,27 @@
       const nextAnchor = anchorEl && anchorEl.isConnected && anchorEl !== nextTarget ? anchorEl : null;
       if (nextTarget === observedTarget && nextAnchor === observedAnchor) return;
       targetResizeObserver?.disconnect();
+      targetLayoutObserver?.disconnect();
       observedTarget = nextTarget;
       observedAnchor = nextAnchor;
-      if (!observedTarget || typeof ResizeObserver !== 'function') return;
-      try {
-        targetResizeObserver ??= new ResizeObserver(reposition);
-        targetResizeObserver.observe(observedTarget);
-        if (observedAnchor) targetResizeObserver.observe(observedAnchor);
-      } catch {}
+      if (!observedTarget) return;
+      if (typeof ResizeObserver === 'function') {
+        try {
+          targetResizeObserver ??= new ResizeObserver(reposition);
+          targetResizeObserver.observe(observedTarget);
+          if (observedAnchor) targetResizeObserver.observe(observedAnchor);
+        } catch {}
+      }
+      // A margin, transform or class change can move the composer without
+      // changing its size or children (notably on Chrome 140). Observe only
+      // the active composer ancestry, rather than every page attribute.
+      if (typeof MutationObserver === 'function') {
+        targetLayoutObserver ??= new MutationObserver(reposition);
+        const options = { attributes: true, attributeFilter: ['style', 'class', 'hidden'] };
+        for (let node = observedTarget; node; node = getParentAcrossShadow(node)) {
+          if (node instanceof Element) targetLayoutObserver.observe(node, options);
+        }
+      }
     }
 
     function collectControlRects(scanRoot, visRect) {
@@ -2878,6 +2896,7 @@
         if (widgetEnabled) autoDetectAndPosition();
       } else {
         pageObserver.disconnect();
+        observeTarget(null, null);
         clearTimeout(scanTimer);
         scanTimer = 0;
         cancelQuickRun();
@@ -2987,6 +3006,7 @@
         } else {
           cancelQuickRun({ preserveRevert: false });
           resetQuickState();
+          observeTarget(null, null);
           hideFloatingControls();
         }
       }
