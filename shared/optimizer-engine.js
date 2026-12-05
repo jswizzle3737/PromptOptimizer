@@ -48,7 +48,7 @@ export function isRepairAcceptable(original, repaired) {
   // For typo-only repair, reject detected marker changes rather than silently
   // applying them to the composer. This is deliberately conservative.
   const intent = reviewPromptIntent(orig, rep);
-  return !intent.limited && intent.missingCount === 0 && intent.addedCount === 0;
+  return !intent.limited && intent.missingCount === 0 && intent.addedCount === 0 && intent.conflictCount === 0;
 }
 
 /** Frameworks used to build the offline variant trio. */
@@ -817,7 +817,8 @@ async function produceLLMResult({ engine, model = '', trimmed, task, timeoutMs, 
           const initialIntent = reviewPromptIntent(trimmed, optimizedText);
           const retryIntent = reviewPromptIntent(trimmed, retry.text);
           if (typeof retryScore.score === 'number' && retryScore.score > after.score &&
-              (initialIntent.limited || retryIntent.limited ? false : retryIntent.missingCount <= initialIntent.missingCount)) {
+              (initialIntent.limited || retryIntent.limited ? false : retryIntent.missingCount <= initialIntent.missingCount &&
+                retryIntent.conflictCount <= initialIntent.conflictCount)) {
             optimizedText = retry.text;
             truncated = retry.truncated;
             after = retryScore;

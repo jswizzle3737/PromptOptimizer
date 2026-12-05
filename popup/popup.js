@@ -567,12 +567,12 @@ document.addEventListener('DOMContentLoaded', async () => {
     }
     const intent = state.original && state.latest ? reviewPromptIntent(state.original, state.latest) : null;
     if (intent) {
-      el.qualityChip.textContent += intent.limited ? ' · Intent scan partial' : intent.missingCount ? ' · Review ' + intent.missingCount + ' potential omissions' : intent.checked ? ' · ' + intent.retained + '/' + intent.checked + ' markers retained' : ' · Intent not assessed';
+      el.qualityChip.textContent += intent.limited ? ' · Intent scan partial' : intent.conflictCount ? ' · Review ' + intent.conflictCount + ' potential conflicts' : intent.missingCount ? ' · Review ' + intent.missingCount + ' potential omissions' : intent.checked ? ' · ' + intent.retained + '/' + intent.checked + ' markers retained' : ' · Intent not assessed';
       bits.push(intentReviewSummary(intent));
     }
     el.qualityChip.title = bits.join(' · ');
     el.qualityChip.className = 'pc-badge pc-badge--mono ' +
-      (intent?.missingCount || intent?.limited ? 'pc-badge--warning' : after >= 80 ? 'pc-badge--success' : after >= 55 ? 'pc-badge--accent' : 'pc-badge--warning');
+      (intent?.missingCount || intent?.conflictCount || intent?.limited ? 'pc-badge--warning' : after >= 80 ? 'pc-badge--success' : after >= 55 ? 'pc-badge--accent' : 'pc-badge--warning');
     el.qualityChip.hidden = false;
   }
 

@@ -1258,12 +1258,12 @@
       }
       const intent = lastOriginal && latest ? ds?.scorer?.reviewPromptIntent(lastOriginal, latest) : null;
       if (intent) {
-        qualityChip.textContent += intent.limited ? ' · Intent scan partial' : intent.missingCount ? ' · Review ' + intent.missingCount + ' potential omissions' : intent.checked ? ' · ' + intent.retained + '/' + intent.checked + ' markers retained' : ' · Intent not assessed';
+        qualityChip.textContent += intent.limited ? ' · Intent scan partial' : intent.conflictCount ? ' · Review ' + intent.conflictCount + ' potential conflicts' : intent.missingCount ? ' · Review ' + intent.missingCount + ' potential omissions' : intent.checked ? ' · ' + intent.retained + '/' + intent.checked + ' markers retained' : ' · Intent not assessed';
         bits.push(ds.scorer.intentReviewSummary(intent));
       }
       qualityChip.title = bits.join(' · ');
       qualityChip.className = 'pc-badge pc-badge--mono ' +
-        (intent?.missingCount || intent?.limited ? 'pc-badge--warning' : after >= 80 ? 'pc-badge--success' : after >= 55 ? 'pc-badge--accent' : 'pc-badge--warning');
+        (intent?.missingCount || intent?.conflictCount || intent?.limited ? 'pc-badge--warning' : after >= 80 ? 'pc-badge--success' : after >= 55 ? 'pc-badge--accent' : 'pc-badge--warning');
       qualityChip.hidden = false;
     }
 
@@ -2030,7 +2030,8 @@
               : `Prompt enhanced${engineLabel ? ` · ${engineLabel}` : ''}`);
           const intent = ds?.scorer?.reviewPromptIntent?.(quickState.originalBackup ?? draftForEnhance, data.optimized);
           const intentWarning = intent?.limited ? 'Intent scan partial; review before sending.'
-            : intent?.missingCount ? 'Potential omitted requirements; review before sending.' : '';
+            : intent?.conflictCount ? 'Potential conflicting instructions; review before sending.'
+            : intent?.missingCount ? 'Potential omitted or changed requirements; review before sending.' : '';
           const notices = [msg, data.historyWarning, intentWarning].filter(Boolean).join('. ');
           toast(notices, data.degraded || data.historyWarning || intentWarning ? 'neutral' : 'success', {
             actionLabel: 'Undo',

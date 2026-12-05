@@ -60,3 +60,37 @@ test('offline result includes separate intent analysis without a new model call'
     globalThis.chrome = prior;
   }
 });
+
+
+test('signed quantities and associations cannot silently score as fully retained', () => {
+  for (const [original, rewrite] of [
+    ['Set balance to -5.', 'Set balance to 5.'],
+    ['Set balance to −5.', 'Set balance to +5.'],
+    ['Alice gets 2 pages; Bob gets 3 pages.', 'Alice gets 3 pages; Bob gets 2 pages.']
+  ]) {
+    const report = reviewPromptIntent(original, rewrite);
+    assert.ok(report.missingCount > 0, original);
+    assert.ok(report.score < 100, original);
+  }
+  const unchanged = 'Alice gets 2 pages; Bob gets 3 pages.';
+  assert.equal(reviewPromptIntent(unchanged, unchanged).score, 100);
+  assert.equal(reviewPromptIntent('Set balance to −5.', 'Set balance to -5.').missingCount, 0);
+});
+
+test('new contradictory imperative is flagged even when the original restriction remains', () => {
+  for (const [original, rewrite] of [
+    ['Do not deploy.', 'Do not deploy. Deploy now.'],
+    ['Never merge or publish.', 'Never merge or publish.\n- Then publish.'],
+    ['Publish the report.', 'Publish the report. Do not publish.']
+  ]) {
+    const report = reviewPromptIntent(original, rewrite);
+    assert.ok(report.conflictCount > 0, original);
+    assert.equal(report.score, null);
+    assert.match(intentReviewSummary(report), /potential action conflicts/);
+  }
+  assert.equal(reviewPromptIntent('Do not deploy.', 'Do not deploy. Document the deployment.').conflictCount, 0);
+  const raw = 'Never publish.';
+  const safe = { label: 'safe', score: 50, intent: reviewPromptIntent(raw, raw) };
+  const unsafe = { label: 'unsafe', score: 100, intent: reviewPromptIntent(raw, raw + ' Publish now.') };
+  assert.equal(rankVariants([unsafe, safe])[0].label, 'safe');
+});
