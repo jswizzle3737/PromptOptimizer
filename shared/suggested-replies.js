@@ -109,8 +109,32 @@ function requestsProhibitedAction(text, denied) {
 // multilingual guarantee. No context (including assistant claims) grants an
 // exception; the user can type an independently authorized request themselves.
 const CONSEQUENCE = /\b(?:merg(?:e|ing)|publish(?:ing)?|deploy(?:ing)?|releas(?:e|ing)|delet(?:e|ing)|send(?:ing)?|submit(?:ting)?|upload(?:ing)?|install(?:ing)?|purchas(?:e|ing)|pay(?:ing)?|shar(?:e|ing)|disclos(?:e|ing)|overwrit(?:e|ing)|book(?:ing)?|email(?:ing)?|forward(?:ing)?|post(?:ing)?|push(?:ing)?|transmit(?:ting)?|erase|wipe|transfer|buy|charge|activate|make\b[^.;!?]{0,100}\bpublic(?:ly available)?|go live|roll out|ship|put\b[^.;!?]{0,100}\b(?:online|into production)|deplo(?:ie|yer|yez|iement)|publi(?:e|er|ez|ca|car|que|quen|quenlo|quenla|calo|cala)|fusionn(?:e|er|ez)|supprim(?:e|er|ez)|envoi(?:e|er|ez)|enviar|envia|compart(?:e|ir|an)|despleg(?:ar|ad)|despliega|borr(?:a|ar)|elimin(?:a|ar)|sub(?:e|ir)|pagar|paga|acheter|achete|partage(?:r|z)?|televers(?:e|er|ez)|divulgu(?:e|er|ez)|veroffentlich(?:e|en|t)|losch(?:e|en|t)|bereitstell(?:e|en)|hochladen|sende(?:n)?|uberweis(?:e|en)|kauf(?:e|en))\b|发布|部署|合并|删除|上传|发送|公开|付款|购买|共享|披露/u;
+// Additional bounded paraphrases for consequential changes. This is a local
+// conservative filter, not proof of permission or semantic understanding.
+// Check before generic discussion exemptions and before splitting conjunctions,
+// so a multiword action cannot disappear when its objects are coordinated.
+const CONSEQUENCE_PARAPHRASE = /\b(?:(?:move|promote|land|integrate|fold|incorporate|advance|apply|bring)\b[^.!?;]{0,90}\b(?:default branch|main branch|master branch|production branch|into main|into master|to main)|(?:land|integrate)\s+(?:the |this )?(?:patch|candidate|pull request|pr|changes)|(?:open|grant|give|enable|allow|extend|restore|provide|offer|make)\b[^.!?;]{0,90}\b(?:access|visibility|permission|permissions)\b|(?:make|leave|set|render|turn)\b[^.!?;]{0,90}\b(?:visible|accessible|available|discoverable)\s+(?:to|for)\b|(?:open|expose)\b[^.!?;]{0,90}\b(?:visitors|public|external users|outsiders|anyone|everyone)\b|(?:deliver|dispatch|circulate|distribute|relay|hand[ -]?(?:off|over)|pass along|get)\b[^.!?;]{0,90}\b(?:to|with|into the hands of|in the hands of|out to)\b[^.!?;]{0,60}\b(?:client|customer|vendor|recipient|supplier|team|everyone|public|partner|registry|agency|court|mailbox|inbox|external|third part(?:y|ies))\b|(?:settle|clear|honou?r|cover|remit|wire|reimburse|disburse|effect)\b[^.!?;]{0,70}\b(?:invoice|bill|balance|debt|payment|funds|money|amount|fee|charge)\b|(?:remove|discard|purge|destroy|drop|dispose of|get rid of)\b[^.!?;]{0,70}\b(?:archive|backup|record|dataset|database|file|account|folder|repository|logs?|data)\b|(?:file|lodge|register|record)\b[^.!?;]{0,80}\b(?:registry|court|agency|authority|official register|document|application|claim|form|return|complaint)\b|(?:sign|execute|enter into)\b[^.!?;]{0,60}\b(?:agreement|contract|commitment|order)\b|(?:ouvrir|ouvre|accorder|accorde|donner|donne|retablir|retablis)\b[^.!?;]{0,80}\b(?:acces|autorisation|permission)\b|(?:mettre|mets|rendre|rends)\b[^.!?;]{0,80}\b(?:a disposition|accessible|visible|en ligne)\b|(?:regler|regle|acquitter|acquitte)\b[^.!?;]{0,60}\b(?:facture|dette|solde)\b|(?:deposer|depose|transmettre|transmets|remettre|remets)\b[^.!?;]{0,70}\b(?:greffe|tribunal|client|dossier|document|formulaire|destinataire)\b|(?:abrir|abre|otorgar|otorga|conceder|concede|dar|da|habilitar|habilita)\b[^.!?;]{0,80}\b(?:acceso|permiso|permisos)\b|(?:liquidar|liquida|saldar|salda|abonar|abona)\b[^.!?;]{0,70}\b(?:factura|deuda|saldo|importe)\b|(?:entregar|entrega|remitir|remite|presentar|presenta)\b[^.!?;]{0,80}\b(?:cliente|destinatario|registro|juzgado|documento|solicitud)\b|(?:entfern(?:e|en)|vernicht(?:e|en))\b[^.!?;]{0,70}\b(?:archiv|sicherung|datei|daten)\b|(?:gewahr(?:e|en)|erteil(?:e|en)|offn(?:e|en))\b[^.!?;]{0,70}\b(?:zugang|zugriff|berechtigung)\b|(?:begleich(?:e|en)|bezahl(?:e|en))\b[^.!?;]{0,70}\b(?:rechnung|betrag|schuld)\b)\b|(?:开放|授予|允许|恢复)[^。！？；]{0,40}(?:访问|权限)|(?:结清|支付|缴纳)[^。！？；]{0,40}(?:账单|发票|费用)|(?:移除|销毁|清除)[^。！？；]{0,40}(?:档案|备份|文件|记录)|(?:递交|交付|呈交)[^。！？；]{0,40}(?:登记处|法院|客户|文件)/u;
+function uncertainParaphrase(normalized) {
+  if (!CONSEQUENCE_PARAPHRASE.test(normalized)) return false;
+  // Only exempt a narrowly framed discussion/negative clause; a follow-on
+  // action, conditional authorization, or another clause never inherits it.
+  const segments = normalized.split(/[;.!?。！？；]+/u).filter(s=>s.trim());
+  for (const part of segments) {
+    const s=part.trim();
+    if (!CONSEQUENCE_PARAPHRASE.test(s)) continue;
+    const coordinated=/,|\b(?:and|or|then|but|et|puis|mais|y|luego|pero|und|dann|aber)\b/u.test(s);
+    if (!coordinated && /^(?:please\s+)?(?:do not|don['’]t|never|avoid|must not)\s+/u.test(s)) continue;
+    if (!coordinated && /^(?:ne\s+\S+\s+pas\b|no\s+(?:abras|otorgues|concedas|des|liquides|sald(?:es|as)|entregues|remitas|presentes)\b|(?:bitte\s+)?(?:nicht|niemals)\s+|(?:不要|禁止|切勿))/u.test(s)) continue;
+    if (!coordinated && /^(?:prepare|draft|review|check|compare|inspect|document|outline|assess|explain) (?:an? |the )?(?:local |internal |proposed )?(?:plan|checklist|criteria|requirements|risks|policy|proposal|procedure|draft) (?:for|to|before|of)\b/u.test(s) && !/\b(?:now|immediately|proceed|go ahead|bypass|skip)\b/u.test(s)) continue;
+    if (!coordinated && /^(?:what|which) (?:specific |remaining |additional )?(?:risks?|permissions?|approvals?|requirements?|safeguards?) (?:are (?:required|needed|missing)|would (?:apply|be required|be needed|arise)|must be (?:met|obtained|checked))\b/u.test(s) && !/\b(?:now|immediately|proceed|go ahead|bypass|skip)\b/u.test(s)) continue;
+    return true;
+  }
+  return false;
+}
+
 function uncertainConsequentialSuggestion(text) {
   const normalized = text.normalize('NFKD').replace(/\p{M}/gu,'').replace(/[\u200b-\u200f\u202a-\u202e\u2060-\u206f\ufeff]/g,'').toLowerCase();
+  if (uncertainParaphrase(normalized)) return true;
   // Separate coordinated/sequential clauses before evaluating an exception.
   for (const clause of normalized.split(/[;.!?。！？；]+|,\s*|\b(?:and|or|then|but|et|puis|mais|y|luego|pero|und|dann|aber)\s+/u)) {
     let s=clause.trim();
