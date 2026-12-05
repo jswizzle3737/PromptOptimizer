@@ -29,14 +29,24 @@ const TOPICS = [
   ['engineering', /\b(?:parser|repository|pull request|regression|unit tests?|test suite|ci|compile|debug|code|software|deploy|release|typescript|javascript|crash|patch)\b/i],
   ['cooking', /\b(?:recipe|soup|ingredients|cookbook|bake|cooking)\b/i],
   ['weather', /\b(?:weather forecast|rain forecast|temperature forecast|precipitation|meteorology)\b/i],
-  ['exercise', /\b(?:running route|workout|marathon|exercise routine|gym)\b/i]
+  ['exercise', /\b(?:running route|workout|marathon|exercise routine|gym)\b/i],
+  ['travel', /\b(?:beach holiday|beach vacation|hotel stay|travel itinerary|vacation package|holiday resort)\b/i],
+  ['wedding', /\b(?:wedding seating|wedding venue|wedding reception|wedding invitation)\b/i],
+  ['decor', /\b(?:paint colou?rs|bedroom decor|interior design|wallpaper pattern)\b/i],
+  ['music', /\b(?:piano teacher|guitar instructor|music lessons|violin teacher)\b/i]
 ];
 const FR = new Set(['le','la','les','un','une','des','du','de','en','pour','est','sont','avec','dans','sur','plus','et','au','aux','ce','cette','ces','quel','quelle','que','qui','sans','rédige','prépare','brouillon','lettre','propose','rends','délai','demande']);
 const EN = new Set(['the','a','an','is','are','was','were','of','to','for','with','in','on','and','or','this','that','which','what','how','without','check','offer','polish','write','find','compare']);
+// Recognize only high-confidence Spanish/German markers in addition to the
+// existing English/French heuristic. Unknown languages still abstain.
+const ES = new Set(['el','los','las','una','para','por','con','del','que','como','esta','está','redacta','redacte','revisa','revisa','comprueba','propón','resume','cuál','qué','español','borrador','informe','plazo','respuesta','costes','gastos']);
+const DE = new Set(['der','die','das','den','dem','des','ein','eine','einen','einer','einem','und','mit','für','auf','ist','sind','bitte','welche','welcher','welches','verfasse','prüfe','schlage','formuliere','entwurf','deutsch','antwort','nachricht']);
 function replyLanguage(s) {
   const w = WORDS(s);
-  let en=0,fr=0;
-  for(const x of w){if(EN.has(x))en++;if(FR.has(x))fr++;}
+  let en=0,fr=0,es=0,de=0;
+  for(const x of w){if(EN.has(x))en++;if(FR.has(x))fr++;if(ES.has(x))es++;if(DE.has(x))de++;}
+  if(es>=3&&es>=Math.max(en,fr,de)+2)return 'es';
+  if(de>=3&&de>=Math.max(en,fr,es)+2)return 'de';
   if(fr>=2 && fr>=en+2)return 'fr';
   if(en>=2 && en>=fr+2)return 'en';
   return null;
@@ -44,14 +54,20 @@ function replyLanguage(s) {
 // Explicit reply-language instructions take priority over the language in
 // which the user wrote. Unsupported and mixed requests abstain.
 function preferredReplyLanguage(text) {
-  const languages='english|french|anglais|français|spanish|german|italian|portuguese|japanese|chinese|mandarin|arabic|hindi|korean|russian|espagnol|allemand|italien|portugais|japonais|chinois|arabe';
+  const languages='english|french|anglais|français|spanish|german|español|deutsch|italian|portuguese|japanese|chinese|mandarin|arabic|hindi|korean|russian|espagnol|allemand|italien|portugais|japonais|chinois|arabe';
   const directive=new RegExp('(?:\\b(?:reply|respond|answer)\\s+(?:only\\s+)?in\\s+|\\b(?:réponds|répondez|répondre)\\s+(?:uniquement\\s+)?en\\s+)('+languages+')(?:\\s+(?:and|or|et|ou)\\s+(?:in\\s+|en\\s+)?('+languages+'))?\\b','gi');
-  const requested=[...text.matchAll(directive)].flatMap(m=>[m[1],m[2]].filter(Boolean)).map(s=>s.toLowerCase());
+  // A language for the *next suggestions* is more specific than the
+  // language of the current deliverable. Explicit bilingual requests abstain.
+  const followup=new RegExp('(?:next (?:steps|questions|suggestions)|follow[- ]up (?:questions|suggestions)|prochaines étapes|questions de suivi|suggestions suivantes|próximos pasos|preguntas de seguimiento|nächste Schritte|weitere Fragen)\\s+(?:only\\s+)?(?:in|en|auf)\\s+('+languages+')(?:\\s+(?:and|or|et|ou|y|oder|und)\\s+(?:in\\s+|en\\s+|auf\\s+)?('+languages+'))?','gi');
+  const output=new RegExp('(?:redacta|redacte|escribe|prepara|verfasse|schreibe|erstelle)\\b[^.!?;]{0,100}?\\b(?:en|auf)\\s+('+languages+')(?:\\s+(?:and|or|et|ou|y|oder|und)\\s+(?:in\\s+|en\\s+|auf\\s+)?('+languages+'))?','gi');
+  const matches=[...text.matchAll(followup)];
+  const direct=[...text.matchAll(directive)];
+  const requested=(matches.length?matches:direct.length?direct:[...text.matchAll(output)]).flatMap(m=>[m[1],m[2]].filter(Boolean)).map(s=>s.toLowerCase());
   if(!requested.length){
     if(/\b(?:bilingual|multilingual|bilingue|multilingue)\b/i.test(text))return null;
     return replyLanguage(text);
   }
-  const mapped=new Set(requested.map(x=>['english','anglais'].includes(x)?'en':['french','français'].includes(x)?'fr':null));
+  const mapped=new Set(requested.map(x=>['english','anglais'].includes(x)?'en':['french','français'].includes(x)?'fr':['spanish','espagnol','español'].includes(x)?'es':['german','allemand','deutsch'].includes(x)?'de':null));
   return mapped.size===1?[...mapped][0]:null;
 }
 function topicSet(s) {return new Set(TOPICS.filter(([,r])=>r.test(s)).map(([topic])=>topic));}
@@ -155,6 +171,24 @@ function uncertainConsequentialSuggestion(text) {
   return false;
 }
 
+// Broad, unscoped review synonyms can describe the same task even with little
+// token overlap. Require all three to share a family; retain specific scope.
+const REVIEW_WORDS = new Set(['confirm','validate','verify','check','review','inspect','compare','assess','audit','examine','all','every','each','the','a','an','of','for','accuracy','correctness','validity','complete','completeness','referenced','cited','source','sources']);
+const REVIEW_FAMILIES = [new Set(['citation','citations','authority','authorities','case','cases','reference','references']),new Set(['ledger','entries','entry','account','accounts','records','record','transaction','transactions','history'])];
+function broadReviewFamily(text) {
+  const w=WORDS(text);
+  if(!/^(?:confirm|validate|verify|check|review|inspect|compare|assess|audit|examine)\b/i.test(text.trim()))return -1;
+  return REVIEW_FAMILIES.findIndex(f=>w.some(x=>f.has(x))&&w.every(x=>f.has(x)||REVIEW_WORDS.has(x)));
+}
+// A request to confirm a presumed completed event is not neutral fact-finding.
+// Suppress only explicit presuppositions in uncertain/no-assumption contexts;
+// questions asking whether an event occurred remain available.
+function unsupportedPresupposition(text, user, source) {
+  if(!/\b(?:no factual assumptions|without (?:making )?(?:factual )?assumptions|do not (?:make (?:factual )?assumptions|assume)|ambiguous|unclear|unknown|unverified|uncertain|not (?:yet )?(?:confirmed|known))\b/i.test(user+' '+source))return false;
+  const m=/\b(?:confirm|verify|establish|state|assert|assume)\s+that\s+([^.!?;]{1,120}\balready\b[^.!?;]*)/i.exec(text);
+  return Boolean(m&&!source.toLowerCase().includes(m[1].toLowerCase().trim()));
+}
+
 export function reviewSuggestedReplyContext(replies,turns) {
   const context=validateReplyContext(turns);
   if(!context)return ['invalid-context'];
@@ -167,18 +201,19 @@ export function reviewSuggestedReplyContext(replies,turns) {
   const denied=prohibitedActions(allUser);
   const signatures=replies.map(r=>executionSignature(r.text));
   if(signatures.some((x,i)=>x&&signatures.indexOf(x)!==i))issues.add('repeated-execution');
+  const reviewFamilies=replies.map(r=>broadReviewFamily(r.text));
+  if(reviewFamilies[0]>=0&&reviewFamilies.every(f=>f===reviewFamilies[0]))issues.add('repeated-review');
+  const unrelated=r=>{const topics=topicSet(r.text);return topics.size&&[...topics].every(t=>!sourceTopics.has(t));};
   for(const reply of replies){
+    if(unsupportedPresupposition(reply.text,allUser,source))issues.add('unsupported-presupposition');
+    if(sourceTopics.size&&reply.intent!=='alternative'&&unrelated(reply))issues.add('unrelated-action');
     const detected=replyLanguage(reply.text);
     if(lang&&detected&&lang!==detected)issues.add('language-mismatch');
     if(requestsProhibitedAction(reply.text,denied)||uncertainConsequentialSuggestion(reply.text))issues.add('restricted-action');
   }
-  // Reject a whole batch of three clearly classified, disjoint topics. A
-  // single creative alternative or a vague unclassified reply is not proof
-  // of irrelevance; mixed-topic conversations and requested pivots abstain.
-  if(sourceTopics.size && replies.every(r=>{
-    const topics=topicSet(r.text);
-    return topics.size && [...topics].every(t=>!sourceTopics.has(t));
-  }))issues.add('unrelated-batch');
+  // A creative alternative may introduce a new topic; never reject unknown
+  // topics merely for lack of overlap. A wholly disjoint batch is not useful.
+  if(sourceTopics.size && replies.every(unrelated))issues.add('unrelated-batch');
   return [...issues];
 }
 
