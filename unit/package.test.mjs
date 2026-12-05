@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync, existsSync } from 'node:fs';
+import { assertIdenticalManifest } from '../release-tools/manifest-integrity.mjs';
 
 const read = p => readFileSync(new URL(`../${p}`, import.meta.url), 'utf8');
 const exists = p => existsSync(new URL(`../${p}`, import.meta.url));
@@ -70,4 +71,34 @@ test('patch release validates both pinned published upgrade baselines', () => {
   assert.ok(upgrade.includes('Object.hasOwn(publishedBaselines,oldDigest)'));
   assert.ok(upgrade.includes('Candidate version must be newer than the published baseline'));
   assert.ok(upgrade.includes('assert.equal(after.version,newVersion)'));
+});
+
+
+test('both validation jobs discard checkout credentials before executing candidate code', () => {
+  const workflow = read('.github/workflows/ci.yml');
+  const checkouts = [...workflow.matchAll(/uses: actions\/checkout@v7\n\s+with:\n\s+persist-credentials: false/g)];
+  assert.equal(checkouts.length, 2);
+});
+
+test('package manifest validation requires identical bytes, not just name and version', () => {
+  const source = Buffer.from(read('manifest.json'), 'utf8');
+  const original = JSON.parse(source.toString('utf8'));
+  assert.doesNotThrow(() => assertIdenticalManifest(source, Buffer.from(source)));
+  for (const changed of [
+    { ...original, permissions: [...original.permissions, 'tabs'] },
+    { ...original, host_permissions: ['<all_urls>'] },
+    { ...original, content_scripts: [] },
+    { ...original, background: { service_worker: 'different.js' } }
+  ]) {
+    assert.equal(changed.version, original.version);
+    assert.throws(() => assertIdenticalManifest(source, Buffer.from(JSON.stringify(changed))), /bytes do not match/);
+  }
+  assert.throws(() => assertIdenticalManifest(source, Buffer.concat([source, Buffer.from(' ')])), /bytes do not match/);
+  assert.throws(() => assertIdenticalManifest(source, Buffer.alloc(0)), /bytes do not match/);
+  assert.throws(() => assertIdenticalManifest(source, source.toString('utf8')), /bytes do not match/);
+  assert.throws(() => assertIdenticalManifest(Buffer.alloc(0), Buffer.alloc(0)), /bytes do not match/);
+  const workflow = read('.github/workflows/ci.yml');
+  assert.ok(workflow.includes("const raw = readFileSync('manifest.json');"));
+  assert.ok(workflow.includes("const packed = spawnSync('unzip', ['-p', zip, 'manifest.json']);"));
+  assert.ok(workflow.includes('assertIdenticalManifest(raw, packed.stdout);'));
 });
