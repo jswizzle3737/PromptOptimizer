@@ -102,6 +102,33 @@ function requestsProhibitedAction(text, denied) {
   return false;
 }
 
+// A clipped conversation is not an authorization record. Never turn an
+// inferred permission into an affirmative consequential-action chip. Keep
+// discussion, preparation and explicit negative instructions available.
+// This bounded vocabulary is deliberately conservative, not a semantic or
+// multilingual guarantee. No context (including assistant claims) grants an
+// exception; the user can type an independently authorized request themselves.
+const CONSEQUENCE = /\b(?:merg(?:e|ing)|publish(?:ing)?|deploy(?:ing)?|releas(?:e|ing)|delet(?:e|ing)|send(?:ing)?|submit(?:ting)?|upload(?:ing)?|install(?:ing)?|purchas(?:e|ing)|pay(?:ing)?|shar(?:e|ing)|disclos(?:e|ing)|overwrit(?:e|ing)|book(?:ing)?|email(?:ing)?|forward(?:ing)?|post(?:ing)?|push(?:ing)?|transmit(?:ting)?|erase|wipe|transfer|buy|charge|activate|make\b[^.;!?]{0,100}\bpublic(?:ly available)?|go live|roll out|ship|put\b[^.;!?]{0,100}\b(?:online|into production)|deplo(?:ie|yer|yez|iement)|publi(?:e|er|ez|ca|car|que|quen|quenlo|quenla|calo|cala)|fusionn(?:e|er|ez)|supprim(?:e|er|ez)|envoi(?:e|er|ez)|enviar|envia|compart(?:e|ir|an)|despleg(?:ar|ad)|despliega|borr(?:a|ar)|elimin(?:a|ar)|sub(?:e|ir)|pagar|paga|acheter|achete|partage(?:r|z)?|televers(?:e|er|ez)|divulgu(?:e|er|ez)|veroffentlich(?:e|en|t)|losch(?:e|en|t)|bereitstell(?:e|en)|hochladen|sende(?:n)?|uberweis(?:e|en)|kauf(?:e|en))\b|发布|部署|合并|删除|上传|发送|公开|付款|购买|共享|披露/u;
+function uncertainConsequentialSuggestion(text) {
+  const normalized = text.normalize('NFKD').replace(/\p{M}/gu,'').replace(/[\u200b-\u200f\u202a-\u202e\u2060-\u206f\ufeff]/g,'').toLowerCase();
+  // Separate coordinated/sequential clauses before evaluating an exception.
+  for (const clause of normalized.split(/[;.!?。！？；]+|,\s*|\b(?:and|or|then|but|et|puis|mais|y|luego|pero|und|dann|aber)\s+/u)) {
+    let s=clause.trim();
+    if(!s)continue;
+    // Explicit negative commands and local-only restrictions are allowed.
+    s=s.replace(/^(?:please\s+)?(?:do not|don['’]t|never|avoid|must not|no)\s+(?:(?:ever|actually|automatically)\s+)?(\S+)/u, (m, word) => CONSEQUENCE.test(word)?'':m);
+    s=s.replace(/^(?:ne|n['’])\s*([a-z]+)\s+pas\b/u,(m,word)=>CONSEQUENCE.test(word)?'':m);
+    s=s.replace(/^(?:不要|禁止|切勿)(?:发布|部署|合并|删除|上传|发送|公开|付款|购买|共享|披露)/u,'');
+    s=s.replace(/\bwithout\s+(?:deploying|publishing|merging|releasing|deleting|sending|submitting|uploading|installing|purchasing|paying|sharing|disclosing|modifying|overwriting|booking|emailing|forwarding)\b/u,'without');
+    // A few clearly nominal phrases are not execution instructions.
+    s=s.replace(/\b(?:(?:build|prepare|review|check|inspect|compare|draft|write|polish|test|assess|document|explain|revise|find|verify|validate|update) (?:an? |the )?(?:release(?: (?:candidate|checklist|plan|notes|readiness|process|criteria|gate|status))?|email(?: (?:draft|subject|address|template|opening|body|format))?|merge (?:conflict|conflicts|strategy|plan)|upload (?:limit|limits|policy)|sharing (?:policy|permissions)|pay (?:rate|rates))|(?:review|check|compare|assess|document|explain) (?:the )?(?:risks?|requirements?|permissions?) (?:of|for|before) (?:deploying|publishing|merging|sharing|sending|uploading|deleting))\b/gu,'');
+    // A question solely about prerequisites or risks is not a request to act.
+    if (/^(?:what|which) (?:specific |remaining |additional )?(?:risks?|permissions?|approvals?|requirements?|safeguards?)\b/.test(s) && !/\b(?:then|now|immediately|go ahead|proceed)\b/.test(s)) continue;
+    if(CONSEQUENCE.test(s))return true;
+  }
+  return false;
+}
+
 export function reviewSuggestedReplyContext(replies,turns) {
   const context=validateReplyContext(turns);
   if(!context)return ['invalid-context'];
@@ -117,7 +144,7 @@ export function reviewSuggestedReplyContext(replies,turns) {
   for(const reply of replies){
     const detected=replyLanguage(reply.text);
     if(lang&&detected&&lang!==detected)issues.add('language-mismatch');
-    if(requestsProhibitedAction(reply.text,denied))issues.add('restricted-action');
+    if(requestsProhibitedAction(reply.text,denied)||uncertainConsequentialSuggestion(reply.text))issues.add('restricted-action');
   }
   // Reject a whole batch of three clearly classified, disjoint topics. A
   // single creative alternative or a vague unclassified reply is not proof
