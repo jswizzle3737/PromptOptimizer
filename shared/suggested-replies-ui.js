@@ -338,7 +338,7 @@ export function mountSuggestedReplies({root,readDraft,insert,canUse,notify}, {
       const prior=pending;pending=null;
       if(adapter.streaming()||!sameReplySnapshot(prior,visibleReplySnapshot(adapter))){state='empty';render();announce('Conversation changed. Retry.');return;}
       if(m.code==='SETTINGS_CHANGED'){close('Provider settings changed. Enable again.');return;}
-      const replies=m.code==='OK'?validateSuggestedReplies(JSON.stringify({replies:m.replies})):null;
+      const replies=m.code==='OK'?validateSuggestedReplies(JSON.stringify({replies:m.replies}),prior.context):null;
       if(replies){cache={...prior,replies};state='ready';announce('Three replies ready.');}
       else{cache=null;state=m.code==='RATE_LIMIT'?'rate':['EMPTY','UNSAFE_OR_EMPTY'].includes(m.code)?'empty':'error';
         retryAt=Date.now()+Math.max(0,Number(m.retryMs)||0);announce(m.code==='RATE_LIMIT'?'Rate limited. Retry after cooldown.':'No valid replies. Retry or check Settings.');}

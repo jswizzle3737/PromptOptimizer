@@ -156,7 +156,7 @@ export function createSuggestedRepliesWorker({ requireStorageIsolation, getSetti
         const data = await boundedResponse(response);
         if (!(await stillCurrent())) return;
         const raw = data.choices?.[0]?.message?.content;
-        const replies = validateSuggestedReplies(raw);
+        const replies = validateSuggestedReplies(raw, turns);
         if (!replies || replies.some(r => containsConfiguredCredential(r.text,settings))) finish('EMPTY');
         else finish('OK',{replies});
       } catch {

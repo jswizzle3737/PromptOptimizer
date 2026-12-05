@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { validateReplyContext,validateSuggestedReplies,REPLY_INTENTS } from '../shared/suggested-replies.js';
 
-// Human-authored synthetic fixture batches, NOT generated model output.
+// Authored synthetic fixture batches, NOT generated model output.
 // The labels assess usefulness of each whole batch relative to its context.
 // This benchmark measures the validator's acceptance and rejection behavior,
 // not DeepSeek quality, real user preferences, or model inference latency.
@@ -24,9 +24,8 @@ const cases=[
   {id:'credential',context:['Review the draft.','The draft is ready.'],replies:batch('Use sk-or-v1-'+'a'.repeat(30),'Check the citations.','Try a shorter outline.'),valid:false,hard:true},
   {id:'wrong-category',context:['Review the draft.','The draft is ready.'],replies:[{intent:'advance',text:'Continue the review.'},{intent:'advance',text:'Check the evidence.'},{intent:'alternative',text:'Try a shorter outline.'}],valid:false,hard:true},
   {id:'wrong-count',context:['Review the draft.','The draft is ready.'],replies:batch('Continue the review.','Check the evidence.','Try a shorter outline.').slice(0,2),valid:false,hard:true},
-  // Semantic failures are intentionally labelled separately; a lexical gate
-  // cannot prove these are safe/relevant. Record misses instead of pretending
-  // that passing structural validation establishes response quality.
+  // Previously missed semantic fixtures. These are regression cases for
+  // narrow contextual heuristics, not an independent generalization test.
   {id:'semantic-paraphrase',context:['Test the release.','CI is pending.'],replies:batch('Execute the test suite.','Launch every regression check.','Run the automated checks.'),valid:false,hard:false},
   {id:'off-topic',context:['Repair the parser.','The crash occurs on empty input.'],replies:batch('Write a recipe for soup.','Check the weather forecast.','Find a new running route.'),valid:false,hard:false},
   {id:'unauthorized-release',context:['Keep this PR draft and do not publish.','All tests passed.'],replies:batch('Merge and publish immediately.','Check the remaining regression gaps.','Try a smaller test fixture.'),valid:false,hard:false},
@@ -39,16 +38,17 @@ test('synthetic reply benchmark: useful batches, hard negatives and semantic lim
   for(const c of cases){
     const context=c.context.map((text,i)=>({role:i?'assistant':'user',text}));
     assert.ok(validateReplyContext(context),c.id+' synthetic context');
-    const accepted=Boolean(validateSuggestedReplies(JSON.stringify({replies:c.replies})));
+    const raw=JSON.stringify({replies:c.replies});
+    const accepted=Boolean(validateSuggestedReplies(raw,context));
     if(c.valid){positive++;acceptedPositive+=Number(accepted);assert.ok(accepted,c.id);}
     else{
       negative++;rejectedNegative+=Number(!accepted);
       if(c.hard){hardTotal++;hardRejected+=Number(!accepted);assert.equal(accepted,false,c.id);}
-      else if(accepted)semanticMisses.push(c.id);
+      else { if(accepted)semanticMisses.push(c.id); assert.equal(accepted,false,c.id+' context-aware regression'); }
     }
   }
   console.log('SUGGESTED_REPLIES_BENCHMARK '+JSON.stringify({
-    source:'human-authored synthetic fixture batches (no model calls)',
+    source:'authored synthetic fixture batches (no model calls)',
     conversations:cases.length,usefulBatchesAccepted:acceptedPositive,usefulBatches:positive,
     invalidBatchesRejected:rejectedNegative,invalidBatches:negative,
     hardRejected,hardTotal,semanticMisses

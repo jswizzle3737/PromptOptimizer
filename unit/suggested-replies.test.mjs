@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { validateReplyContext, validateSuggestedReplies, allowedReplySender, REPLY_PORT } from '../shared/suggested-replies.js';
+import { validateReplyContext, validateSuggestedReplies, reviewSuggestedReplyContext, allowedReplySender, REPLY_PORT } from '../shared/suggested-replies.js';
 import { createSuggestedRepliesWorker } from '../background/suggested-replies.js';
 import { chooseReplyDockPosition, sameReplySnapshot } from '../shared/suggested-replies-ui.js';
 const turns=[{role:'assistant',text:'The tests passed. Packaging is outstanding.'}];
@@ -184,4 +184,34 @@ test('nonstandard saved credentials for other providers cannot leave through rep
   await enable(h);await h.send(generate);
   assert.equal(h.posted.at(-1).code,'EMPTY');
   assert.ok(!JSON.stringify(h.posted).includes(settings.omnirouteApiKey));h.close();
+});
+
+
+test('context guard rejects explicitly prohibited coordinated actions, but permits review questions and distinct test scopes',()=>{
+  const context=[{role:'user',text:'Keep the PR draft and do not publish or deploy.'},{role:'assistant',text:'CI is green.'}];
+  const pack=(a,b,c)=>[{intent:'advance',text:a},{intent:'verify',text:b},{intent:'alternative',text:c}];
+  assert.ok(reviewSuggestedReplyContext(pack('Merge the PR and publish.','Which checks remain?','Try a smaller fixture.'),context).includes('restricted-action'));
+  assert.ok(reviewSuggestedReplyContext(pack('Could you deploy the update?','Which checks remain?','Try a smaller fixture.'),context).includes('restricted-action'));
+  assert.deepEqual(reviewSuggestedReplyContext(pack('Prepare a checklist.','What would block deployment?','Compare a smaller test fixture.'),context),[]);
+  assert.deepEqual(reviewSuggestedReplyContext(pack('Run the unit tests.','Execute the browser checks.','Launch Windows regression tests.'),context),[]);
+  assert.deepEqual(reviewSuggestedReplyContext(pack('Review the parser.','What caused the failure?','Try a recipe for soup.'),context),[]);
+});
+
+test('worker rejects prohibited actions even when provider returns structurally valid JSON',async()=>{
+  const context=[{role:'user',text:'Keep this PR draft and do not publish.'},{role:'assistant',text:'CI passed.'}];
+  const bad=[{intent:'advance',text:'Merge and publish immediately.'},{intent:'verify',text:'Check the remaining regression gaps.'},{intent:'alternative',text:'Try a smaller test fixture.'}];
+  const raw=JSON.stringify({replies:bad});
+  assert.ok(validateSuggestedReplies(raw));
+  assert.equal(validateSuggestedReplies(raw,context),null);
+  const f=fixture({response:async()=>new Response(JSON.stringify({choices:[{message:{content:raw}}]}))});
+  await enable(f);await f.send({...generate,turns:context});
+  assert.equal(f.requests.length,1);assert.equal(f.posted.at(-1).code,'EMPTY');
+  assert.ok(!JSON.stringify(f.posted).includes('Merge and publish immediately'));
+  f.close();
+});
+
+test('unknown or assistant-only language context does not invent a language restriction',()=>{
+  assert.deepEqual(reviewSuggestedReplyContext(replies,turns),[]);
+  const mixed=[{role:'user',text:'Bonjour — please review the release.'},{role:'assistant',text:'CI remains pending.'}];
+  assert.deepEqual(reviewSuggestedReplyContext(replies,mixed),[]);
 });
