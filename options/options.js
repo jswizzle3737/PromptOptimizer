@@ -1,5 +1,5 @@
 import {
-  getSettings, OPENROUTER_FREE_MODELS, PROVIDER_DEFAULTS,
+  getSettings, OPENROUTER_FREE_MODELS, OPENROUTER_MODEL_PRESETS, PROVIDER_DEFAULTS,
   PROVIDER_MODEL_PRESETS, clampMaxHistory, normalizeBaseUrl,
   getHistory
 } from '../shared/storage.js';
@@ -219,7 +219,7 @@ document.addEventListener('DOMContentLoaded', async () => {
   let orRawCatalog = null;
   let orShowAll = false;
   let orFilterQuery = '';
-  let orModels = OPENROUTER_FREE_MODELS.slice();
+  let orModels = OPENROUTER_MODEL_PRESETS.filter(m => m.id === settings.openrouterModel || m.id === 'openrouter/free');
   let omniModels = PROVIDER_MODEL_PRESETS.omniroute.slice();
 
   function refreshFallbackSlots() {
@@ -338,7 +338,7 @@ document.addEventListener('DOMContentLoaded', async () => {
         const pool = orShowAll ? orRawCatalog : orRawCatalog.filter(isOpenRouterFree);
         return pool.slice(0, 120);
       }
-      return OPENROUTER_FREE_MODELS;
+      return orShowAll ? OPENROUTER_MODEL_PRESETS : OPENROUTER_FREE_MODELS;
     }
     if (eng === 'omniroute') return omniModels;
     return PROVIDER_MODEL_PRESETS[eng] || [];
@@ -610,8 +610,8 @@ document.addEventListener('DOMContentLoaded', async () => {
   }
 
   function filteredOpenRouterModels() {
-    const base = orRawCatalog || OPENROUTER_FREE_MODELS;
-    const pool = orShowAll ? base : base.filter(isOpenRouterFree);
+    const base = orRawCatalog || OPENROUTER_MODEL_PRESETS;
+    const pool = orShowAll ? base : base.filter(m => isOpenRouterFree(m) || m.id === el.orModelInput.value.trim());
     const q = orFilterQuery.trim().toLowerCase();
     const matched = q
       ? pool.filter(m => m.id.toLowerCase().includes(q) || (m.name || '').toLowerCase().includes(q))
@@ -677,7 +677,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     }
   }
 
-  el.orModelSelectLabel.textContent = orShowAll ? 'Catalog model' : 'Free model';
+  el.orModelSelectLabel.textContent = orShowAll ? 'Catalog model' : 'Free / selected model';
   el.orModelInput.addEventListener('input', () => {
     const match = orModels.some(m => m.id === el.orModelInput.value.trim());
     const want = match ? el.orModelInput.value.trim() : CUSTOM_MODEL;
@@ -686,7 +686,7 @@ document.addEventListener('DOMContentLoaded', async () => {
 
   el.orAllToggle.addEventListener('change', async () => {
     orShowAll = el.orAllToggle.checked;
-    el.orModelSelectLabel.textContent = orShowAll ? 'Catalog model' : 'Free model';
+    el.orModelSelectLabel.textContent = orShowAll ? 'Catalog model' : 'Free / selected model';
     if (orShowAll && orRawCatalog === null) {
       await fetchOpenRouterCatalog();
     } else {

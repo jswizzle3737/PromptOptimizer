@@ -1,0 +1,65 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { MODES, RESPONSE_STYLE, recommendMode, resolveMode, modeInstructions } from '../shared/modes.js';
+import { buildSystemPrompt, optimizePrompt } from '../shared/optimizer-engine.js';
+import { DEFAULT_FRAMEWORKS, generateOfflineOptimization, migrateFrameworks } from '../shared/frameworks.js';
+import { DEFAULT_SETTINGS, PROVIDER_DEFAULTS, OPENROUTER_MODEL_PRESETS, OPENROUTER_FREE_MODELS, migrateSettings } from '../shared/storage.js';
+import { installChromeStub } from './helpers.mjs';
+
+test('OpenRouter DeepSeek preset is explicit; no credential, provider or fallback activation', async () => {
+  assert.equal(PROVIDER_DEFAULTS.openrouter.model, 'deepseek/deepseek-v4.1-flash-1017');
+  assert.ok(OPENROUTER_MODEL_PRESETS.some(m => m.id === PROVIDER_DEFAULTS.openrouter.model));
+  assert.ok(!OPENROUTER_FREE_MODELS.some(m => m.id === PROVIDER_DEFAULTS.openrouter.model));
+  assert.equal(DEFAULT_SETTINGS.openrouterApiKey, '');
+  assert.equal(DEFAULT_SETTINGS.preferredEngine, 'nano');
+  assert.equal(DEFAULT_SETTINGS.allowCloudFallback, false);
+  const existing = await migrateSettings({ schemaVersion: 6, preferredEngine: 'openrouter', openrouterModel: 'openrouter/free', openrouterApiKey: 'fixture-only', modeId: 'coding' }, new Set());
+  assert.equal(existing.openrouterModel, 'openrouter/free');
+  assert.equal(existing.openrouterApiKey, 'fixture-only');
+  assert.equal(existing.modeId, 'coding');
+});
+
+test('all concrete modes are distinct and include scannable prose plus format precedence', () => {
+  const concrete = MODES.filter(m => m.id !== 'auto');
+  assert.equal(new Set(concrete.map(m => m.instructions)).size, concrete.length);
+  for (const m of concrete) {
+    const result = buildSystemPrompt('Rewrite this prompt.', { modeId: m.id });
+    assert.ok(result.includes(m.instructions), m.id);
+    assert.ok(result.includes(RESPONSE_STYLE), m.id);
+    assert.match(result, /Explicit user-requested formats/);
+    assert.match(result, /Never answer it/);
+  }
+  assert.equal(recommendMode('Research official court decisions with primary sources'), 'research');
+  assert.equal(recommendMode('Draft an email to a client'), 'writing');
+  assert.equal(recommendMode('Extract fields from the invoice as JSON'), 'extraction');
+  assert.equal(resolveMode('coding', 'Research official sources'), 'coding');
+});
+
+test('all offline templates preserve the raw prompt and share compact response guidance', () => {
+  for (const fw of DEFAULT_FRAMEWORKS) {
+    const draft = 'Return JSON only; do not deploy.';
+    const result = generateOfflineOptimization(draft, fw.id, DEFAULT_FRAMEWORKS, { modeId: 'extraction' });
+    assert.ok(result.includes(draft), fw.id);
+    assert.ok(result.includes(RESPONSE_STYLE), fw.id);
+    assert.ok(result.includes(modeInstructions('extraction')), fw.id);
+  }
+});
+
+test('migration never replaces edited or custom framework text', () => {
+  const custom = {...DEFAULT_FRAMEWORKS[0], tagline: 'My tagline', template: 'My template {{prompt}}', systemPrompt: 'My system prompt'};
+  const nonDefault = {...custom, id: 'custom', isDefault: false};
+  const migrated = migrateFrameworks([custom, nonDefault]);
+  assert.deepEqual(migrated.frameworks, [custom, nonDefault]);
+  assert.equal(migrated.changed, false);
+});
+
+test('auto mode reaches offline result and variants', async () => {
+  const prior = globalThis.chrome;
+  try {
+    installChromeStub({ promptcraft_settings: { schemaVersion: 6, preferredEngine: 'offline', modeId: 'auto' } });
+    const r = await optimizePrompt('Extract fields from the invoice as JSON', { variantCount: 3 });
+    assert.ok(r.optimized.includes(modeInstructions('extraction')));
+    assert.ok(r.variants.every(v => v.text.includes(modeInstructions('extraction'))));
+    assert.ok(r.techniques.some(c => c.label === 'Auto: Extraction'));
+  } finally { globalThis.chrome = prior; }
+});

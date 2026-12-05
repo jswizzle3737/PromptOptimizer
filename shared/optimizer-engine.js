@@ -7,7 +7,7 @@ export { DEFAULT_CLARIFY_QUESTIONS, parseQuestions, withAnswers } from './clarif
 import { getSettings, PROVIDER_DEFAULTS, normalizeBaseUrl } from './storage.js';
 import { DEFAULT_ENGINE } from './engines.js';
 import { getTargetProfile, buildExplanationChips, TARGET_PROFILES } from './target-profiles.js';
-import { modeInstructions, resolveMode, getMode } from './modes.js';
+import { modeInstructions, resolveMode, getMode, RESPONSE_STYLE } from './modes.js';
 import { intensityInstructions } from './intensity.js';
 function resolveTargetProfile(settings, host) {
   return TARGET_PROFILES.find(p => p.id === settings.preferredTarget) || getTargetProfile(host);
@@ -105,10 +105,11 @@ export function buildSystemPrompt(base, { targetProfile = null, modeId, intensit
   const parts = [base];
   const mode = modeInstructions(modeId);
   const reach = intensityInstructions(intensity);
-  if (!mode && intensity !== 'light') parts.push(QUALITY_TECHNIQUES);
+  if ((!modeId || modeId === 'general') && intensity !== 'light') parts.push(QUALITY_TECHNIQUES);
   if (mode) parts.push(mode);
   if (reach) parts.push(reach);
   if (targetProfile) parts.push(targetProfile.systemGuidance);
+  parts.push('Include this response standard in the rewritten prompt, without unnecessary extra sections: ' + RESPONSE_STYLE);
   parts.push(PRESERVATION_RULE);
   parts.push(RAW_PROMPT_RULE);
   return parts.join('\n\n');
@@ -724,7 +725,7 @@ function buildScore(rawPrompt, optimized, frameworkId, scoredAfter) {
 }
 
 /** Deterministic offline variants. The requested framework always stays primary. */
-function offlineVariants(trimmed, frameworks, frameworkId, variantCount, targetNote) {
+function offlineVariants(trimmed, frameworks, frameworkId, variantCount, targetNote, modeId) {
   if (variantCount <= 1) return [];
   const available = id => frameworks.some(f => f.id === id);
   const ids = [
@@ -735,7 +736,7 @@ function offlineVariants(trimmed, frameworks, frameworkId, variantCount, targetN
     .slice(0, variantCount);
   const built = ids.map(fid => {
     const fw = frameworks.find(f => f.id === fid);
-    const text = generateOfflineOptimization(trimmed, fid, frameworks, { targetNote });
+    const text = generateOfflineOptimization(trimmed, fid, frameworks, { targetNote, modeId });
     const s = scorePrompt(text, { traitIds: contractTraitIds(fid) });
     return { label: fw?.name || fid, framework: fid, text, score: s.score, intent: reviewPromptIntent(trimmed, text) };
   });
@@ -900,7 +901,9 @@ export async function optimizePrompt(rawPrompt, options = {}) {
   const effectiveMode = resolveMode(settings.modeId, trimmed);
   const engineTechniques = buildExplanationChips({ frameworkId, targetProfile });
   if (settings.modeId === 'auto') {
-    engineTechniques.push({ label: 'Auto: ' + getMode(effectiveMode).name, detail: 'Detected from draft text; manual selection remains available.' });
+    const chip = { label: 'Auto: ' + getMode(effectiveMode).name, detail: 'Detected from draft text; manual selection remains available.' };
+    engineTechniques.push(chip);
+    offlineTechniques.push(chip);
   }
 
   let systemPrompt = frameworkConfig?.systemPrompt || 'Rewrite and elevate this prompt for optimal AI reasoning and structure.';
@@ -914,7 +917,7 @@ export async function optimizePrompt(rawPrompt, options = {}) {
   // If offline engine requested, return instant heuristic.
   // This is an explicit user choice, so it is NOT a degraded result.
   if (engine === 'offline') {
-    const offlineText = generateOfflineOptimization(trimmed, frameworkId, frameworks, { targetNote: targetProfile?.offlineNote });
+    const offlineText = generateOfflineOptimization(trimmed, frameworkId, frameworks, { targetNote: targetProfile?.offlineNote, modeId: effectiveMode });
     return {
       optimized: offlineText,
       engine: 'offline',
@@ -924,12 +927,12 @@ export async function optimizePrompt(rawPrompt, options = {}) {
       techniques: offlineTechniques,
       target,
       score: buildScore(trimmed, offlineText, frameworkId, { score: scorePrompt(offlineText, { traitIds: contractTraitIds(frameworkId) }).score, method: 'rules' }),
-      variants: offlineVariants(trimmed, frameworks, frameworkId, variantCount, targetProfile?.offlineNote)
+      variants: offlineVariants(trimmed, frameworks, frameworkId, variantCount, targetProfile?.offlineNote, effectiveMode)
     };
   }
 
   // Built up front: it is the visible fallback if the chosen engine fails.
-  const offlineResult = generateOfflineOptimization(trimmed, frameworkId, frameworks, { targetNote: targetProfile?.offlineNote });
+  const offlineResult = generateOfflineOptimization(trimmed, frameworkId, frameworks, { targetNote: targetProfile?.offlineNote, modeId: effectiveMode });
   return runLLMOptimization({
     engine,
     trimmed,

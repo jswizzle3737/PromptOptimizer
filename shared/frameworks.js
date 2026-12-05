@@ -8,8 +8,9 @@
  */
 
 import { hasIcon, isEmoji } from './icons.js';
+import { modeInstructions, RESPONSE_STYLE } from './modes.js';
 
-export const DEFAULT_FRAMEWORKS = [
+const LEGACY_DEFAULT_FRAMEWORKS = [
   {
     id: 'smart-expand',
     name: 'Smart Expand',
@@ -147,6 +148,37 @@ Directives:
   }
 ];
 
+// Update shipped defaults only when their individual fields still match the old
+// values. A user-edited field or custom framework is never overwritten.
+const REFRESHED_DEFAULTS = {
+  "smart-expand": {
+    "tagline": "Turn a draft into a compact, actionable brief with goal, constraints and acceptance criteria.",
+    "systemPrompt": "Rewrite the draft as a focused task brief. State the objective first, give a relevant role only if useful, include explicit constraints and a checkable deliverable. Add only material missing context or edge cases; never invent facts, scope or permissions. Output only the rewritten prompt.",
+    "template": "### Objective\n{{prompt}}\n\nAct as a {{persona}} when relevant.\n\n### Requirements\n- Preserve all explicit constraints; identify only material edge cases.\n- State material assumptions and verify the result against the requested goal.\n\n### Output format\n- {{deliverable}}. Follow the requested format."
+  },
+  "rtf": {
+    "tagline": "Role, task and format — compact, distinct output contract.",
+    "systemPrompt": "Rewrite the draft using Role, Task and Format. Define the relevant role, state the precise task with its existing constraints, and specify the requested deliverable. Do not add sections or invent details. Output only the rewritten prompt.",
+    "template": "### ROLE\nAct as a {{persona}}.\n\n### TASK\n{{prompt}}\n- Follow the original requirements; verify the requested deliverable.\n\n### FORMAT\n- {{deliverable}}. Respect any explicit output format."
+  },
+  "create": {
+    "tagline": "Context, role, instructions, audience, tone and execution without filler.",
+    "systemPrompt": "Rewrite into Context, Role, Instructions, Audience, Tone and Expected Output only where they add value. Keep the original facts and boundaries. Do not infer personal facts, audience or tone as requirements; label material assumptions. Output only the rewritten prompt.",
+    "template": "### Context\n{{prompt}}\n\n### Role\nAct as a {{persona}} when useful.\n\n### Instructions\n- Preserve constraints and scope; use only relevant context.\n\n### Audience and tone\n- {{audience}} if appropriate; use the requested voice.\n\n### Expected output\n- {{deliverable}} in the requested format."
+  },
+  "chain-of-thought": {
+    "tagline": "Reasoning and verification — evidence, assumptions and concise conclusions.",
+    "systemPrompt": "Rewrite as an evidence-based reasoning task. Specify the question, constraints, alternatives and observable verification criteria. Request a concise conclusion, evidence, assumptions and uncertainties, not private chain-of-thought. Output only the rewritten prompt.",
+    "template": "### Objective\n{{prompt}}\n\nAct as a {{persona}} when useful.\n\n### Analysis and verification\n1. Identify relevant facts, assumptions and alternatives.\n2. Verify the conclusion against constraints and material edge cases.\n\n### Deliverable\n- Lead with the conclusion and concise supporting evidence; do not narrate private reasoning."
+  },
+  "concise": {
+    "tagline": "Minimal directive and exact deliverable; no boilerplate.",
+    "systemPrompt": "Rewrite as the shortest complete instruction that retains every requirement. Keep the goal, constraints and requested format; remove repetition. Do not add generic roles, invented details or unnecessary steps. Output only the rewritten prompt.",
+    "template": "### Task\n{{prompt}}\n\n### Deliverable\n- {{deliverable}}. Respect the exact requested format; omit filler."
+  }
+};
+export const DEFAULT_FRAMEWORKS = LEGACY_DEFAULT_FRAMEWORKS.map(fw => ({ ...fw, ...REFRESHED_DEFAULTS[fw.id] }));
+
 /**
  * Emoji that shipped as `icon` values before v1.1.0, mapped to icon-set names.
  * Keys are matched with the variation selector stripped — see `normalizeIconKey`.
@@ -166,8 +198,8 @@ function normalizeIconKey(value) {
 
 /**
  * Bring a stored framework into the current shape.
- * Only touches `icon`, so user edits to names, taglines, prompts and templates
- * survive untouched. Returns { frameworks, changed }.
+ * Migrates legacy icons and only unchanged shipped default fields.
+ * User-edited fields and custom frameworks survive. Returns { frameworks, changed }.
  */
 export function migrateFrameworks(stored) {
   if (!Array.isArray(stored) || stored.length === 0) {
@@ -176,6 +208,17 @@ export function migrateFrameworks(stored) {
 
   let changed = false;
   const frameworks = stored.map(fw => {
+    if (fw && typeof fw === 'object' && fw.isDefault === true) {
+      const legacy = LEGACY_DEFAULT_FRAMEWORKS.find(d => d.id === fw.id);
+      const next = REFRESHED_DEFAULTS[fw.id];
+      if (legacy && next) {
+        const patch = {};
+        for (const field of ['tagline', 'systemPrompt', 'template']) {
+          if (fw[field] === legacy[field] && fw[field] !== next[field]) patch[field] = next[field];
+        }
+        if (Object.keys(patch).length) { fw = { ...fw, ...patch }; changed = true; }
+      }
+    }
     if (fw && typeof fw === 'object' && !hasIcon(fw.icon)) {
       const mapped = LEGACY_ICON_MAP[normalizeIconKey(fw.icon)];
       // Legacy shipped defaults still migrate; deliberate custom emoji survive.
@@ -315,9 +358,13 @@ export function generateOfflineOptimization(rawPrompt, frameworkId = 'smart-expa
   // over the template with a function replacer: a string replacement would
   // interpret `$&` / `$'` in the user's text, and chained passes would
   // re-substitute any `{{persona}}` the user typed.
-  const targetSection = options.targetNote
+  const mode = options.modeId ? modeInstructions(options.modeId) : '';
+  const responseSection = '\n\n### Response standard\n- ' + RESPONSE_STYLE +
+    (mode ? '\n- Task-specific guidance (apply only where relevant; original requirements take precedence): ' + mode : '') +
+    '\n- Original requirements and any exact output format take precedence over template defaults.';
+  const targetSection = responseSection + (options.targetNote
     ? `\n\n**Target model note:**\n${options.targetNote}`
-    : '';
+    : '');
 
   if (fw.template && typeof fw.template === 'string') {
     const values = { prompt: trimmed, persona, audience, deliverable };

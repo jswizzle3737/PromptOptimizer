@@ -62,7 +62,7 @@ export const PROVIDER_DEFAULTS = {
   gemini: { model: 'gemini-3.5-flash-lite' },
   openai: { model: 'gpt-4o-mini' },
   anthropic: { model: 'claude-sonnet-5-5' },
-  openrouter: { model: 'openrouter/free' },
+  openrouter: { model: 'deepseek/deepseek-v4.1-flash-1017' },
   omniroute: { model: 'auto', baseUrl: 'http://localhost:20128/v1' }
 };
 
@@ -104,6 +104,12 @@ export const PROVIDER_MODEL_PRESETS = {
  */
 export const OPENROUTER_FREE_MODELS = [
   { id: 'openrouter/free', name: 'OpenRouter Auto Free Router (best available free model)' }
+];
+
+// Model preset only. No credential, automatic provider selection or consent change.
+export const OPENROUTER_MODEL_PRESETS = [
+  { id: PROVIDER_DEFAULTS.openrouter.model, name: 'DeepSeek V4.1 Flash 1017 (may incur charges)' },
+  ...OPENROUTER_FREE_MODELS
 ];
 
 /**

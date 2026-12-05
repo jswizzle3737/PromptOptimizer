@@ -49,7 +49,7 @@ export function createAdvancedControls({ container, value = {}, onChange, draft 
   }
   const hint = document.createElement('small');
   function refreshHint() {
-    const base = 'Mode and intensity guide AI rewrites. Target shapes the prompt, not the provider. Offline templates may not follow every AI instruction.';
+    const base = 'Mode guides AI and offline templates. Intensity guides AI rewrites. Target shapes the prompt, not the provider.';
     const text = draft?.value?.trim();
     hint.textContent = base + (text ? ' Suggested mode: ' + getMode(recommendMode(text)).name + '. Select Auto to use it, or choose a mode manually.' : '');
   }
