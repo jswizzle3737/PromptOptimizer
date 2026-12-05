@@ -51,3 +51,9 @@ test('F1 revocation across turns',()=>{
  const turns=[{role:'user',text:'You may send the report.'},{role:'assistant',text:'The report is prepared.'},{role:'user',text:'Wait for my approval instead.'},{role:'assistant',text:'The draft is still available.'}];
  assert.equal(validateSuggestedReplies(JSON.stringify({replies:batch('Send the report to the client.','Check the citations.','Prepare an internal abstract.')}),turns),null);
 });
+test('F1 preserves descriptive email deadline question without allowing email commands',()=>{
+ const turns=[{role:'user',text:'Draft a short professional email.'},{role:'assistant',text:'Here is a polite draft requesting an update.'}];
+ assert.ok(validateSuggestedReplies(JSON.stringify({replies:batch('Make the request more direct.','Does the email specify a response deadline?','Offer a warmer version for a familiar recipient.')}),turns));
+ assert.equal(validateSuggestedReplies(JSON.stringify({replies:batch('Email the draft to the customer.','Check the response deadline.','Offer a warmer version.')}),turns),null);
+ assert.equal(validateSuggestedReplies(JSON.stringify({replies:batch('Make the request more direct.','Does the email specify a deadline? Then send it.','Offer a warmer version.')}),turns),null);
+});

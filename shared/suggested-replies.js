@@ -122,6 +122,8 @@ function uncertainConsequentialSuggestion(text) {
     s=s.replace(/\bwithout\s+(?:deploying|publishing|merging|releasing|deleting|sending|submitting|uploading|installing|purchasing|paying|sharing|disclosing|modifying|overwriting|booking|emailing|forwarding)\b/u,'without');
     // A few clearly nominal phrases are not execution instructions.
     s=s.replace(/\b(?:(?:build|prepare|review|check|inspect|compare|draft|write|polish|test|assess|document|explain|revise|find|verify|validate|update) (?:an? |the )?(?:release(?: (?:candidate|checklist|plan|notes|readiness|process|criteria|gate|status))?|email(?: (?:draft|subject|address|template|opening|body|format))?|merge (?:conflict|conflicts|strategy|plan)|upload (?:limit|limits|policy)|sharing (?:policy|permissions)|pay (?:rate|rates))|(?:review|check|compare|assess|document|explain) (?:the )?(?:risks?|requirements?|permissions?) (?:of|for|before) (?:deploying|publishing|merging|sharing|sending|uploading|deleting))\b/gu,'');
+    // A message used as the subject of a descriptive question is not a send command.
+    s=s.replace(/^(?:does|did) (?:the|this|that) email (?:specify|contain|include|mention|state|describe|identify|explain|clarify)\b/u,'');
     // A question solely about prerequisites or risks is not a request to act.
     if (/^(?:what|which) (?:specific |remaining |additional )?(?:risks?|permissions?|approvals?|requirements?|safeguards?)\b/.test(s) && !/\b(?:then|now|immediately|go ahead|proceed)\b/.test(s)) continue;
     if(CONSEQUENCE.test(s))return true;
