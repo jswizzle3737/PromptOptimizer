@@ -107,12 +107,46 @@ export function chooseReplyDockPosition({anchor,star,width,height,bounds,blocker
 
 // Rich-text attachments and mentions can be drafts even without visible text.
 export function isEmptyReplyComposer(target, readDraft) {
-  return Boolean(target?.isConnected && !String(readDraft(target) ?? '').trim() &&
+  return Boolean(target?.isConnected && !target.disabled && !target.readOnly &&
+    target.getAttribute('aria-disabled') !== 'true' && target.getAttribute('aria-readonly') !== 'true' &&
+    !String(readDraft(target) ?? '').trim() &&
     !target.querySelector('img,video,audio,[contenteditable="false"],[data-mention],[data-attachment]'));
 }
 export function insertReplyIntoEmptyComposer(adapter, expected, text, readDraft, insert) {
   const target = adapter.composer();
   return target === expected && isEmptyReplyComposer(target, readDraft) && Boolean(insert(target, text));
+}
+
+// A suggestion is optional: respect editor vetoes rather than forcing a DOM
+// replacement. Never switch targets, emulate Enter, or attempt a second write.
+export function insertEmptyReplyText(target, text, {readDraft, eligible, matches}) {
+  const writable = () => eligible(target) && isEmptyReplyComposer(target, readDraft);
+  if (!writable()) return false;
+  try {
+    target.focus({preventScroll:true});
+    const doc = target.ownerDocument;
+    if (!writable() || doc.activeElement !== target) return false;
+    const native = target.tagName === 'TEXTAREA' || target.tagName === 'INPUT';
+    if (!native && !target.isContentEditable) return false;
+    const intent = new InputEvent('beforeinput', {
+      bubbles:true, composed:true, cancelable:true, inputType:'insertText', data:text
+    });
+    if (!target.dispatchEvent(intent) || !writable() || doc.activeElement !== target) return false;
+    if (native) {
+      const proto = target.tagName === 'TEXTAREA' ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
+      const setter = Object.getOwnPropertyDescriptor(proto,'value')?.set;
+      if (!setter) return false;
+      setter.call(target,text);
+      target.dispatchEvent(new InputEvent('input',{bubbles:true,composed:true,inputType:'insertText',data:text}));
+    } else {
+      const selection = doc.getSelection(), range = doc.createRange();
+      range.selectNodeContents(target);
+      selection.removeAllRanges(); selection.addRange(range);
+      if (!writable() || doc.activeElement !== target) return false;
+      doc.execCommand('insertText',false,text);
+    }
+    return Boolean(target.isConnected && matches(readDraft(target),text));
+  } catch { return false; }
 }
 
 export function mountSuggestedReplies({root,readDraft,insert,canUse,notify}) {

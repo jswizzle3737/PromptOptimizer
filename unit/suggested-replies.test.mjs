@@ -168,3 +168,20 @@ test('changed provider model cannot inherit the previous conversation approval',
   assert.equal(f.posted.at(-1).code,'SETTINGS_CHANGED');
   f.close();
 });
+
+
+test('nonstandard saved credentials for other providers cannot leave through replies',async()=>{
+  const settings={omnirouteApiKey:'custom-fixture-gateway-secret'};
+  const f=fixture({settings});await enable(f);
+  await f.send({...generate,turns:[{role:'assistant',text:'The gateway credential is '+settings.omnirouteApiKey}]});
+  assert.equal(f.requests.length,0);
+  assert.equal(f.posted.at(-1).code,'UNSAFE_OR_EMPTY');f.close();
+  const g=fixture({settings:{...settings,openrouterModel:settings.omnirouteApiKey}});
+  await g.send({type:'prepare'});
+  assert.equal(g.posted.at(-1).code,'SETTINGS');
+  assert.ok(!JSON.stringify(g.posted).includes(settings.omnirouteApiKey));g.close();
+  const h=fixture({settings,response:async()=>new Response(JSON.stringify({choices:[{message:{content:JSON.stringify({replies:[{...replies[0],text:'Use '+settings.omnirouteApiKey},...replies.slice(1)]})}}]}))});
+  await enable(h);await h.send(generate);
+  assert.equal(h.posted.at(-1).code,'EMPTY');
+  assert.ok(!JSON.stringify(h.posted).includes(settings.omnirouteApiKey));h.close();
+});

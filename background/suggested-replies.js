@@ -1,10 +1,17 @@
 import { allowedReplySender, validateReplyContext, validateSuggestedReplies, REPLY_PORT,
-  REPLY_PROMPT, REPLY_COOLDOWN, REPLY_TIMEOUT, byteLength } from '../shared/suggested-replies.js';
+  REPLY_PROMPT, REPLY_COOLDOWN, REPLY_TIMEOUT } from '../shared/suggested-replies.js';
 
 import { detectSecrets } from '../shared/secrets.js';
 
 const ENDPOINT = 'https://openrouter.ai/api/v1/chat/completions';
 const RATE_KEY = 'promptcraft_suggested_replies_next_at';
+// Keep every configured provider credential in the worker. Pattern detection
+// alone misses custom gateway tokens and other nonstandard keys.
+function containsConfiguredCredential(text,settings) {
+  return Object.entries(settings).some(([name,value]) =>
+    /ApiKey$/.test(name) && typeof value === 'string' &&
+    value.trim() && String(text).includes(value.trim()));
+}
 
 // One worker, one serialized reservation. Only a timestamp survives restarts.
 // No prompt, result or credential is stored by this feature.
@@ -82,7 +89,7 @@ export function createSuggestedRepliesWorker({ requireStorageIsolation, getSetti
           }
           const candidate = String(settings.openrouterModel || '').trim();
           const key = String(settings.openrouterApiKey || '').trim();
-          if (!key || !/^[A-Za-z0-9_.:/-]{1,200}$/.test(candidate) || candidate.includes(key) || detectSecrets(candidate).length) {
+          if (!key || !/^[A-Za-z0-9_.:/-]{1,200}$/.test(candidate) || containsConfiguredCredential(candidate,settings) || detectSecrets(candidate).length) {
             post({type:'unavailable',code:'SETTINGS'}); return;
           }
           model = candidate; prepared = true;
@@ -122,7 +129,7 @@ export function createSuggestedRepliesWorker({ requireStorageIsolation, getSetti
         if (!key || settings.enableFloatingWidget === false || String(settings.openrouterModel || '').trim() !== model) {
           finish('SETTINGS_CHANGED'); return;
         }
-        if (turns.map(t => t.text).join('\n').includes(key)) { finish('UNSAFE_OR_EMPTY'); return; }
+        if (containsConfiguredCredential(turns.map(t => t.text).join('\n'),settings)) { finish('UNSAFE_OR_EMPTY'); return; }
         const wait = await reserve();
         if (wait) { finish('RATE_LIMIT',{retryMs:wait}); return; }
         if (!(await stillCurrent())) return;
@@ -150,7 +157,7 @@ export function createSuggestedRepliesWorker({ requireStorageIsolation, getSetti
         if (!(await stillCurrent())) return;
         const raw = data.choices?.[0]?.message?.content;
         const replies = validateSuggestedReplies(raw);
-        if (!replies || replies.some(r => r.text.includes(key))) finish('EMPTY');
+        if (!replies || replies.some(r => containsConfiguredCredential(r.text,settings))) finish('EMPTY');
         else finish('OK',{replies});
       } catch {
         if (!closed) finish(signal.aborted ? 'CANCELLED' : 'ERROR');

@@ -3159,7 +3159,19 @@ async function runTests() {
               const img=document.createElement('img');editor.append(img);
               fail(!sr.isEmptyReplyComposer(editor,read),host+' attachment protected');img.remove();
             }
-            fail(sr.insertReplyIntoEmptyComposer(adapter,editor,'Suggested',read,write) && read(editor)==='Suggested',host+' insert only');
+            const safeWrite=(e,v)=>sr.insertEmptyReplyText(e,v,{
+              readDraft:read,eligible:t=>adapter.composer()===t,matches:(actual,expected)=>actual.trim()===expected
+            });
+            const veto=e=>e.preventDefault();
+            editor.addEventListener('beforeinput',veto);
+            fail(!safeWrite(editor,'Suggested') && !read(editor),host+' editor veto respected');
+            editor.removeEventListener('beforeinput',veto);
+            editor.blur();
+            const populate=()=>write(editor,'Draft restored during focus');
+            editor.addEventListener('focus',populate,{once:true});
+            fail(!safeWrite(editor,'Suggested') && read(editor)==='Draft restored during focus',host+' focus draft protected');
+            write(editor,'');
+            fail(sr.insertReplyIntoEmptyComposer(adapter,editor,'Suggested',read,safeWrite) && read(editor)==='Suggested',host+' native insert only');
             const duplicate=editor.cloneNode(true);
             duplicate.style.top='280px';editor.parentElement.append(duplicate);
             fail(adapter.composer()===null,host+' ambiguous composer');

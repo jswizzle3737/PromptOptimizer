@@ -2411,17 +2411,19 @@
         el = findChatInput();
       }
       if (!el) return false;
-      const writable = () => !onlyIfEmpty || (isEligibleField(el) && suggestedReplies?.isEmptyReplyComposer(el,getElementValue));
-      if (!writable()) return false;
+      if (onlyIfEmpty) {
+        const inserted = suggestedReplies?.insertEmptyReplyText(el,text,{
+          readDraft:getElementValue,eligible:isEligibleField,matches:textsMatchSemantically
+        });
+        if (inserted) syncQuillState(el,text);
+        return Boolean(inserted);
+      }
 
       try {
         el.focus({ preventScroll: true });
       } catch {
         el.focus();
       }
-      // Host focus handlers can populate or replace the draft synchronously.
-      if (!writable()) return false;
-
       if (el.tagName === 'TEXTAREA' || el.tagName === 'INPUT') {
         try {
           const proto = el.tagName === 'TEXTAREA'
@@ -2450,7 +2452,6 @@
           return true;
         }
 
-        if (!writable()) return false;
         // 2. Synthetic plain-text paste handles rich editors that ignore execCommand.
         try {
           const dt = new DataTransfer();
@@ -2471,7 +2472,6 @@
           }
         } catch {}
 
-        if (!writable()) return false;
         // 3. Direct DOM fallback (Trusted Types safe: builds <p> blots without innerHTML).
         try {
           el.dispatchEvent(new InputEvent('beforeinput', {
@@ -2481,7 +2481,6 @@
             data: text
           }));
         } catch {}
-        if (!writable()) return false;
         if (el.classList.contains('ql-editor') || el.classList.contains('ProseMirror')) {
           const lines = String(text ?? '').replace(/\r\n?/g, '\n').split('\n');
           const frag = document.createDocumentFragment();
