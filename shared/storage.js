@@ -62,7 +62,7 @@ export const PROVIDER_DEFAULTS = {
   gemini: { model: 'gemini-3.5-flash-lite' },
   openai: { model: 'gpt-4o-mini' },
   anthropic: { model: 'claude-sonnet-5-5' },
-  openrouter: { model: 'deepseek/deepseek-v4.1-flash-1017' },
+  openrouter: { model: 'openrouter/free' },
   omniroute: { model: 'auto', baseUrl: 'http://localhost:20128/v1' }
 };
 
@@ -108,14 +108,20 @@ export const OPENROUTER_FREE_MODELS = [
 
 // Model preset only. No credential, automatic provider selection or consent change.
 export const OPENROUTER_MODEL_PRESETS = [
-  { id: PROVIDER_DEFAULTS.openrouter.model, name: 'DeepSeek V4.1 Flash 1017 (may incur charges)' },
+  { id: 'deepseek/deepseek-v4.1-flash-1017', name: 'DeepSeek V4.1 Flash 1017 (may incur charges)' },
   ...OPENROUTER_FREE_MODELS
 ];
 
+// A model ID identifies a free route by convention; this is not live pricing verification.
+export function isFreeOpenRouterModel(model) {
+  const id = String(model ?? '').trim();
+  return id === 'openrouter/free' || id.endsWith(':free');
+}
+
 /**
- * Model ids that were defaults in earlier versions and no longer exist. A stored
- * value equal to one of these is a default nobody chose, so it is safe to replace;
- * any other stored value is the user's own and is left alone.
+ * Retired defaults must migrate to a safe replacement. Never migrate an
+ * OpenRouter selection to a potentially chargeable model. Preserve other
+ * explicitly stored choices, including credentials.
  */
 const RETIRED_MODEL_DEFAULTS = {
   geminiModel: ['gemini-1.5-flash'],
@@ -207,7 +213,9 @@ export async function migrateSettings(stored, retiredKeyHashes = RETIRED_OPENROU
   // v2 → v3: model ids that were defaults and have since been retired.
   const providerKey = { geminiModel: 'gemini', anthropicModel: 'anthropic', openrouterModel: 'openrouter' };
   for (const [field, retired] of Object.entries(RETIRED_MODEL_DEFAULTS)) {
-    if (retired.includes(merged[field])) merged[field] = PROVIDER_DEFAULTS[providerKey[field]].model;
+    if (retired.includes(merged[field])) {
+      merged[field] = field === 'openrouterModel' ? 'openrouter/free' : PROVIDER_DEFAULTS[providerKey[field]].model;
+    }
   }
 
   // v3 → v4: OmniRoute gateway configuration, cloud fallback privacy control,
@@ -234,6 +242,10 @@ export async function migrateSettings(stored, retiredKeyHashes = RETIRED_OPENROU
     merged[eKey] = validEngine;
     const rawModel = typeof merged[mKey] === 'string' ? merged[mKey].trim() : '';
     merged[mKey] = !validEngine || validEngine === 'nano' || validEngine === 'offline' ? '' : rawModel;
+    // Explicit retired OpenRouter overrides cannot inherit a possibly paid primary.
+    if (validEngine === 'openrouter' && RETIRED_MODEL_DEFAULTS.openrouterModel.includes(rawModel)) {
+      merged[mKey] = 'openrouter/free';
+    }
   }
 
   // Earlier versions enabled cloud fallback by default, even with empty slots.

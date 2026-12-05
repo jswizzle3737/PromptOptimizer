@@ -1,7 +1,7 @@
 import {
   getSettings, OPENROUTER_FREE_MODELS, OPENROUTER_MODEL_PRESETS, PROVIDER_DEFAULTS,
   PROVIDER_MODEL_PRESETS, clampMaxHistory, normalizeBaseUrl,
-  getHistory
+  getHistory, isFreeOpenRouterModel
 } from '../shared/storage.js';
 import { checkBuiltInPromptApiStatus, verifyProvider } from '../shared/optimizer-engine.js';
 import { NANO_SESSION_OPTIONS } from '../shared/nano.js';
@@ -1741,7 +1741,10 @@ document.addEventListener('DOMContentLoaded', async () => {
           if (!apiKey) throw new Error(`Enter a ${PROVIDER_NAMES[provider]} key first`);
           btn.disabled = true;
           btn.innerHTML = `<span class="pc-spinner"></span>`;
-          await verifyProvider(provider, { apiKey, model: MODEL_FIELDS[provider].value.trim() });
+          const model = MODEL_FIELDS[provider].value.trim() || PROVIDER_DEFAULTS[provider].model;
+          if (provider === 'openrouter' && !isFreeOpenRouterModel(model) &&
+              !confirm('This OpenRouter connection test may incur charges. Send the test request?')) return;
+          await verifyProvider(provider, { apiKey, model });
           toast(`${PROVIDER_NAMES[provider]} connection verified`);
         }
       } catch (err) {

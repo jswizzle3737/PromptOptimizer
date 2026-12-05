@@ -314,17 +314,19 @@ export function createSendNotice({ labelForEngine } = {}) {
   });
   return {
     element: root,
-    ask({ engine, model, origin, secrets = [], fallback, email }) {
+    ask({ engine, model, origin, secrets = [], fallback, email, mayIncurCharges }) {
       settle(false);
       const provider = labelForEngine?.(engine) || engine;
       const destination = [provider, model, origin].filter(Boolean).join(' · ');
       title.textContent = secrets.length ? 'Possible credential in this request'
+        : mayIncurCharges ? 'Approve potentially chargeable request?'
         : email ? 'Draft with this provider?' : 'Send to the fallback provider?';
       let message = fallback ? `Your selected engine failed. The next provider is ${destination}.` : `Destination is ${destination}.`;
       if (email) message += ' ' + (typeof email === 'string' ? email : 'This sends the incoming email, your notes and style instructions, and the samples you selected.');
       if (secrets.length) message += ` The request may contain ${secrets.join(', ')}.`;
+      if (mayIncurCharges) message += ' This OpenRouter model may incur charges. Continue only if you accept that possibility.';
       text.textContent = message;
-      send.textContent = secrets.length ? 'Send anyway' : email ? 'Approve and draft' : 'Send to fallback';
+      send.textContent = mayIncurCharges ? 'Approve and send' : secrets.length ? 'Send anyway' : email ? 'Approve and draft' : 'Send to fallback';
       returnFocus = root.getRootNode().activeElement;
       root.hidden = false;
       cancel.focus({ preventScroll: true });

@@ -718,3 +718,46 @@ test('v1.7.0-shaped saved state survives the worker upgrade and stays private', 
   assert.doesNotMatch(JSON.stringify(safe), /fixture-upgrade-key|Synthetic upgrade instruction|Synthetic writing preference/);
   assert.equal((await send({ type: 'READ_EMAIL_STYLE' }, page)).success, false);
 });
+
+test('potentially chargeable OpenRouter primary and fallback requests require affirmative cost approval', { timeout: 10000 }, async () => {
+  const paid = 'deepseek/deepseek-v4.1-flash-1017';
+  const originalFetch = globalThis.fetch;
+  try {
+    for (const fallback of [false, true]) {
+      for (const approved of [false, true]) {
+        const sentModels = [];
+        stub.promptcraft_settings = { schemaVersion: 6, preferredEngine: 'openrouter',
+          openrouterApiKey: 'synthetic-fixture-only', openrouterModel: fallback ? 'openrouter/free' : paid,
+          allowCloudFallback: fallback, fallback1Engine: fallback ? 'openrouter' : '',
+          fallback1Model: fallback ? paid : '' };
+        globalThis.fetch = async (_url, init) => {
+          const model = JSON.parse(init.body).model;
+          sentModels.push(model);
+          if (model === 'openrouter/free') return new Response(JSON.stringify({ error: { message: 'Synthetic unavailable' } }), { status: 400 });
+          return new Response(JSON.stringify({ choices: [{ message: { content: 'Synthetic rewritten prompt' } }] }), {
+            status: 200, headers: { 'Content-Type': 'application/json' }
+          });
+        };
+        const port = fakePort();
+        await fire('connect', port);
+        const running = port.send({ type: 'start', payload: { text: 'Write a test plan' } });
+        try {
+          for (let i = 0; i < 30 && !port.posted.some(m => ['approval', 'done', 'error', 'cancelled'].includes(m.type)); i++) await settle();
+          const approval = port.posted.find(m => m.type === 'approval');
+          assert.ok(approval, 'paid model must wait for affirmative approval');
+          assert.equal(approval.details.model, paid);
+          assert.equal(approval.details.mayIncurCharges, true);
+          assert.equal(approval.details.fallback, fallback);
+          assert.deepEqual(sentModels, fallback ? ['openrouter/free'] : []);
+          await port.send({ type: 'approval', id: approval.id, approved });
+          await running;
+          assert.equal(port.posted.at(-1).type, approved ? 'done' : 'cancelled');
+          assert.deepEqual(sentModels, [...(fallback ? ['openrouter/free'] : []), ...(approved ? [paid] : [])]);
+        } finally {
+          await port.send({ type: 'cancel' });
+          await running;
+        }
+      }
+    }
+  } finally { globalThis.fetch = originalFetch; }
+});

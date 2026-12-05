@@ -16,7 +16,7 @@ import { isEngine } from '../shared/engines.js';
 import { detectSecrets } from '../shared/secrets.js';
 import { createSuggestedRepliesWorker } from './suggested-replies.js';
 import {
-  addHistoryEntry, removeHistoryEntry, clearHistory, saveSettings, getSettings, getSites, optimizationPatch, setPendingPrompt, SITES_KEY, migrateTheme
+  addHistoryEntry, removeHistoryEntry, clearHistory, saveSettings, getSettings, getSites, optimizationPatch, setPendingPrompt, SITES_KEY, migrateTheme, isFreeOpenRouterModel
 } from '../shared/storage.js';
 import { saveToLibrary, updateLibraryEntry, deleteLibraryEntry, getLibrary, collectLabels } from '../shared/library.js';
 import { saveFrameworks, upsertFramework, deleteFramework, resetFrameworksToDefault } from '../shared/frameworks.js';
@@ -354,8 +354,9 @@ async function runRequest(payload = {}, sender, io = {}) {
     frameworkId, engine, host: senderHost || host, ...io,
     async beforeSend({ engine: destination, model, origin, fallback, systemPrompt, userMessage }) {
       const secrets = [...new Set([...detectSecrets(systemPrompt), ...detectSecrets(userMessage)])];
-      if (!email && !fallback && !secrets.length) return;
-      const approved = await io.requestApproval?.({ engine: destination, model, origin, fallback, secrets, ...(email && { email: emailScope }) });
+      const mayIncurCharges = destination === 'openrouter' && !isFreeOpenRouterModel(model);
+      if (!email && !fallback && !secrets.length && !mayIncurCharges) return;
+      const approved = await io.requestApproval?.({ engine: destination, model, origin, fallback, secrets, ...(email && { email: emailScope }), ...(mayIncurCharges && { mayIncurCharges }) });
       if (!approved || io.signal?.aborted) throw new CancelledError();
     }
   };

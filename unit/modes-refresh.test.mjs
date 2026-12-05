@@ -7,9 +7,10 @@ import { DEFAULT_SETTINGS, PROVIDER_DEFAULTS, OPENROUTER_MODEL_PRESETS, OPENROUT
 import { installChromeStub } from './helpers.mjs';
 
 test('OpenRouter DeepSeek preset is explicit; no credential, provider or fallback activation', async () => {
-  assert.equal(PROVIDER_DEFAULTS.openrouter.model, 'deepseek/deepseek-v4.1-flash-1017');
-  assert.ok(OPENROUTER_MODEL_PRESETS.some(m => m.id === PROVIDER_DEFAULTS.openrouter.model));
-  assert.ok(!OPENROUTER_FREE_MODELS.some(m => m.id === PROVIDER_DEFAULTS.openrouter.model));
+  const paid = 'deepseek/deepseek-v4.1-flash-1017';
+  assert.equal(PROVIDER_DEFAULTS.openrouter.model, 'openrouter/free');
+  assert.ok(OPENROUTER_MODEL_PRESETS.some(m => m.id === paid && /may incur charges/i.test(m.name)));
+  assert.ok(!OPENROUTER_FREE_MODELS.some(m => m.id === paid));
   assert.equal(DEFAULT_SETTINGS.openrouterApiKey, '');
   assert.equal(DEFAULT_SETTINGS.preferredEngine, 'nano');
   assert.equal(DEFAULT_SETTINGS.allowCloudFallback, false);
