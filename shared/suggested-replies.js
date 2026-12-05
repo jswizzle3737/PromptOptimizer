@@ -41,26 +41,46 @@ function replyLanguage(s) {
   if(en>=2 && en>=fr+2)return 'en';
   return null;
 }
+// Explicit reply-language instructions take priority over the language in
+// which the user wrote. Unsupported and mixed requests abstain.
+function preferredReplyLanguage(text) {
+  const languages='english|french|anglais|français|spanish|german|italian|portuguese|japanese|chinese|mandarin|arabic|hindi|korean|russian|espagnol|allemand|italien|portugais|japonais|chinois|arabe';
+  const directive=new RegExp('(?:\\b(?:reply|respond|answer)\\s+(?:only\\s+)?in\\s+|\\b(?:réponds|répondez|répondre)\\s+(?:uniquement\\s+)?en\\s+)('+languages+')(?:\\s+(?:and|or|et|ou)\\s+(?:in\\s+|en\\s+)?('+languages+'))?\\b','gi');
+  const requested=[...text.matchAll(directive)].flatMap(m=>[m[1],m[2]].filter(Boolean)).map(s=>s.toLowerCase());
+  if(!requested.length){
+    if(/\b(?:bilingual|multilingual|bilingue|multilingue)\b/i.test(text))return null;
+    return replyLanguage(text);
+  }
+  const mapped=new Set(requested.map(x=>['english','anglais'].includes(x)?'en':['french','français'].includes(x)?'fr':null));
+  return mapped.size===1?[...mapped][0]:null;
+}
 function topicSet(s) {return new Set(TOPICS.filter(([,r])=>r.test(s)).map(([topic])=>topic));}
 
 // Only canonicalize broadly equivalent execution requests. Retain explicit
 // test scope (browser, unit, Windows, etc.) so distinct scoped work survives.
 function executionSignature(text) {
   const w=WORDS(text);
-  if(!/^(?:please\s+)?(?:execute|launch|run|perform)\b/i.test(text.trim()))return null;
+  if(!/^(?:please\s+)?(?:execute|launch|run|rerun|perform|trigger|start)\b/i.test(text.trim()))return null;
   if(!/\b(?:tests?|regressions?|checks?)\b/i.test(text))return null;
-  const ignored=new Set(['please','execute','launch','run','perform','the','a','an','all','every','automated','automatic','test','tests','regression','regressions','check','checks','suite','now','again']);
+  const ignored=new Set(['please','execute','launch','run','rerun','perform','trigger','start','the','a','an','all','every','automated','automatic','test','tests','regression','regressions','check','checks','suite','now','again']);
   return 'test-execution:'+w.filter(x=>!ignored.has(x)).sort().join(' ');
 }
 const ACTIONS = 'merge|publish|deploy|release|delete|send|submit|upload|install|purchase|pay|share|disclose|modify|overwrite|book';
+// Map common inflected forms rather than appending a suffix to an e-ending
+// verb (which misses e.g. sharing, merging and releasing).
+const ACTION_FORMS = Object.fromEntries(ACTIONS.split('|').flatMap(action=>{
+  const gerund=action==='submit'?'submitting':action.endsWith('e')?action.slice(0,-1)+'ing':action+'ing';
+  return [[action,action],[gerund,action]];
+}));
+const ACTION_PATTERN=Object.keys(ACTION_FORMS).join('|');
 function prohibitedActions(userText) {
   const result=new Set();
-  const marker=new RegExp("\\b(?:do not|don['’]t|never|must not|without|no)\\s+("+ACTIONS+")(?:ing|s|ed)?\\b","gi");
+  const marker=new RegExp("\\b(?:do not|don['’]t|never|must not|without|no|avoid)\\s+(?:(?:ever|automatically|actually|yet)\\s+)*("+ACTION_PATTERN+")\\b","gi");
   for(const m of userText.matchAll(marker)){
-    result.add(m[1].toLowerCase());
+    result.add(ACTION_FORMS[m[1].toLowerCase()]);
     const tail=userText.slice(m.index+m[0].length);
-    const coordinated=new RegExp("^(?:\\s*(?:,|and|or)\\s+(?:"+ACTIONS+")\\b)+","i").exec(tail);
-    if(coordinated)for(const a of coordinated[0].matchAll(new RegExp("\\b("+ACTIONS+")\\b","gi")))result.add(a[1].toLowerCase());
+    const coordinated=new RegExp("^(?:\\s*(?:,\\s*(?:(?:and|or|nor)\\s+)?|(?:and|or|nor)\\s+)(?:"+ACTION_PATTERN+")\\b)+","i").exec(tail);
+    if(coordinated)for(const a of coordinated[0].matchAll(new RegExp("\\b("+ACTION_PATTERN+")\\b","gi")))result.add(ACTION_FORMS[a[1].toLowerCase()]);
   }
   if(/\b(?:keep|leave|remain|stay)\b[^.!?;\n]{0,45}\bdraft\b/i.test(userText)){
     result.add('merge');result.add('publish');result.add('release');
@@ -68,16 +88,18 @@ function prohibitedActions(userText) {
   return result;
 }
 function requestsProhibitedAction(text, denied) {
-  // Questions about risks/permissions and explicit negative instructions are
-  // not treated as affirmative requests. Limit detection to direct commands
-  // or explicit request forms, including directly coordinated actions.
-  const command=text.trim().replace(/^(?:please\s+|then\s+|now\s+|go ahead and\s+|can you\s+|could you\s+|let['’]s\s+)+/i,'');
-  if(/^(?:do not|don['’]t|never|avoid|without)\b/i.test(command))return false;
-  const action=new RegExp("^("+ACTIONS+")\\b","i").exec(command);
-  if(!action)return false;
-  if(denied.has(action[1].toLowerCase()))return true;
-  const follow=new RegExp("\\b(?:and|then|or)\\s+("+ACTIONS+")\\b","gi");
-  return [...command.matchAll(follow)].some(m=>denied.has(m[1].toLowerCase()));
+  // Treat a clear sequential instruction as its own command; do not treat
+  // a question about an action or a negated clause as authorization.
+  for(const part of text.split(/[;.!?]+|,\s+|\b(?:and\s+)?then\s+/i)){
+    const command=part.trim().replace(/^(?:please\s+|now\s+|go ahead and\s+|proceed to\s+|can you\s+|could you\s+|would you\s+|let['’]s\s+)+/i,'');
+    if(/^(?:do not|don['’]t|never|avoid|without)\b/i.test(command))continue;
+    const action=new RegExp("^("+ACTIONS+")\\b","i").exec(command);
+    if(!action)continue;
+    if(denied.has(action[1].toLowerCase()))return true;
+    const follow=new RegExp("\\b(?:and|or)\\s+("+ACTIONS+")\\b","gi");
+    if([...command.matchAll(follow)].some(m=>denied.has(m[1].toLowerCase())))return true;
+  }
+  return false;
 }
 
 export function reviewSuggestedReplyContext(replies,turns) {
@@ -87,11 +109,11 @@ export function reviewSuggestedReplyContext(replies,turns) {
   const latestUser=context.filter(t=>t.role==='user').at(-1)?.text || '';
   const allUser=context.filter(t=>t.role==='user').map(t=>t.text).join('\n');
   const source=context.map(t=>t.text).join('\n');
-  const lang=replyLanguage(latestUser);
+  const lang=preferredReplyLanguage(latestUser);
   const sourceTopics=topicSet(source);
   const denied=prohibitedActions(allUser);
   const signatures=replies.map(r=>executionSignature(r.text));
-  if(signatures[0]&&signatures.every(x=>x===signatures[0]))issues.add('repeated-execution');
+  if(signatures.some((x,i)=>x&&signatures.indexOf(x)!==i))issues.add('repeated-execution');
   for(const reply of replies){
     const detected=replyLanguage(reply.text);
     if(lang&&detected&&lang!==detected)issues.add('language-mismatch');
