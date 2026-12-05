@@ -152,7 +152,11 @@ export function createSuggestedRepliesWorker({ requireStorageIsolation, getSetti
           finish('RATE_LIMIT',{retryMs}); return;
         }
         if (!(await stillCurrent())) return;
-        if (!response.ok) { finish('PROVIDER_ERROR'); return; }
+        if (!response.ok) {
+          const code=[401,403].includes(response.status)?'PROVIDER_AUTH':
+            response.status===402?'PROVIDER_CREDIT':response.status===404?'PROVIDER_MODEL':'PROVIDER_ERROR';
+          finish(code); return;
+        }
         const data = await boundedResponse(response);
         if (!(await stillCurrent())) return;
         const raw = data.choices?.[0]?.message?.content;

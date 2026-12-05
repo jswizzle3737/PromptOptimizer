@@ -78,6 +78,12 @@
     .pc-sr-chip:focus-visible { outline:2px solid var(--border-focus); outline-offset:2px; }
     .pc-sr-chip[aria-pressed="true"] { background:var(--accent-soft); }
     .pc-sr-status { position:absolute; clip-path:inset(50%); width:1px; height:1px; overflow:hidden; }
+    .pc-sr-consent[hidden] { display:none !important; }
+    .pc-sr-consent { position:fixed; top:50%; left:50%; transform:translate(-50%,-50%); width:min(420px,calc(100vw - 32px)); max-height:calc(100vh - 32px); overflow:auto; padding:18px; pointer-events:auto; z-index:2147483647; background:var(--bg-raised,Canvas); color:var(--text-primary,CanvasText); border:1px solid var(--accent-border,GrayText); border-radius:14px; box-shadow:var(--shadow-3,0 12px 40px #0005); font:inherit; line-height:1.5; }
+    .pc-sr-consent strong { font-size:var(--text-sm,14px); }
+    .pc-sr-consent p { margin:10px 0 14px; font-size:var(--text-sm,14px); overflow-wrap:anywhere; }
+    .pc-sr-consent-actions { display:flex; justify-content:flex-end; gap:8px; }
+    .pc-sr-consent-actions button { min-width:76px; height:34px; }
 
     .pc-star-btn {
       position: fixed;

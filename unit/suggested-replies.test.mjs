@@ -215,3 +215,14 @@ test('unknown or assistant-only language context does not invent a language rest
   const mixed=[{role:'user',text:'Bonjour — please review the release.'},{role:'assistant',text:'CI remains pending.'}];
   assert.deepEqual(reviewSuggestedReplyContext(replies,mixed),[]);
 });
+
+
+test('provider authorization, credit and model errors are actionable without exposing response data',async()=>{
+  for(const [status,code] of [[401,'PROVIDER_AUTH'],[403,'PROVIDER_AUTH'],[402,'PROVIDER_CREDIT'],[404,'PROVIDER_MODEL'],[503,'PROVIDER_ERROR']]){
+    const f=fixture({response:async()=>new Response('private provider diagnostics fixture-key',{status})});
+    await enable(f);await f.send(generate);
+    assert.equal(f.requests.length,1);assert.equal(f.posted.at(-1).code,code);
+    assert.doesNotMatch(JSON.stringify(f.posted),/private provider diagnostics|fixture-key/);
+    f.close();
+  }
+});

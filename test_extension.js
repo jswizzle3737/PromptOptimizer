@@ -3176,6 +3176,11 @@ async function runTests() {
             duplicate.style.top='280px';editor.parentElement.append(duplicate);
             fail(adapter.composer()===null,host+' ambiguous composer');
             duplicate.remove();
+            // A tall clipped paragraph must yield only complete visible words.
+            p.style.cssText='margin:0;white-space:pre-wrap;line-height:20px';
+            p.textContent='VISIBLE_PREFIX\\n'+Array(16).fill('VISIBLE_LINE').join('\\n')+'\\nOFFSCREEN_TAIL';
+            const partial=sr.visibleReplySnapshot(adapter);
+            fail(partial?.context.at(-1)?.text.includes('VISIBLE_PREFIX')&&!partial.context.at(-1).text.includes('OFFSCREEN_TAIL'),host+' partially visible paragraph');
           }
           const anchor=rect(100,300,460,360), star=rect(470,315,504,349), bounds=rect(0,0,640,480);
           const args={anchor,star,blockers:[anchor,star,rect(0,0,640,250)],width:200,height:30,bounds};
@@ -3218,7 +3223,7 @@ async function runTests() {
         const root=document.createElement('div');shadow.append(style,root);
         const messages=[],notifications=[];
         const candidates=[{intent:'advance',text:'Prepare the release checklist.'},{intent:'verify',text:'Which checks remain unverified?'},{intent:'alternative',text:'Explore a smaller pilot.'}];
-        let handler,onDisconnect,closed=false,consent=false,submits=0,available=true;
+        let handler,onDisconnect,closed=false,submits=0,available=true;
         const p={onMessage:{addListener(fn){handler=fn;}},onDisconnect:{addListener(fn){onDisconnect=fn;}},
           postMessage(m){messages.push(m);if(m.type==='prepare')queueMicrotask(()=>handler({type:'ready',model:'synthetic/model'}));
             if(m.type==='approve')queueMicrotask(()=>handler({type:'enabled'}));},
@@ -3226,21 +3231,23 @@ async function runTests() {
         const adapter=sr.createReplyAdapter('chatgpt.com');
         const mount=sr.mountSuggestedReplies({root,readDraft:e=>e.value,canUse:()=>available,notify:m=>notifications.push(m),
           insert:(target,text)=>sr.insertEmptyReplyText(target,text,{readDraft:e=>e.value,eligible:e=>adapter.composer()===e,matches:(a,b)=>a===b})},
-          {adapter,connect:()=>p,approve:()=>consent});
+          {adapter,connect:()=>{closed=false;return p;}});
         editor.addEventListener('keydown',e=>{if(e.key==='Enter')submits++;});
         const rect=(left,top,right,bottom)=>({left,top,right,bottom});
         const place=()=>mount.position(editor,rect(30,300,390,360),rect(400,315,434,349),[]);
         place();
         globalThis.__srLife={
           box,root,thread,answer,editor,messages,notifications,candidates,mount,place,
-          approve:()=>{consent=true;closed=false;},
-          deliver(){const m=messages.filter(x=>x.type==='generate').at(-1);handler({type:'result',id:m.id,code:'OK',replies:candidates});},
+           deliver(){const m=messages.filter(x=>x.type==='generate').at(-1);handler({type:'result',id:m.id,code:'OK',replies:candidates});},
           state(){const dock=root.querySelector('.pc-suggested-replies'),items=dock.querySelector('.pc-sr-items');
             return {enabled:dock.querySelector('button').getAttribute('aria-pressed'),hidden:dock.hidden,
               replies:[...items.querySelectorAll('button')].map(b=>b.textContent),collapsed:items.hidden,
               focus:shadow.activeElement?.textContent,itemsBusy:items.hidden,
               generated:messages.filter(m=>m.type==='generate').length,cancelled:messages.filter(m=>m.type==='cancel').length,
-              closed,submits,draft:editor.value,notifications:[...notifications]};},
+              closed,submits,draft:editor.value,notifications:[...notifications],
+              consentVisible:!root.querySelector('.pc-sr-consent').hidden,
+              disclosed:root.querySelector('#pc-sr-consent-description').textContent,
+              approvals:messages.filter(m=>m.type==='approve').length};},
           point(selector){const b=root.querySelector(selector),r=b?.getBoundingClientRect();
             return b&&!b.hidden&&r.width&&r.height?{x:r.left+r.width/2,y:r.top+r.height/2}:null;},
           cleanup(){available=false;mount.hide();box.remove();hidden.forEach(([e,d])=>e.style.display=d);delete globalThis.__srLife;}
@@ -3268,11 +3275,15 @@ async function runTests() {
       try{
         if((await srState()).generated!==0)throw Error('Generated before opt-in');
         await srClick(srToggle);
-        await srWait(v=>v.closed&&v.enabled==='false','declined consent');
+        const disclosure=await srWait(v=>v.consentVisible,'actual consent disclosure');
+        if(!disclosure.disclosed.includes('synthetic/model')||!disclosure.disclosed.includes('OpenRouter')||disclosure.generated||disclosure.approvals)throw Error('Consent disclosure incomplete or premature request');
+        await srClick('.pc-sr-decline');
+        await srWait(v=>v.closed&&v.enabled==='false'&&!v.consentVisible,'declined consent');
         if((await srState()).generated!==0)throw Error('Declined consent generated');
-        await srEval('__srLife.approve()');
         await srClick(srToggle);
-        await srWait(v=>v.generated===1&&v.enabled==='true','generation after consent');
+        await srWait(v=>v.consentVisible,'second actual consent disclosure');
+        await srClick('.pc-sr-allow');
+        await srWait(v=>v.generated===1&&v.enabled==='true'&&v.approvals===1&&!v.consentVisible,'generation after explicit consent');
         await srEval('__srLife.deliver()');
         await srWait(v=>v.replies.length===3&&v.replies[0]==="Prepare the release checklist.",'three replies');
         // Focus a chip, then induce an unchanged mutation; the focused button

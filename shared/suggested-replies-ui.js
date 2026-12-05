@@ -2,10 +2,10 @@ import { REPLY_PORT, REPLY_HOSTS, byteLength, validateReplyContext, validateSugg
 
 // Live-host selectors are candidates; fail closed on ambiguous roots/editors.
 const ADAPTERS = {
-  'chatgpt.com': ['#prompt-textarea','main','[data-message-author-role="user"]','[data-message-author-role="assistant"]','button[data-testid="stop-button"]'],
-  'chat.openai.com': ['#prompt-textarea','main','[data-message-author-role="user"]','[data-message-author-role="assistant"]','button[data-testid="stop-button"]'],
-  'gemini.google.com': ['rich-textarea .ql-editor[contenteditable="true"]','chat-window','user-query','model-response','button[aria-label*="Stop response" i]'],
-  'claude.ai': ['.ProseMirror[contenteditable="true"]','main','[data-testid="user-message"]','.font-claude-message','button[aria-label*="Stop" i]']
+  'chatgpt.com': ['#prompt-textarea,textarea[data-id="root"]','main','[data-message-author-role="user"]','[data-message-author-role="assistant"]','button[data-testid="stop-button"]'],
+  'chat.openai.com': ['#prompt-textarea,textarea[data-id="root"]','main','[data-message-author-role="user"]','[data-message-author-role="assistant"]','button[data-testid="stop-button"]'],
+  'gemini.google.com': ['rich-textarea .ql-editor[contenteditable]:not([contenteditable="false"]),div.ql-editor.textarea[contenteditable]:not([contenteditable="false"]),textarea[aria-label*="Enter a prompt" i]','chat-window','user-query','model-response','button[aria-label*="Stop response" i]'],
+  'claude.ai': ['.ProseMirror[contenteditable]:not([contenteditable="false"]),[data-testid="chat-input"][contenteditable]:not([contenteditable="false"])','main','[data-testid="user-message"]','.font-claude-message','button[aria-label*="Stop" i]']
 };
 const intersects = (a,b) => a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top;
 const viewport = () => ({left:0,top:0,right:innerWidth,bottom:innerHeight});
@@ -22,7 +22,12 @@ export function createReplyAdapter(hostname) {
     },
     threadRoot() {
       const roots = [...document.querySelectorAll(cfg[1])].filter(visible);
-      return roots.length === 1 ? roots[0] : null;
+      if (roots.length === 1) return roots[0];
+      // Multiple main landmarks are common. Resolve only a unique root with
+      // host-specific turn markers; never fall back to document/body.
+      const selector=cfg[2]+','+cfg[3];
+      const candidates=roots.filter(root=>root.querySelector(selector));
+      return candidates.length===1 ? candidates[0] : null;
     },
     turns() {
       const root = this.threadRoot();
@@ -56,12 +61,13 @@ function visibleRangeSamples(parent,r) {
   return xs.every(x=>ys.every(y=>parent.contains(document.elementFromPoint(x,y))));
 }
 
-// Read only complete, rendered text nodes in the viewport and clipping ancestors.
-// Never read innerText of an entire turn, which may include off-screen text.
+// Read complete visible text nodes, or individually verified complete words
+// from a partly clipped node. Never transmit an off-screen or clipped word.
+// A fixed range-check budget and tail limit prevent pathological scans.
 function visibleText(element, remaining) {
   if (!onScreen(element)) return '';
   const walker = document.createTreeWalker(element,NodeFilter.SHOW_TEXT);
-  let value='', node, scanned=0;
+  let value='', node, scanned=0, wordBudget=600;
   while ((node=walker.nextNode()) && scanned++<1200) {
     const p=node.parentElement;
     if (!p || !visible(p) || p.closest('button,[role="button"],textarea,input,[contenteditable="true"],[aria-hidden="true"],script,style,nav,aside,[hidden],svg,figure,[data-testid*="attachment" i],a[download]')) continue;
@@ -73,11 +79,29 @@ function visibleText(element, remaining) {
     }
     const range=document.createRange(); range.selectNodeContents(node);
     const rects=[...range.getClientRects()];
-    if (!rects.length || !rects.every(r=>r.width>0 && r.height>0 && r.left>=bounds.left && r.right<=bounds.right &&
-      r.top>=bounds.top && r.bottom<=bounds.bottom && visibleRangeSamples(p,r))) continue;
-    const text=node.data.replace(/\s+/g,' ').trim();
-    if (!text || byteLength(value+(value?' ':'')+text)>remaining) continue;
-    value+=(value?' ':'')+text;
+    const fullyVisible=r=>r.width>0 && r.height>0 && r.left>=bounds.left && r.right<=bounds.right &&
+      r.top>=bounds.top && r.bottom<=bounds.bottom && visibleRangeSamples(p,r);
+    if(!rects.length)continue;
+    const append=text=>{
+      const clean=text.replace(/\s+/g,' ').trim();
+      if(clean&&byteLength(value+(value?' ':'')+clean)<=remaining)value+=(value?' ':'')+clean;
+    };
+    if(rects.every(fullyVisible)&&byteLength(node.data)<=remaining){append(node.data);continue;}
+    // For a partly visible paragraph, consider only whole words whose own
+    // rendered ranges pass the same clipping and occlusion checks.
+    if(!wordBudget||!rects.some(r=>intersects(r,bounds)))continue;
+    const offset=Math.max(0,node.length-16000);
+    const tail=node.data.slice(offset);
+    const words=[...tail.matchAll(/\S+/g)].slice(-wordBudget);
+    for(const word of words){
+      if(wordBudget--<=0)break;
+      if(offset>0&&word.index===0)continue; // may begin mid-word
+      if(byteLength(word[0])>remaining)continue;
+      range.setStart(node,offset+word.index);
+      range.setEnd(node,offset+word.index+word[0].length);
+      const pieces=[...range.getClientRects()];
+      if(pieces.length&&pieces.every(fullyVisible))append(range.toString());
+    }
   }
   return value;
 }
@@ -160,8 +184,7 @@ export function insertEmptyReplyText(target, text, {readDraft, eligible, matches
 
 export function mountSuggestedReplies({root,readDraft,insert,canUse,notify}, {
   adapter=createReplyAdapter(location.hostname),
-  connect=()=>chrome.runtime.connect({name:REPLY_PORT}),
-  approve=message=>confirm(message)
+  connect=()=>chrome.runtime.connect({name:REPLY_PORT})
 }={}) {
   if(!adapter)return null;
   const dock=document.createElement('div');dock.className='pc-suggested-replies';dock.hidden=true;
@@ -175,16 +198,34 @@ export function mountSuggestedReplies({root,readDraft,insert,canUse,notify}, {
   items.id='pc-suggested-reply-items';
   expand.hidden=true;expand.setAttribute('aria-label','Expand suggested replies');expand.setAttribute('aria-controls',items.id);expand.setAttribute('aria-expanded','false');
   dock.append(toggle,expand,items,status);root.append(dock);
+  // User-opened, non-modal extension-owned disclosure. Native confirm() can
+  // be suppressed by browsers/hosts, and the old mock bypassed that path.
+  const consentPanel=document.createElement('section');
+  consentPanel.className='pc-sr-consent';consentPanel.hidden=true;
+  consentPanel.setAttribute('role','dialog');
+  consentPanel.setAttribute('aria-labelledby','pc-sr-consent-title');
+  consentPanel.setAttribute('aria-describedby','pc-sr-consent-description');
+  const consentTitle=document.createElement('strong');
+  consentTitle.id='pc-sr-consent-title';consentTitle.textContent='Enable Suggested Replies?';
+  const disclosure=document.createElement('p');disclosure.id='pc-sr-consent-description';
+  const consentActions=document.createElement('div');consentActions.className='pc-sr-consent-actions';
+  const allow=document.createElement('button'), decline=document.createElement('button');
+  allow.type=decline.type='button';allow.className=decline.className='pc-sr-chip';
+  allow.classList.add('pc-sr-allow');decline.classList.add('pc-sr-decline');
+  allow.textContent='Allow';decline.textContent='Cancel';
+  consentActions.append(decline,allow);consentPanel.append(consentTitle,disclosure,consentActions);
+  root.append(consentPanel);
   let port=null,enabled=false,route=location.href,geometry=null,threadAtConsent=null,composerAtConsent=null,
     timer=0,requestTimer=0,handshake=0,surfaceTimer=0,threadObserver=null,surfaceObserver=null,
     state='idle',pending=null,cache=null,lastAttempt=null,stable=null,streaming=false,retryAt=0,collapsed=false,
-    renderedState=null,renderedBatch=null,renderedEnabled=false,threadTimer=0;
+    renderedState=null,renderedBatch=null,renderedEnabled=false,threadTimer=0,consentModel='';
   const announce=text=>{status.textContent=text;toggle.title=(enabled?'Visible chat excerpts go to OpenRouter. ':'')+text;};
+  const problem=text=>{announce(text);notify?.(text);};
   const valid=()=>canUse()&&!document.hidden&&document.hasFocus()&&location.href===route&&geometry&&
     adapter.composer()===geometry.target&&geometry.target===composerAtConsent&&adapter.threadRoot()===threadAtConsent;
 
   function close(message='Suggested Replies off.') {
-    const p=port;port=null;enabled=false;
+    const p=port;port=null;enabled=false;consentModel='';consentPanel.hidden=true;
     for(const id of [timer,requestTimer,handshake,surfaceTimer,threadTimer])clearTimeout(id);
     timer=requestTimer=handshake=surfaceTimer=threadTimer=0;
     threadObserver?.disconnect();surfaceObserver?.disconnect();threadObserver=surfaceObserver=null;
@@ -262,7 +303,11 @@ export function mountSuggestedReplies({root,readDraft,insert,canUse,notify}, {
     }
     streaming=false;
     const current=visibleReplySnapshot(adapter);
-    if(!current){cancel();cache=null;state='empty';render();announce('No eligible visible response.');return;}
+    if(!current){
+      cancel();cache=null;state='empty';render();
+      announce('No eligible visible response. Scroll to the latest reply and select Retry. Sensitive text is excluded.');
+      return;
+    }
     if(sameReplySnapshot(pending,current))return;
     if(pending){cancel();state='idle';}
     if(sameReplySnapshot(cache,current)){state='ready';render();return;}
@@ -309,27 +354,35 @@ export function mountSuggestedReplies({root,readDraft,insert,canUse,notify}, {
   toggle.addEventListener('click',e=>{
     if(!e.isTrusted)return;
     if(port){close();return;}
-    if(!geometry||!canUse()||document.hidden||!document.hasFocus()||adapter.composer()!==geometry.target)return;
-    const thread=adapter.threadRoot();if(!thread)return;
+    if(!geometry||!canUse()||document.hidden||!document.hasFocus()||adapter.composer()!==geometry.target){
+      problem('Suggested Replies cannot identify the active composer. Refresh the chat and try again.');return;
+    }
+    const thread=adapter.threadRoot();
+    if(!thread){problem('Suggested Replies cannot identify a unique conversation on this page. Open a chat and retry.');return;}
     route=location.href;threadAtConsent=thread;composerAtConsent=geometry.target;
-    let p;try{p=connect();}catch{close('Extension unavailable.');return;}
+    let p;try{p=connect();}catch{close('Extension unavailable.');problem('Extension unavailable. Reload it in chrome://extensions and refresh the chat.');return;}
     port=p;toggle.textContent='Connecting…';announce('Checking OpenRouter settings…');
-    handshake=setTimeout(()=>close('Connection timed out.'),10000);
-    p.onDisconnect.addListener(()=>{if(port===p)close('Connection closed. Enable again.');});
+    handshake=setTimeout(()=>{close('Connection timed out.');problem('Suggested Replies could not connect. Reload the extension and retry.');},10000);
+    p.onDisconnect.addListener(()=>{if(port===p){close('Connection closed. Enable again.');problem('Suggested Replies disconnected. Enable again after checking extension Settings.');}});
     p.onMessage.addListener(m=>{
       if(port!==p)return;
       if(!valid()){close();return;}
-      if(m.type==='unavailable'){close(m.code==='NO_KEY'?'Configure OpenRouter in extension Settings.':'Suggested Replies unavailable.');notify(status.textContent);return;}
+      if(m.type==='unavailable'){
+        const msg={NO_KEY:'Open PromptOptimizer Settings → OpenRouter and save an API key.',SETTINGS:'Check the saved OpenRouter model and key in Settings.',STORAGE_BLOCKED:'Protected extension storage is unavailable. Reload the extension.'}[m.code]||'Suggested Replies unavailable.';
+        close(msg);problem(msg);return;
+      }
       if(m.type==='ready'){
+        if(enabled||consentModel||typeof m.model!=='string'||!m.model)return;
         clearTimeout(handshake);
-        if(!approve('Suggested Replies sends up to six visible conversation turns (4,000 bytes) to OpenRouter and its model provider using '+m.model+'. API charges may apply. Enable for this conversation?')){close();return;}
-        if(!valid()){close();return;}
-        handshake=setTimeout(()=>close('Connection timed out.'),10000);
-        try{p.postMessage({type:'approve',model:m.model,route,approved:true});}catch{close('Connection unavailable.');}
+        consentModel=m.model;
+        disclosure.textContent='Allow PromptOptimizer to send up to six visible conversation turns (4,000 bytes) to OpenRouter and its model provider using '+m.model+'? API charges may apply. Only this conversation is enabled. Nothing is sent until you choose Allow.';
+        consentPanel.hidden=false;
+        decline.focus({preventScroll:true});
+        handshake=setTimeout(()=>{close('Consent expired.');problem('Consent expired. Select Replies again.');},90000);
         return;
       }
       if(m.type==='enabled'&&!enabled){
-        clearTimeout(handshake);enabled=true;toggle.textContent='Replies · Cloud';toggle.setAttribute('aria-pressed','true');
+        clearTimeout(handshake);consentPanel.hidden=true;consentModel='';enabled=true;toggle.textContent='Replies · Cloud';toggle.setAttribute('aria-pressed','true');
         toggle.setAttribute('aria-label','Disable Suggested Replies');
         announce('On: visible conversation excerpts leave this device.');render();observe();consider();return;
       }
@@ -341,11 +394,24 @@ export function mountSuggestedReplies({root,readDraft,insert,canUse,notify}, {
       const replies=m.code==='OK'?validateSuggestedReplies(JSON.stringify({replies:m.replies}),prior.context):null;
       if(replies){cache={...prior,replies};state='ready';announce('Three replies ready.');}
       else{cache=null;state=m.code==='RATE_LIMIT'?'rate':['EMPTY','UNSAFE_OR_EMPTY'].includes(m.code)?'empty':'error';
-        retryAt=Date.now()+Math.max(0,Number(m.retryMs)||0);announce(m.code==='RATE_LIMIT'?'Rate limited. Retry after cooldown.':'No valid replies. Retry or check Settings.');}
+        retryAt=Date.now()+Math.max(0,Number(m.retryMs)||0);
+        const msg={RATE_LIMIT:'Rate limited. Retry after cooldown.',PROVIDER_AUTH:'OpenRouter rejected the key. Check Settings.',PROVIDER_CREDIT:'OpenRouter reports insufficient credits. Choose a free model or check your account.',PROVIDER_MODEL:'The configured OpenRouter model is unavailable. Check Settings.',PROVIDER_ERROR:'OpenRouter returned an error. Retry or check Settings.',UNSAFE_OR_EMPTY:'No eligible visible text or possible credential. Scroll to the latest reply and retry.',EMPTY:'The model did not return three valid distinct replies. Retry or choose another model.',CANCELLED:'Request cancelled. Retry when ready.'}[m.code]||'Generation unavailable. Retry or check Settings.';
+        problem(msg);}
       render();
     });
     try{p.postMessage({type:'prepare'});}catch{close('Connection unavailable.');}
   });
+  allow.addEventListener('click',e=>{
+    if(!e.isTrusted||consentPanel.hidden||!port||!consentModel)return;
+    if(!valid()){close('Conversation changed.');problem('Conversation changed. Enable again.');return;}
+    const model=consentModel;
+    consentPanel.hidden=true;
+    clearTimeout(handshake);
+    handshake=setTimeout(()=>{close('Connection timed out.');problem('Approval was not acknowledged. Enable again.');},10000);
+    try{port.postMessage({type:'approve',model,route,approved:true});}catch{close('Connection unavailable.');problem('Connection unavailable. Enable again.');}
+  });
+  decline.addEventListener('click',e=>{if(e.isTrusted){close('Consent declined.');toggle.focus({preventScroll:true});}});
+  consentPanel.addEventListener('keydown',e=>{if(e.key==='Escape'){e.preventDefault();close('Consent declined.');toggle.focus({preventScroll:true});}});
   expand.addEventListener('click',e=>{
     if(!e.isTrusted)return;
     collapsed=false;place();
@@ -355,7 +421,7 @@ export function mountSuggestedReplies({root,readDraft,insert,canUse,notify}, {
   dock.addEventListener('keydown',e=>{if(e.key==='Escape'){collapsed=true;place();toggle.focus();}});
   document.addEventListener('visibilitychange',()=>{if(document.hidden&&port)close('Tab inactive. Enable again.');});
   window.addEventListener('pagehide',()=>close());
-  window.addEventListener('blur',()=>{if(enabled)close('Window inactive. Enable again.');});
+  window.addEventListener('blur',()=>{if(port)close('Window inactive. Enable again.');});
   window.addEventListener('popstate',syncSurface);window.addEventListener('hashchange',syncSurface);
   return {
     position(target,anchor,star,controls){
