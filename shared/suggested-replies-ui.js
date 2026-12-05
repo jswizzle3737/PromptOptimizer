@@ -74,7 +74,7 @@ function visibleText(element, remaining) {
     const range=document.createRange(); range.selectNodeContents(node);
     const rects=[...range.getClientRects()];
     if (!rects.length || !rects.every(r=>r.width>0 && r.height>0 && r.left>=bounds.left && r.right<=bounds.right &&
-      r.top>=bounds.top && r.bottom<=bounds.bottom && visibleRangeSamples(p,r)))) continue;
+      r.top>=bounds.top && r.bottom<=bounds.bottom && visibleRangeSamples(p,r))) continue;
     const text=node.data.replace(/\s+/g,' ').trim();
     if (!text || byteLength(value+(value?' ':'')+text)>remaining) continue;
     value+=(value?' ':'')+text;
