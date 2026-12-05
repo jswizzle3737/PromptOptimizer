@@ -149,9 +149,13 @@ chrome.permissions.onRemoved.addListener(async () => {
 async function openOptimizer(tab, payload) {
   if (!tab?.id || !(await storageIsolationReady)) return;
 
+  // Delivery alone is not proof the content script opened a usable modal.
+  const sendOpen = async () => {
+    const response = await chrome.tabs.sendMessage(tab.id, { type: 'OPEN_OPTIMIZER_MODAL', payload });
+    return response?.opened === true || response?.superseded === true;
+  };
   try {
-    await chrome.tabs.sendMessage(tab.id, { type: 'OPEN_OPTIMIZER_MODAL', payload });
-    return;
+    if (await sendOpen()) return;
   } catch {
     // No receiving end yet — fall through to injection.
   }
@@ -159,10 +163,8 @@ async function openOptimizer(tab, payload) {
   try {
     await chrome.scripting.insertCSS({ target: { tabId: tab.id }, files: ['content/content.css'] });
     await chrome.scripting.executeScript({ target: { tabId: tab.id }, files: ['content/content.js'] });
-    // The content script registers its message listener synchronously and queues
-    // the request until its UI has finished loading.
-    await chrome.tabs.sendMessage(tab.id, { type: 'OPEN_OPTIMIZER_MODAL', payload });
-    return;
+    // The content script acknowledges only after initialization and opening.
+    if (await sendOpen()) return;
   } catch (err) {
     console.warn('PromptOptimizer cannot run on this page, using the popup instead:', err);
   }

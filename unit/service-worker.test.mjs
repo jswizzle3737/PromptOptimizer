@@ -16,7 +16,7 @@ function resetBehaviour() {
   registered = [];
   for (const k of Object.keys(behaviour)) delete behaviour[k];
   Object.assign(behaviour, {
-    sendMessage: async () => undefined,
+    sendMessage: async () => ({ opened: true }),
     executeScript: async () => undefined,
     openPopup: async () => undefined,
     contains: async () => true,
@@ -105,9 +105,28 @@ test('a tab with no content script gets one injected, then the message', async (
   let first = true;
   behaviour.sendMessage = async () => {
     if (first) { first = false; throw new Error('Receiving end does not exist'); }
+    return { opened: true };
   };
   await fire('menu', { menuItemId: 'promptcraft-optimize-selection', selectionText: 'hello' }, { id: 7 });
   assert.deepEqual(names().filter(n => n !== 'query'), ['sendMessage', 'insertCSS', 'executeScript', 'sendMessage']);
+});
+
+test('delivered but unacknowledged modal request retries injection and falls back safely', async () => {
+  behaviour.sendMessage = async () => undefined;
+  await fire('menu', { menuItemId: 'promptcraft-optimize-selection', selectionText: 'synthetic draft' }, { id: 7 });
+  assert.deepEqual(names().filter(n => n !== 'query'), ['sendMessage', 'insertCSS', 'executeScript', 'sendMessage', 'openPopup']);
+  assert.equal(stub.__session.promptcraft_pending.text, 'synthetic draft');
+  assert.ok(!('promptcraft_pending' in stub));
+});
+
+test('failed initialization response falls back; superseded request does not open a second surface', async () => {
+  behaviour.sendMessage = async () => ({ opened: false });
+  await fire('menu', { menuItemId: 'promptcraft-optimize-selection', selectionText: '' }, { id: 7 });
+  assert.ok(names().includes('openPopup'));
+  calls.length = 0;
+  behaviour.sendMessage = async () => ({ opened: false, superseded: true });
+  await fire('command', 'open-optimizer', { id: 7 });
+  assert.deepEqual(names(), ['sendMessage']);
 });
 
 test('a page extensions cannot script falls back to the popup with the text parked', async () => {

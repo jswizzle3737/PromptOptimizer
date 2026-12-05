@@ -1,0 +1,86 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import vm from 'node:vm';
+
+// Exercise the exact content-script bootstrap and message listener in a small
+// isolated runtime. The real wire/DOM paths remain covered by Chromium fixtures.
+const src = readFileSync(new URL('../content/content.js', import.meta.url), 'utf8');
+const marker = '  const FALLBACK_FRAMEWORKS = [';
+const start = src.slice(0, src.indexOf(marker));
+assert.ok(start.includes('chrome.runtime.onMessage.addListener'));
+function fixture({ body = {}, result = true, href = 'https://chatgpt.com/' } = {}) {
+  let listener, opened = 0, resolve;
+  const pending = new Promise(r => { resolve = r; });
+  const timers = new Set();
+  const ctx = vm.createContext({
+    window: {}, document: { body }, location: new URL(href),
+    URL, chrome: { runtime: {
+      getURL: p => 'chrome-extension://fixture/' + p,
+      getManifest: () => ({ content_scripts: [{ matches: ['https://chatgpt.com/*'] }] }),
+      onMessage: { addListener: fn => { listener = fn; } }
+    } },
+    setTimeout: fn => { timers.add(fn); return fn; },
+    clearTimeout: fn => timers.delete(fn),
+    startup: pending,
+    recordOpen: () => opened++
+  });
+  const code = start + `
+    let isModalOpen = false;
+    initialization = startup;
+    handleOpen = async () => { recordOpen(); isModalOpen = true; };
+  })();`;
+  const run = () => vm.runInContext(code, ctx);
+  const send = () => new Promise((ok, no) => {
+    if (listener?.({ type: 'OPEN_OPTIMIZER_MODAL', payload: {} }, {}, ok) !== true) no(Error('No async reply'));
+  });
+  return {ctx, run, send, resolve: (value = result) => resolve(value),
+    timeout: () => { for (const cb of [...timers]) cb(); }, opened: () => opened, listener: () => listener};
+}
+test('early injection without a body remains retryable', () => {
+  const f = fixture({ body: null });
+  f.run();
+  assert.notEqual(f.ctx.window.__promptcraft_loaded, true);
+  f.ctx.document.body = {};
+  f.run();
+  assert.equal(f.ctx.window.__promptcraft_loaded, true);
+  assert.equal(typeof f.listener(), 'function');
+});
+test('open waits for startup and acknowledges actual open', async () => {
+  const f = fixture(); f.run();
+  const response = f.send();
+  assert.equal(f.opened(), 0);
+  f.resolve(true);
+  assert.equal((await response).opened, true);
+  assert.equal(f.opened(), 1);
+});
+test('failed startup never opens and reports failure', async () => {
+  const f = fixture(); f.run();
+  const response = f.send(); f.resolve(false);
+  assert.equal((await response).opened, false);
+  assert.equal(f.opened(), 0);
+});
+test('startup timeout cannot cause a delayed second open after popup fallback', async () => {
+  const f = fixture(); f.run();
+  const response = f.send(); f.timeout();
+  assert.equal((await response).opened, false);
+  f.resolve(true);
+  await Promise.resolve();
+  assert.equal(f.opened(), 0);
+});
+test('newer pending open supersedes older request without duplicate opening', async () => {
+  const f = fixture(); f.run();
+  const first = f.send(), second = f.send(); f.resolve(true);
+  assert.equal((await first).superseded, true);
+  assert.equal((await second).opened, true);
+  assert.equal(f.opened(), 1);
+});
+
+test('revoking an optional site while startup is pending cancels the open without popup fallback', async () => {
+  const f = fixture({ href: 'https://optional.invalid/' }); f.run();
+  const response = f.send();
+  f.listener()({ type: 'OPTIMIZER_SITE_DISABLED', origin: 'https://optional.invalid' }, {}, () => {});
+  f.resolve(true);
+  assert.equal((await response).superseded, true);
+  assert.equal(f.opened(), 0);
+});

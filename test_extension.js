@@ -1965,6 +1965,35 @@ async function runTests() {
       });
       console.log(`✓ PromptOptimizer Shadow DOM Injected into Chat Page: ${hostCheck.result.value}`);
 
+      // Exercise a host SPA replacing the body without a navigation. Keep the
+      // actual fixture composer and its listeners; remove only the old body/host.
+      const bodyRecovery = await pageClient.send('Runtime.evaluate', {
+        expression: `(async () => {
+          const oldBody = document.body;
+          const oldHost = document.getElementById('promptcraft-root-host');
+          if (!oldHost?.shadowRoot) throw Error('Missing original extension host');
+          const replacement = oldBody.cloneNode(false);
+          for (const node of oldBody.childNodes) if (node !== oldHost) replacement.appendChild(node.cloneNode(true));
+          // No mutation inside oldBody before it is detached. An observer
+          // attached only to oldBody would miss this replacement.
+          oldBody.replaceWith(replacement);
+          const deadline = Date.now() + 3000;
+          while (Date.now() < deadline) {
+            if (oldHost.isConnected && oldHost.parentNode === replacement &&
+                document.querySelectorAll('#promptcraft-root-host').length === 1) {
+              // Restore the original fixture nodes/listeners for the remaining tests.
+              for (const node of [...replacement.childNodes]) if (node !== oldHost) node.remove();
+              for (const node of [...oldBody.childNodes]) replacement.insertBefore(node, oldHost);
+              return true;
+            }
+            await new Promise(resolve => setTimeout(resolve, 100));
+          }
+          return false;
+        })()`, awaitPromise: true, returnByValue: true
+      });
+      if (bodyRecovery.result.value !== true) throw Error('Extension did not recover after SPA body replacement');
+      console.log('✓ Content script recovered the same host after SPA body replacement');
+
       // Test-only CDP bridge: set up synthetic settings in the trusted Options
       // page, not in the content script. No production message bypass is added.
       await pageClient.send('Runtime.addBinding', { name: '__fixtureStorageRequest' });
@@ -2060,7 +2089,8 @@ async function runTests() {
             const tabs = await chrome.tabs.query({ url: 'http://127.0.0.1/*' });
             const tab = tabs.find(t => (t.url || '').includes(${JSON.stringify(urlFragment)})) || tabs[0];
             if (!tab?.id) throw new Error('No matching test tab found');
-            await chrome.tabs.sendMessage(tab.id, { type: 'OPEN_OPTIMIZER_MODAL', payload: { fromShortcut: true } });
+            const reply = await chrome.tabs.sendMessage(tab.id, { type: 'OPEN_OPTIMIZER_MODAL', payload: { fromShortcut: true } });
+            if (reply?.opened !== true) throw Error('In-page modal did not acknowledge successful opening');
             return tab.id;
           })()`
         });
