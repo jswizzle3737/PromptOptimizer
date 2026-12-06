@@ -199,6 +199,7 @@ const fixedTemperature = model => /^(?:openai\/)?(?:o\d|gpt-[56])/i.test(String(
 
 const chatCompletionsSpec = (name, url, extraHeaders = {}, tokenField = 'max_tokens') => ({
   name,
+  acceptsDoneMarker: true,
   request: ({ systemPrompt, userMessage, apiKey, model, maxTokens, stream }) => ({
     url,
     headers: { Authorization: `Bearer ${apiKey}`, ...extraHeaders },
@@ -214,7 +215,8 @@ const chatCompletionsSpec = (name, url, extraHeaders = {}, tokenField = 'max_tok
   truncated: data => data.choices?.[0]?.finish_reason === 'length',
   parseEvent: data => ({
     delta: data.choices?.[0]?.delta?.content || '',
-    truncated: data.choices?.[0]?.finish_reason === 'length'
+    truncated: data.choices?.[0]?.finish_reason === 'length',
+    complete: typeof data.choices?.[0]?.finish_reason === 'string' && Boolean(data.choices[0].finish_reason)
   })
 });
 
@@ -235,7 +237,9 @@ const PROVIDERS = {
     truncated: data => data.candidates?.[0]?.finishReason === 'MAX_TOKENS',
     parseEvent: data => ({
       delta: geminiText(data.candidates?.[0]),
-      truncated: data.candidates?.[0]?.finishReason === 'MAX_TOKENS'
+      truncated: data.candidates?.[0]?.finishReason === 'MAX_TOKENS',
+      complete: typeof data.candidates?.[0]?.finishReason === 'string' &&
+        Boolean(data.candidates[0].finishReason) && data.candidates[0].finishReason !== 'FINISH_REASON_UNSPECIFIED'
     })
   },
 
@@ -264,7 +268,8 @@ const PROVIDERS = {
     truncated: data => data.stop_reason === 'max_tokens',
     parseEvent: data => ({
       delta: data.type === 'content_block_delta' ? (data.delta?.text || '') : '',
-      truncated: data.type === 'message_delta' && data.delta?.stop_reason === 'max_tokens'
+      truncated: data.type === 'message_delta' && data.delta?.stop_reason === 'max_tokens',
+      complete: data.type === 'message_stop'
     })
   },
 
@@ -275,6 +280,7 @@ const PROVIDERS = {
 
   omniroute: {
     name: 'OmniRoute',
+    acceptsDoneMarker: true,
     request: ({ systemPrompt, userMessage, apiKey, model, baseUrl, maxTokens, stream }) => {
       const base = normalizeBaseUrl(baseUrl || PROVIDER_DEFAULTS.omniroute.baseUrl);
       if (!base) {
@@ -297,7 +303,8 @@ const PROVIDERS = {
     truncated: data => data.choices?.[0]?.finish_reason === 'length',
     parseEvent: data => ({
       delta: data.choices?.[0]?.delta?.content || '',
-      truncated: data.choices?.[0]?.finish_reason === 'length'
+      truncated: data.choices?.[0]?.finish_reason === 'length',
+      complete: typeof data.choices?.[0]?.finish_reason === 'string' && Boolean(data.choices[0].finish_reason)
     })
   }
 };
@@ -420,19 +427,30 @@ async function readEventStream(response, spec, onToken, onActivity) {
   let text = '';
   let truncated = false;
   let finished = false;
+  let complete = false;
 
   const handleLine = line => {
     if (!line.startsWith('data:')) return;
     const payload = line.slice(5).trim();
-    if (!payload || payload === '[DONE]') return;
+    if (!payload) return;
+    if (payload === '[DONE]') {
+      if (spec.acceptsDoneMarker) complete = true;
+      return;
+    }
     let data;
-    try { data = JSON.parse(payload); } catch { return; }
+    try { data = JSON.parse(payload); } catch {
+      throw new Error(`${spec.name} invalid stream event.`);
+    }
+    if (!data || typeof data !== 'object' || Array.isArray(data)) {
+      throw new Error(`${spec.name} invalid stream event.`);
+    }
     if (data.error || data.type === 'error') {
       throw new Error(`${spec.name} stream error: ${data.error?.message || 'unknown error'}`);
     }
     const ev = spec.parseEvent(data);
     if (ev.delta) { text += ev.delta; onToken(ev.delta); }
     if (ev.truncated) truncated = true;
+    if (ev.complete) complete = true;
   };
 
   try {
@@ -447,6 +465,7 @@ async function readEventStream(response, spec, onToken, onActivity) {
     }
     buffer += decoder.decode();
     if (buffer) handleLine(buffer);
+    if (!complete) throw new Error(`${spec.name} stream ended before completion.`);
     return { text, truncated };
   } finally {
     if (!finished) {
