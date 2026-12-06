@@ -127,12 +127,11 @@ export async function runLocalNano({ systemPrompt, userMessage, timeoutMs, signa
       return { text: await session.prompt(boundedMessage, { signal: combined }), truncated: false };
     }
 
-    /* Older Chrome builds yielded the whole text so far on every chunk; current
-       builds yield deltas. Accept both. */
+    // The supported Prompt API yields independent deltas, not cumulative text.
+    // Prefix matching cannot distinguish a repeated token from a snapshot.
     let text = '';
     for await (const chunk of session.promptStreaming(boundedMessage, { signal: combined })) {
-      const piece = String(chunk ?? '');
-      const delta = piece.startsWith(text) && text ? piece.slice(text.length) : piece;
+      const delta = String(chunk ?? '');
       if (!delta) continue;
       text += delta;
       onToken(delta);

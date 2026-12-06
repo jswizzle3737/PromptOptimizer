@@ -59,7 +59,8 @@ test('anthropic: streams content_block_delta and flags max_tokens as truncated',
     { type: 'message_start', message: {} },
     { type: 'content_block_delta', delta: { type: 'text_delta', text: 'Part one' } },
     { type: 'content_block_delta', delta: { type: 'text_delta', text: ', part two' } },
-    { type: 'message_delta', delta: { stop_reason: 'max_tokens' } }
+    { type: 'message_delta', delta: { stop_reason: 'max_tokens' } },
+    { type: 'message_stop' }
   ]));
   const tokens = [];
   const r = await optimizePrompt(RAW, { onToken: t => tokens.push(t) });
@@ -126,7 +127,7 @@ test('onStart fires for the primary engine and again for each fallback', async (
   installChromeStub(settings({ preferredEngine: 'openai', openaiApiKey: 'BAD', geminiApiKey: 'G', allowCloudFallback: true, fallback1Engine: 'gemini' }));
   stubFetch(url => url.includes('openai.com')
     ? jsonResponse({ error: { message: 'bad key' } }, 401)
-    : sseResponse([{ candidates: [{ content: { parts: [{ text: 'From Gemini' }] } }] }]));
+    : sseResponse([{ candidates: [{ content: { parts: [{ text: 'From Gemini' }] }, finishReason: 'STOP' }] }]));
   const starts = [];
   const r = await optimizePrompt(RAW, { onToken: () => {}, onStart: e => starts.push(e) });
   assert.deepEqual(starts, ['openai', 'gemini']);
