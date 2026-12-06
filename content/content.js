@@ -11,8 +11,8 @@
 
 (() => {
   if (window.__promptcraft_loaded) return;
+  if (!document.body) return; // An early injection may be retried when a body exists.
   window.__promptcraft_loaded = true;
-  if (!document.body) return; // XML documents and similar have nothing to attach to
 
   const SHARED = chrome.runtime.getURL('shared/');
   const LOGO_URL = chrome.runtime.getURL('assets/logo.png');
@@ -21,7 +21,8 @@
      command) and messages it immediately, before the UI below has finished
      loading. Register the listener synchronously and queue the request. */
   let handleOpen = null;
-  let queuedOpen = null;
+  let initialization = Promise.resolve(false);
+  let openGeneration = 0;
   let handleSiteDisabled = null;
   let siteAvailable = false;
   const origin = location.origin;
@@ -30,15 +31,42 @@
     return site.protocol === location.protocol && site.hostname === location.hostname &&
       (!site.port || site.port === location.port);
   });
-  chrome.runtime.onMessage.addListener(message => {
+  chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
     if (message?.type === 'OPTIMIZER_SITE_DISABLED' && message.origin === origin && !builtInSite) {
-      queuedOpen = null;
+      openGeneration++;
       handleSiteDisabled?.();
       return;
     }
     if (message?.type !== 'OPEN_OPTIMIZER_MODAL') return;
-    if (handleOpen) handleOpen(message.payload || {});
-    else queuedOpen = message.payload || {};
+    const generation = ++openGeneration;
+    (async () => {
+      let timer;
+      try {
+        const ready = await Promise.race([
+          initialization,
+          new Promise(resolve => { timer = setTimeout(() => resolve(false), 5000); })
+        ]);
+        if (generation !== openGeneration) {
+          sendResponse({ opened: false, superseded: true });
+          return;
+        }
+        if (!ready || !handleOpen) {
+          sendResponse({ opened: false });
+          return;
+        }
+        await handleOpen(message.payload || {});
+        sendResponse(generation === openGeneration
+          ? { opened: isModalOpen }
+          : { opened: false, superseded: true });
+      } catch {
+        sendResponse(generation === openGeneration
+          ? { opened: false }
+          : { opened: false, superseded: true });
+      } finally {
+        clearTimeout(timer);
+      }
+    })();
+    return true;
   });
 
   const FALLBACK_FRAMEWORKS = [
@@ -389,7 +417,16 @@
     }
   }
 
-  init();
+  initialization = init().then(() => true, () => {
+    // Keep partially wired scripts from registering duplicate handlers. A page
+    // reload starts clean; an explicit open request can use the toolbar popup.
+    handleOpen = null;
+    siteAvailable = false;
+    isModalOpen = false;
+    host.remove();
+    console.warn('[PromptOptimizer] In-page startup failed. Reload the page or use the toolbar popup.');
+    return false;
+  });
 
   async function init() {
     let css = '';
@@ -414,7 +451,7 @@
     if (builtInSite && window.top === window && ['chatgpt.com','chat.openai.com','gemini.google.com','claude.ai'].includes(location.hostname)) {
       try { suggestedReplies = await import(SHARED + 'suggested-replies-ui.js'); } catch { /* optional feature fails closed */ }
     }
-    wire({ root, ds, suggestedReplies });
+    await wire({ root, ds, suggestedReplies });
   }
 
   /* SPAs sometimes replace the whole body; put the host back if that happens. */
@@ -1277,7 +1314,7 @@
       }
       const intent = lastOriginal && latest ? ds?.scorer?.reviewPromptIntent(lastOriginal, latest) : null;
       if (intent) {
-        qualityChip.textContent += intent.limited ? ' · Intent scan partial' : intent.conflictCount ? ' · Review ' + intent.conflictCount + ' potential conflicts' : intent.missingCount ? ' · Review ' + intent.missingCount + ' potential omissions' : intent.checked ? ' · ' + intent.retained + '/' + intent.checked + ' markers retained' : ' · Intent not assessed';
+        qualityChip.textContent += intent.limited ? ' · Intent scan partial' : intent.conflictCount ? ' · Review ' + intent.conflictCount + ' potential conflicts' : intent.missingCount ? ' · Review ' + intent.missingCount + ' potential omissions' : intent.checked ? ' · ' + intent.retained + '/' + intent.checked + ' lexical markers retained · Meaning unverified' : ' · Meaning unverified (no markers)';
         bits.push(ds.scorer.intentReviewSummary(intent));
       }
       qualityChip.title = bits.join(' · ');
@@ -2936,7 +2973,7 @@
       siteAvailable = enabled;
       if (enabled) {
         ensureHost();
-        pageObserver.observe(document.body, { childList: true, subtree: true });
+        pageObserver.observe(document.documentElement, { childList: true, subtree: true });
         if (widgetEnabled) autoDetectAndPosition();
       } else {
         pageObserver.disconnect();
@@ -3057,7 +3094,7 @@
     });
 
     /* Initial state ----------------------------------------------------- */
-    (async () => {
+    return (async () => {
       let stored = {};
       try {
         stored = await readPageState(['settings', 'frameworks', 'sites']);
@@ -3075,11 +3112,6 @@
       refreshPlatformIdentity();
       if (builtInSite || (stored.promptcraft_sites || []).includes(origin)) setSiteAvailable(true);
       await renderFrameworkTabs({ frameworks: stored.promptcraft_frameworks, settings });
-      if (queuedOpen) {
-        const queued = queuedOpen;
-        queuedOpen = null;
-        handleOpen(queued);
-      }
       if (siteAvailable && widgetEnabled) {
         setTimeout(autoDetectAndPosition, 800);
         setTimeout(autoDetectAndPosition, 2000);

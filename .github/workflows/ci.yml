@@ -19,6 +19,8 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v7
+        with:
+          persist-credentials: false
 
       - name: System tools
         run: |
@@ -70,11 +72,12 @@ jobs:
           node --input-type=module <<'EOF'
           import { readFileSync } from 'node:fs';
           import { spawnSync } from 'node:child_process';
+          import { assertIdenticalManifest } from './release-tools/manifest-integrity.mjs';
 
-          const raw = readFileSync('manifest.json', 'utf8');
+          const raw = readFileSync('manifest.json');
           let manifest;
           try {
-            manifest = JSON.parse(raw);
+            manifest = JSON.parse(raw.toString('utf8'));
           } catch (err) {
             console.error(`manifest.json is not valid JSON: ${err.message}`);
             process.exit(1);
@@ -103,13 +106,14 @@ jobs:
           if (tested.status !== 0) {
             fail(tested.stderr || tested.stdout || `unzip -t failed for ${zip}`);
           }
-          const packed = spawnSync('unzip', ['-p', zip, 'manifest.json'], { encoding: 'utf8' });
+          const packed = spawnSync('unzip', ['-p', zip, 'manifest.json']);
           if (packed.status !== 0) {
             fail(`${zip} does not contain manifest.json`);
           }
           let packedManifest;
           try {
-            packedManifest = JSON.parse(packed.stdout);
+            assertIdenticalManifest(raw, packed.stdout);
+            packedManifest = JSON.parse(packed.stdout.toString('utf8'));
           } catch (err) {
             fail(`packaged manifest.json is not valid JSON: ${err.message}`);
           }
@@ -130,8 +134,14 @@ jobs:
             'https://github.com/jswizzle3737/PromptOptimizer/releases/download/v1.7.2/promptoptimizer-1.7.2.zip' \
             --output "$RUNNER_TEMP/promptoptimizer-1.7.2.zip"
           printf '%s  %s\n' 'cfd88244c752fbf9bd5162431c06f712bcf59036490012a82db68de01dbb126e' "$RUNNER_TEMP/promptoptimizer-1.7.2.zip" | sha256sum --check --strict
-          node test_upgrade.mjs "$RUNNER_TEMP/promptoptimizer-1.7.2.zip" dist/promptoptimizer-1.8.0.zip
-        timeout-minutes: 3
+          version="$(node -p 'require("./manifest.json").version')"
+          node test_upgrade.mjs "$RUNNER_TEMP/promptoptimizer-1.7.2.zip" "dist/promptoptimizer-$version.zip"
+          curl --fail --silent --show-error --retry 3 --location \
+            'https://github.com/jswizzle3737/PromptOptimizer/releases/download/v1.8.0/promptoptimizer-1.8.0.zip' \
+            --output "$RUNNER_TEMP/promptoptimizer-1.8.0.zip"
+          printf '%s  %s\n' '78c3bed31482dc37dd89d709953c34d9f18aff7db311f8a1eeb1fd508f1c2072' "$RUNNER_TEMP/promptoptimizer-1.8.0.zip" | sha256sum --check --strict
+          node test_upgrade.mjs "$RUNNER_TEMP/promptoptimizer-1.8.0.zip" "dist/promptoptimizer-$version.zip"
+        timeout-minutes: 6
 
       - name: Record validated package identity
         id: package_identity
@@ -175,44 +185,3 @@ jobs:
       - name: Browser tests at the declared minimum version
         run: node test_extension.js
         timeout-minutes: 10
-
-  release:
-    name: Publish versioned GitHub release
-    needs: [test, chrome-minimum]
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-    runs-on: ubuntu-24.04
-    concurrency:
-      group: promptoptimizer-release
-    permissions:
-      contents: write
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          persist-credentials: false
-      - uses: actions/setup-node@v7
-        with:
-          node-version: "26"
-      - name: Download the validated ZIP from this workflow run
-        uses: actions/download-artifact@v4
-        with:
-          name: ${{ needs.test.outputs.artifact_name }}
-          path: dist
-      - name: Verify and publish the validated ZIP
-        env:
-          GH_TOKEN: ${{ github.token }}
-          ZIP_NAME: ${{ needs.test.outputs.zip_name }}
-          ZIP_SHA256: ${{ needs.test.outputs.zip_sha256 }}
-        run: |
-          version="$(node -p 'require("./manifest.json").version')"
-          tag="v$version"
-          expected_name="promptoptimizer-$version.zip"
-          test "$ZIP_NAME" = "$expected_name"
-          [[ "$ZIP_SHA256" =~ ^[a-f0-9]{64}$ ]]
-          printf '%s  %s\n' "$ZIP_SHA256" "dist/$ZIP_NAME" | sha256sum --check --strict
-          if gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-            echo "Release $tag already exists; refusing to replace the published asset."
-            exit 0
-          fi
-          gh release create "$tag" "dist/$ZIP_NAME" \
-            --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
-            --title "PromptOptimizer $version" --generate-notes
