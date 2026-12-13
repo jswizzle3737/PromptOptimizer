@@ -245,7 +245,9 @@
     const mainRow = document.createElement('div');
     mainRow.className = 'gmail-reply__row';
     const check = button('Check', 'Check the draft locally for missed questions, dates and promises');
-    mainRow.append(primary, polish, reviseToggle, summarize, status, undo, check);
+    check.dataset.action = 'check';
+    undo.dataset.action = 'undo';
+    mainRow.append(primary, polish, reviseToggle, summarize, check, status, undo);
 
     // Revise row
     const reviseRow = document.createElement('div');

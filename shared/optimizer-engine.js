@@ -1138,10 +1138,12 @@ export async function refinePrompt(rawPrompt, options = {}) {
   if (engine === 'offline') {
     throw new Error('Refining needs an AI engine. Add an API key in Options.');
   }
-  const frameworkId = options.frameworkId || settings.preferredFramework || 'smart-expand';
+  const draft = String(rawPrompt || '').trim();
+  const frameworkId = options.frameworkId === 'auto'
+    ? chooseFramework(draft || base, await getFrameworks(), settings.preferredFramework)
+    : options.frameworkId || settings.preferredFramework || 'smart-expand';
   const targetProfile = resolveTargetProfile(settings, options.host);
   const timeoutMs = options.timeoutMs ?? REQUEST_TIMEOUT_MS;
-  const draft = String(rawPrompt || '').trim();
 
   const safeCustom = customInstruction
     ? escapeRawPromptTags(customInstruction).replace(/<\/?instruction>/gi, '')

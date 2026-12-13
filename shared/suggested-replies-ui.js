@@ -168,7 +168,7 @@ export function insertEmptyReplyText(target, text, {readDraft, eligible, matches
   const writable = () => eligible(target) && isEmptyReplyComposer(target, el => {
     const draft = readDraft(el);
     if (!command) return draft;
-    return ['/reply','/continue'].includes(command) && draft.trim() === command ? '' : 'changed';
+    return ['/reply','/continue'].includes(command) && String(draft || '').trim() === command ? '' : 'changed';
   });
   if (!writable()) return false;
   try {

@@ -277,9 +277,11 @@ async function testReplyIntegration({ optionsClient, saveSiteSettings, requests,
         await chat.send('Input.dispatchKeyEvent',{type:'keyUp',key:' ',code:'Space',windowsVirtualKeyCode:32});
         await waitFor("document.querySelector('textarea').value === 'Continue.'", 'local /continue command');
         if (requests.length !== before) throw Error('Local continuation used the provider');
-        await evaluate("(() => { const e=document.querySelector('textarea');e.value='';e.dispatchEvent(new Event('input',{bubbles:true})); })()");
-      }
-      await click(toggle);
+        await evaluate("(() => {const e=document.querySelector('textarea');e.focus();e.value='/reply';e.dispatchEvent(new Event('input',{bubbles:true}));})()");
+        await chat.send('Input.dispatchKeyEvent',{type:'keyDown',key:' ',code:'Space',modifiers:2,windowsVirtualKeyCode:32});
+        await chat.send('Input.dispatchKeyEvent',{type:'keyUp',key:' ',code:'Space',windowsVirtualKeyCode:32});
+        await waitFor("document.querySelector('textarea').value === ''", 'local /reply command');
+      } else await click(toggle);
       await waitFor(shadow + "?.querySelector('#pc-sr-consent-description')?.textContent.includes('FreeLLMAPI')", 'recipient disclosure');
       if (requests.length !== before) throw Error('Reply request before approval');
       await click('.pc-sr-allow');
@@ -4062,7 +4064,13 @@ async function runTests() {
       if (emailRequests !== beforePolish) throw new Error('Polish dispatched before consent.');
       await clickGmail('.pc-secret-notice:not([hidden]) [data-act="send"]');
       await checkBody('Could you please send the agenda?');
-      await clickGmail('.gmail-reply__row:first-child button:last-child');
+      const beforeCheck = emailRequests;
+      await clickGmail('button[data-action="check"]');
+      if (!await readGmail('ui.querySelector(".gmail-reply__status").textContent.includes("thursday")'))
+        throw Error('Gmail local check missed the unanswered meeting date.');
+      await checkBody('Could you please send the agenda?');
+      if (emailRequests !== beforeCheck) throw Error('Gmail check sent a provider request.');
+      await clickGmail('button[data-action="undo"]');
       await checkBody('Ask for an agenda.');
       console.log('✓ Gmail Polish and Undo preserve signature and quoted text');
       await setGmailDraft(originalGmailDraft);
