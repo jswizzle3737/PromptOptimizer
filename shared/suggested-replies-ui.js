@@ -364,7 +364,15 @@ export function mountSuggestedReplies({root,readDraft,insert,canUse,notify}, {
     if(pending){cancel();state='idle';}
     if(sameReplySnapshot(cache,current)){state='ready';render();return;}
     if(cache){cache=null;state='idle';}
-    if(sameReplySnapshot(lastAttempt,current)||Date.now()<retryAt){render();return;}
+    // A changed answer during cooldown, or a restored answer after cancellation,
+    // needs a manual way forward. Never repeat a request merely on scroll.
+    if(Date.now()<retryAt){
+      state='rate';render();announce('Cooldown active. Retry in '+Math.ceil((retryAt-Date.now())/1000)+' seconds.');return;
+    }
+    if(sameReplySnapshot(lastAttempt,current)){
+      if(state==='idle')state='empty';
+      render();return;
+    }
     if(sameReplySnapshot(stable,current)&&timer)return;
     clearTimeout(timer);stable=current;
     timer=setTimeout(()=>{
@@ -511,9 +519,12 @@ export function mountSuggestedReplies({root,readDraft,insert,canUse,notify}, {
       if(pending&&(dock.hidden||!sameReplySnapshot(pending,visibleReplySnapshot(adapter)))){
         cancel();state='empty';render();announce('Visible context changed. Retry.');return;
       }
-      if(cache){
-        const next=sameReplySnapshot(cache,visibleReplySnapshot(adapter))?'ready':'idle';
-        if(state!==next){state=next;render();}
+      if(cache && !pending){
+        const next=sameReplySnapshot(cache,visibleReplySnapshot(adapter))?'ready':'empty';
+        if(state!==next){
+          state=next;render();
+          if(next==='empty')announce('Visible context changed. Retry or return to the previous view.');
+        }
       }
     },
     hide(){geometry=null;if(port)close();dock.hidden=true;}

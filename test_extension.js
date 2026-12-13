@@ -192,6 +192,114 @@ function prepareTestExtension() {
   return dest;
 }
 
+// Exercise the production content script, consent port, service worker and HTTP
+// request together. Chrome intercepts each host document before any network I/O.
+// Only the loopback fixture receives synthetic conversation text.
+async function testReplyIntegration({ optionsClient, saveSiteSettings, requests, expected }) {
+  await saveSiteSettings({
+    preferredEngine: 'freellmapi', freellmapiApiKey: 'fixture-only', freellmapiModel: 'reply-fixture',
+    replyProvider: 'freellmapi', replyExample: '', enableFloatingWidget: true, suggestedRepliesEnabled: true,
+    repliesChatGPT: true, repliesGemini: true, repliesClaude: true
+  });
+  const hosts = [
+    ['chatgpt.com', 'main', 'data-message-author-role="user"', 'data-message-author-role="assistant"',
+      '<textarea id="prompt-textarea"></textarea>'],
+    ['claude.ai', 'main', 'data-testid="user-message"', 'class="font-claude-message"',
+      '<div class="ProseMirror" contenteditable="true"><p><br></p></div>'],
+    ['gemini.google.com', 'chat-window', '', '',
+      '<rich-textarea><div class="ql-editor textarea" contenteditable="true"><p><br></p></div></rich-textarea>']
+  ];
+  for (const [host, root, user, assistant, composer] of hosts) {
+    // Isolate the three cases in a shared test profile. Each request still goes
+    // through the production rate limiter, including a deliberate second click.
+    await optionsClient.send('Runtime.evaluate', {
+      expression: "chrome.storage.session.remove('promptcraft_suggested_replies_next_at')", awaitPromise: true
+    });
+    const url = 'https://' + host + '/c/promptoptimizer-fixture';
+    const userTag = user ? 'div' : 'user-query';
+    const answerTag = assistant ? 'div' : 'model-response';
+    const html = `<!doctype html><style>
+      main,chat-window,user-query,model-response {display:block}
+      #composer {position:fixed;left:12%;bottom:56px;width:64%}
+      textarea,[contenteditable] {display:block;width:100%;height:60px;border:1px solid gray}
+    </style><${root}><${userTag} ${user}>Synthetic release request.</${userTag}>
+    <${answerTag} ${assistant}>Synthetic release answer.<span hidden>PRIVATE</span></${answerTag}></${root}>
+    <div id="composer">${composer}</div><script>window.enters=0;document.onkeydown=e=>{if(e.key==='Enter')enters++}</script>`;
+    const tab = await (await cdpFetch('/json/new', {method:'PUT'})).json();
+    const chat = await createCdpClient(tab.webSocketDebuggerUrl);
+    const before = requests.length;
+    chat.onEvent(({method,params}) => {
+      if (method !== 'Fetch.requestPaused') return;
+      const {request,requestId} = params;
+      const action = request.url === url
+        ? chat.send('Fetch.fulfillRequest', {requestId, responseCode:200,
+            responseHeaders:[{name:'Content-Type',value:'text/html'}], body:Buffer.from(html).toString('base64')})
+        : chat.send('Fetch.failRequest', {requestId, errorReason:'BlockedByClient'});
+      action.catch(() => {});
+    });
+    const evaluate = async expression => {
+      const result = await chat.send('Runtime.evaluate', {expression, returnByValue:true});
+      if (result.exceptionDetails) throw Error(host + ' fixture evaluation failed: ' + result.exceptionDetails.text);
+      return result.result.value;
+    };
+    const shadow = "document.getElementById('promptcraft-root-host')?.shadowRoot";
+    const toggle = '.pc-suggested-replies > button:first-child';
+    const waitFor = async (expr, label) => {
+      for (let i=0;i<75;i++) {
+        const value = await evaluate(expr);
+        if (value) return value;
+        await sleep(80);
+      }
+      const status = await evaluate(shadow + "?.querySelector('.pc-sr-status')?.textContent");
+      throw Error(host + ' ' + label + ' timed out. Status: ' + status + ', requests: ' + (requests.length-before));
+    };
+    const click = async selector => {
+      const point = await waitFor(`(() => {
+        const b = ${shadow}?.querySelector(${JSON.stringify(selector)});
+        const r = b?.getBoundingClientRect();
+        return r?.width && r.height && !b.disabled && {x:r.x+r.width/2,y:r.y+r.height/2};
+      })()`,selector);
+      for(const type of ['mousePressed','mouseReleased']) {
+        await chat.send('Input.dispatchMouseEvent',{type,...point,button:'left',clickCount:1});
+      }
+    };
+    try {
+      await chat.send('Fetch.enable',{patterns:[{urlPattern:'https://' + host + '/*'}]});
+      await chat.send('Emulation.setDeviceMetricsOverride',{width:1280,height:800,deviceScaleFactor:1,mobile:false});
+      await chat.send('Page.navigate',{url});
+      await chat.send('Page.bringToFront');
+      await waitFor('location.href === ' + JSON.stringify(url) + ' && document.hasFocus()', 'active conversation');
+      await click(toggle);
+      await waitFor(shadow + "?.querySelector('#pc-sr-consent-description')?.textContent.includes('FreeLLMAPI')", 'recipient disclosure');
+      if (requests.length !== before) throw Error('Reply request before approval');
+      await click('.pc-sr-allow');
+      await waitFor(shadow + "?.querySelectorAll('.pc-sr-items [data-direction]').length === 3", 'reply delivery');
+      const request = requests[before];
+      if (!request?.authorized || JSON.stringify(request.turns) !== JSON.stringify([
+        {role:'user',text:'Synthetic release request.'}, {role:'assistant',text:'Synthetic release answer.'}
+      ])) throw Error('Incorrect authentication or visible conversation in ' + host);
+      if (host === 'chatgpt.com') {
+        await click('.pc-sr-refresh');
+        await waitFor(shadow + "?.querySelector('.pc-sr-status')?.textContent.includes('Cooldown')", 'refresh cooldown');
+        await waitFor(shadow + "?.querySelectorAll('.pc-sr-items [data-direction]').length === 3", 'preserved originals');
+      }
+      const choice = expected[before].text;
+      await click('.pc-sr-items [data-direction="' + ['Build next','Senior review','New idea'][before] + '"]');
+      await waitFor(`(() => { const e=document.querySelector('textarea,[contenteditable]'); return (e.value ?? e.innerText).trim()===${JSON.stringify(choice)}; })()`, 'manual insertion');
+      if (requests.length !== before+1 || await evaluate('window.enters !== 0')) throw Error('Duplicate request or automatic send');
+      await saveSiteSettings({suggestedRepliesEnabled:false});
+      await evaluate(`(() => {const e=document.querySelector('textarea,[contenteditable]'); if('value' in e)e.value='';else e.textContent=''; e.dispatchEvent(new Event('input',{bubbles:true}));})()`);
+      await waitFor(shadow + "?.querySelector('.pc-suggested-replies')?.hidden && " + shadow + "?.querySelector('.pc-sr-items')?.childElementCount===0", 'disable and clear');
+      await saveSiteSettings({suggestedRepliesEnabled:true});
+      await waitFor(shadow + "?.querySelector('.pc-suggested-replies:not([hidden]) > [aria-pressed=false]') != null", 'restore without approval');
+      console.log('✓ ' + host + ' Replies through extension port and local HTTP, including approval, insertion and toggle');
+    } finally {
+      chat.close();
+      await cdpFetch('/json/close/' + tab.id).catch(() => {});
+    }
+  }
+}
+
 async function runTests() {
   console.log('=== Starting PromptOptimizer Automated Verification ===');
   console.log(`Extension Directory: ${EXT_PATH}`);
@@ -1732,6 +1840,12 @@ async function runTests() {
     console.log('\n[6/6] Testing Content Script & In-Page Floating Widget on Mock Chat Interface...');
     const http = require('http');
     const pendingMockTimers = new Set();
+    const replyRequests = [];
+    const expectedReplies = [
+      {intent:'advance',text:'Prepare the release checklist.'},
+      {intent:'verify',text:'Which checks remain unverified?'},
+      {intent:'alternative',text:'Explore a smaller pilot.'}
+    ];
     let emailRequests = 0;
     const server = http.createServer((req, res) => {
       if (req.method === 'POST' && req.url === '/v1/chat/completions') {
@@ -1769,6 +1883,13 @@ async function runTests() {
             }
           };
 
+          if (sys.startsWith('Write three possible next messages')) {
+            replyRequests.push({
+              authorized: req.headers.authorization === 'Bearer fixture-only' && JSON.parse(body).model === 'reply-fixture',
+              turns: JSON.parse(userMsg).conversation
+            });
+            return respondJson('```json\n' + JSON.stringify({replies:expectedReplies}) + '\n```');
+          }
           if (userMsg.includes('<brief>') || userMsg.includes('<draft>')) {
             emailRequests++;
             const compose = userMsg.includes('<brief>');
@@ -3382,6 +3503,12 @@ async function runTests() {
         await srWait(v=>v.replies.length===4&&v.replies[0]==="Prepare the release checklist."&&v.replies[3]==="Continue.",'three suggestions and plain continuation');
         const labels=await srEval('Array.from(__srLife.root.querySelectorAll(".pc-sr-pair button[data-direction]"), b=>b.dataset.direction).join(",")');
         if(labels!=='Build next,Senior review,New idea')throw Error('Missing reply directions');
+        // Geometry changes alone must never authorize another generation.
+        await srEval('(__srLife.thread.style.transform="translateY(-500px)",__srLife.place(),true)');
+        const clipped=await srState();
+        if(clipped.generated!==1||clipped.replies.join()!=='Retry')throw Error('Missing recovery after visible answer changed');
+        await srEval('(__srLife.thread.style.transform="",__srLife.place(),true)');
+        await srWait(v=>v.generated===1&&v.replies.length===4,'restore cached choices without regenerating');
         // Focus a chip, then induce an unchanged mutation; the focused button
         // must survive rather than being replaced by an equivalent new node.
         await srEval('(__srLife.root.querySelector(".pc-sr-items button").focus(),__srLife.answer.append(document.createTextNode("")),true)');
@@ -3946,6 +4073,7 @@ async function runTests() {
       console.log('✓ Popped-out Gmail reply requires approval and follows light/dark themes');
       console.log('✓ Dark pop-out subject edits cancel stale approval and preserve protected text');
       gmail.close();
+      await testReplyIntegration({optionsClient, saveSiteSettings, requests:replyRequests, expected:expectedReplies});
       optionsClient.close();
       otherClient.close();
     } finally {
