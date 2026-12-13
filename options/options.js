@@ -101,7 +101,7 @@ document.addEventListener('DOMContentLoaded', async () => {
 
   const settings = await getSettings();
   const extraControls = Object.fromEntries(Array.from(document.querySelectorAll(
-    '#reply-preferences input, #reply-preferences select, #reply-preferences textarea, #variantCount, #includePageContext, #suggestedRepliesEnabled, #recordHistory'
+    '#reply-preferences input, #reply-preferences select, #reply-preferences textarea, #freellmapiTimeout, #variantCount, #includePageContext, #suggestedRepliesEnabled, #recordHistory'
   ), c => [c.id, c]));
   for (const [name,c] of Object.entries(extraControls)) {
     if (c.type==='checkbox') c.checked=settings[name];
@@ -180,7 +180,7 @@ document.addEventListener('DOMContentLoaded', async () => {
 
   function getFormState() {
     return Object.fromEntries(Object.entries(getSettingControls()).map(([key, control]) => {
-      if (key === 'variantCount') return [key, Number(control.value)];
+      if (['variantCount','replyTimeout','freellmapiTimeout'].includes(key)) return [key, Number(control.value)];
       if (control.getValue) return [key, control.getValue()];
       if (control.type === 'checkbox') return [key, control.checked];
       return [key, control.value.trim()];
@@ -192,14 +192,14 @@ document.addEventListener('DOMContentLoaded', async () => {
     isDirty = Object.entries(getFormState()).some(([key, value]) => savedSnapshot[key] !== value);
     $('discard-edits').hidden = !isDirty;
     $('widget-note').hidden = el.widgetToggle.checked ||
-      !(extraControls.suggestedRepliesEnabled.checked || el.quickRepairToggle.checked);
+      !el.quickRepairToggle.checked;
     const engine = engineSelect.getValue();
     const hasKey = $(engine + '-api-key')?.value.trim();
     $('provider-summary').textContent = engine === 'offline' ? 'Offline · No key required' :
       (ENGINE_LABELS[engine] || engine) + (hasKey ? ' · Key entered' : ' · Key needed');
     const count = ['repliesChatGPT','repliesGemini','repliesClaude'].filter(key => extraControls[key].checked).length;
     $('replies-summary').textContent = !extraControls.suggestedRepliesEnabled.checked ? 'Off' :
-      !el.widgetToggle.checked ? 'Paused' : !count ? 'No sites selected' :
+      !count ? 'No sites selected' :
       extraControls.replyTone.value + ' · ' + count + (count === 1 ? ' site' : ' sites');
     el.saveStatus.classList.toggle('is-dirty', isDirty);
     el.saveStatusDot.classList.toggle('pc-status-dot--warning', isDirty);

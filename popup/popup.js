@@ -166,6 +166,11 @@ document.addEventListener('DOMContentLoaded', async () => {
     sessionSaveTimer = setTimeout(() => { saveSession(); }, 180);
   }
 
+  // Flush before Chrome tears down the short-lived popup.
+  function flushDraft() { if (sessionSaveTimer !== null) saveSession(); }
+  window.addEventListener('pagehide', flushDraft);
+  document.addEventListener('visibilitychange', () => { if (document.hidden) flushDraft(); });
+
   /* -------------------------------------------------------------- Theming */
   const settings = await getSettings();
   const switches = {
@@ -181,8 +186,12 @@ document.addEventListener('DOMContentLoaded', async () => {
       control.disabled = true;
       try {
         await writeUserData('saveSettings', { [key]: enabled });
-        if (enabled && key === 'suggestedRepliesEnabled') toast(switches.enableFloatingWidget.checked ?
-          'Replies on. Approve generation in each chat.' : 'Enable the floating button to see Replies.');
+        if (key === 'suggestedRepliesEnabled') {
+          const saved = await getSettings();
+          const anySite = saved.repliesChatGPT || saved.repliesClaude || saved.repliesGemini;
+          toast(!enabled ? 'Replies off.' : !anySite ? 'Replies paused. Choose sites in Settings.' :
+            'Replies on. Continue is local. Approve suggestions in each chat.');
+        }
       } catch (error) {
         control.checked = !enabled;
         toast(error.message,'danger');
@@ -423,15 +432,20 @@ document.addEventListener('DOMContentLoaded', async () => {
   });
 
   /* ------------------------------------------------------- Input feedback */
+  let draftRevision = 0;
   el.rawPrompt.addEventListener('input', () => {
+    draftRevision++;
+    if (state.busy || state.latest || state.lastData) {
+      currentRun?.cancel();
+      stopWaitTimer();
+      resetOutput();
+      setStatus('Draft changed. Optimize again.', 'neutral');
+    }
     el.charCounter.textContent = String(el.rawPrompt.value.length);
     scheduleSessionSave();
   });
 
-  async function clearWorkspace() {
-    if (state.busy) return;
-    el.rawPrompt.value = '';
-    el.charCounter.textContent = '0';
+  function resetOutput() {
     state.latest = '';
     state.original = '';
     state.resultEngine = '';
@@ -456,6 +470,16 @@ document.addEventListener('DOMContentLoaded', async () => {
     secretNotice.hide();
     saveSheet.close();
     clarifySheet.close();
+  }
+
+  async function clearWorkspace() {
+    if (state.busy) return;
+    draftRevision++;
+    clearTimeout(sessionSaveTimer);
+    sessionSaveTimer = null;
+    el.rawPrompt.value = '';
+    el.charCounter.textContent = '0';
+    resetOutput();
     updateClearDraftVisibility();
     setStatus('Ready', 'neutral');
     try { await chrome.storage.session?.remove?.(SESSION_KEY); } catch {}
@@ -954,6 +978,7 @@ document.addEventListener('DOMContentLoaded', async () => {
   async function runRequest(payload, { base = '' } = {}) {
     if (state.busy) return;
     const isOptimize = !payload.action || payload.action === 'optimize';
+    const revision = draftRevision;
     const preRunSnapshot = currentSnapshot();
     setBusy(true);
     saveSheet.close();
@@ -1022,6 +1047,7 @@ document.addEventListener('DOMContentLoaded', async () => {
 
     try {
       const data = await currentRun.promise;
+      if (revision !== draftRevision) return;
       if (!data) {
         stopWaitTimer();
         if (preRunSnapshot) {
@@ -1037,6 +1063,7 @@ document.addEventListener('DOMContentLoaded', async () => {
       if (payload.kind === 'custom') resultActions.clearCustomInput();
       applyResult(data, isOptimize ? payload.text : state.original);
     } catch (err) {
+      if (revision !== draftRevision) return;
       stopWaitTimer();
       if (isOptimize) {
         el.resultText.hidden = true;
@@ -1077,15 +1104,18 @@ document.addEventListener('DOMContentLoaded', async () => {
       el.rawPrompt.focus();
       return;
     }
+    const revision = draftRevision;
     const host = (await activeTabHost()) || state.host || null;
     state.host = host;
     await refreshTargetBadge();
+    const context = await pageContext();
+    if (revision !== draftRevision) return;
     await runRequest({
       action: 'optimize',
       text,
       host,
       variantCount: state.variantCount,
-      context: await pageContext()
+      context
     });
   }
 
@@ -1093,11 +1123,13 @@ document.addEventListener('DOMContentLoaded', async () => {
     const text = el.rawPrompt.value.trim();
     if (state.busy) return;
     if (!text) { el.rawPrompt.focus(); toast('Enter a prompt first'); return; }
+    const revision = draftRevision;
     setBusy(true);
     setStatus('Checking grammar…','neutral');
     try {
       currentRun = startRun({action:'repair',text,engine:state.engine},{onApproval:reviewSend});
       const result = await currentRun.promise;
+      if (revision !== draftRevision) return;
       if (!result) {setStatus('Cancelled','neutral');return;}
       if (!result.changed) {
         setStatus('Draft unchanged','neutral');
@@ -1153,8 +1185,10 @@ document.addEventListener('DOMContentLoaded', async () => {
     setBusy(true);
     setStatus('Thinking of questions…', 'neutral');
     try {
+      const revision = draftRevision;
       currentRun = startRun({ action: 'clarify', text, engine: state.engine }, { onApproval: reviewSend });
       const res = await currentRun.promise;
+      if (revision !== draftRevision) return;
       if (!res) { setStatus('Cancelled', 'neutral'); return; }
       clarifySheet.open(res.questions, res.engine === 'offline' ? 'Questions suggested on this device.' : '');
       setStatus('Ready', 'neutral');

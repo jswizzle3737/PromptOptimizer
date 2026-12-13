@@ -63,7 +63,7 @@ const fields = {
   maxHistoryItems:Array.from({length:96},(_,i)=>i+5),
   recordHistory:'boolean', enableFloatingWidget:'boolean', quickRepairEnabled:'boolean', suggestedRepliesEnabled:'boolean',
   repliesChatGPT:'boolean', repliesGemini:'boolean', repliesClaude:'boolean', showDiffView:'boolean',
-  replyTone:['Professional','Casual','Direct','Friendly'], replyLength:['Short','Medium','Detailed'],
+  freellmapiTimeout:[30,45,60,90,120], replyTimeout:[15,30,60,90], replyTone:['Professional','Casual','Direct','Friendly'], replyLength:['Short','Medium','Detailed'],
   variantCount:[1,2,3], optimizationIntensity:['light','balanced','aggressive']
 };
 export function portableSettings(settings) {

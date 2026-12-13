@@ -1,6 +1,6 @@
 # Chrome Web Store Listing — PromptOptimizer
 
-> Unsubmitted draft for PromptOptimizer 1.12.2 · Manifest V3
+> Unsubmitted draft for PromptOptimizer 1.13.0 · Manifest V3
 >
 > Items marked **TODO (you supply)** need a real value before submission. They are placeholders on purpose; the review team checks them.
 
@@ -105,7 +105,7 @@ PromptOptimizer has no developer-operated server. It stores data in the browser.
 
 Recent optimizations (original and optimized text) are kept in the browser's local extension storage, up to a limit the user sets, and can be cleared from the popup. Prompts the user chooses to save, with their names and labels, are kept the same way, up to 500, and can be edited or deleted one by one from the options page.
 
-The Email replies workspace saves writing samples and style instructions in the browser when the user saves their writing style. Incoming emails and generated replies are kept in the workspace tab. Working with a provider or gateway requires approval before the workspace shares the incoming email, reply notes, style instructions, and selected writing samples.
+The Email replies workspace saves writing samples and style instructions in the browser when the user saves their writing style. The workspace keeps the latest message, notes, draft and unsaved style edits in protected browser session storage for recovery. Users can discard the backup or clear the current email. Working with a provider or gateway requires approval before the workspace shares the incoming email, reply notes, style instructions, and selected writing samples.
 
 The optional Gmail reply star reads the visible conversation and text in the reply box after the user clicks it. It uses the saved writing style and inserts a draft for review in Gmail. The user sends the reply through Gmail.
 

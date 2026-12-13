@@ -91,7 +91,7 @@
             <span class="pc-switch__track"><span class="pc-switch__thumb"></span></span>
             <span><strong>Quick repair</strong><small>Fix typos before enhancing. Alt-click the star to repair only.</small></span>
           </label>
-          <p id="widget-note" role="status" hidden>The floating button is off. Replies and quick repair are paused in chats.</p>
+          <p id="widget-note" role="status" hidden>The floating button is off. Quick repair is paused. Replies have their own switch.</p>
         </div>
         <div class="jump-row">
           <a href="#sec-keys"><span data-icon="key"></span><span>API keys &amp; models<small id="provider-summary"></small></span><span data-icon="arrowRight"></span></a>
@@ -263,6 +263,14 @@
                 <input type="text" id="freellmapi-model" class="pc-input pc-input--mono" placeholder="auto">
               </div>
             </div>
+            <label class="pc-field">Prompt and email timeout
+              <select class="pc-input" id="freellmapiTimeout">
+                <option value="30">30 seconds</option><option value="45">45 seconds</option>
+                <option value="60">60 seconds</option><option value="90">90 seconds</option>
+                <option value="120">2 minutes</option>
+              </select>
+              <span class="pc-field__hint">Time to wait for FreeLLMAPI. Each streamed update restarts the timer. Suggested replies have a separate timeout.</span>
+            </label>
             <span class="pc-field__hint">Choose a model served by FreeLLMAPI. Your server may forward requests to other providers.</span>
           </div>
 
@@ -436,6 +444,13 @@
             </div>
             <label class="pc-field">Tone
               <select class="pc-input" id="replyTone"><option>Friendly</option><option>Direct</option><option>Professional</option><option>Casual</option></select>
+            </label>
+            <label class="pc-field">Reply timeout
+              <select class="pc-input" id="replyTimeout">
+                <option value="15">15 seconds</option><option value="30">30 seconds</option>
+                <option value="60">60 seconds</option><option value="90">90 seconds</option>
+              </select>
+              <span class="pc-field__hint">Allow more time for slower local models.</span>
             </label>
             <label class="pc-field">Length
               <select class="pc-input" id="replyLength"><option>Short</option><option>Medium</option><option>Detailed</option></select>

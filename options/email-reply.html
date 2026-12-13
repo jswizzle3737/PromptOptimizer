@@ -27,7 +27,12 @@
   <main class="reply-workspace">
     <div class="reply-heading">
       <h1>Email replies</h1>
-      <p>Draft a reply using your writing samples and style instructions.</p>
+      <p>Summarize the thread, draft a reply or edit your own text. You decide what to send.</p>
+    </div>
+    <div id="recovery" class="reply-actions" hidden>
+      <span>Unsaved email work from this browser session</span>
+      <button type="button" id="restore-work" class="pc-btn pc-btn--secondary pc-btn--sm">Restore</button>
+      <button type="button" id="discard-work" class="pc-btn pc-btn--ghost pc-btn--sm">Discard</button>
     </div>
     <div class="reply-grid">
       <aside class="reply-panel" aria-labelledby="profile-heading">
@@ -54,12 +59,22 @@
       </aside>
       <div class="reply-flow">
         <form class="reply-panel" id="reply-form" aria-labelledby="compose-heading">
-          <h2 id="compose-heading">Draft a reply</h2>
+          <div class="reply-result-header">
+            <h2 id="compose-heading">Conversation</h2>
+            <button id="summarize-email" type="button" class="pc-btn pc-btn--secondary pc-btn--sm">Summarize</button>
+          </div>
           <div class="pc-field">
             <label class="pc-field__label" for="incoming-email">Incoming email</label>
             <textarea class="pc-textarea" id="incoming-email" rows="7" required
                       placeholder="Paste the email or the part of the thread you want to answer."></textarea>
           </div>
+          <section class="email-reading" id="summary-panel" hidden>
+            <div class="reply-result-header">
+              <strong>Thread summary</strong>
+              <button id="close-summary" type="button" class="pc-btn pc-btn--ghost pc-btn--sm">Close</button>
+            </div>
+            <div id="thread-summary" tabindex="-1"></div>
+          </section>
           <div class="pc-field">
             <label class="pc-field__label" for="reply-notes">What should your reply say? <span class="pc-field__hint">Optional</span></label>
             <textarea class="pc-textarea" id="reply-notes" rows="3"
@@ -76,9 +91,12 @@
             <button class="pc-btn pc-btn--secondary pc-btn--md" type="button" id="cancel-draft" hidden>Cancel</button>
           </div>
           <p id="engine-hint" class="pc-field__hint">Provider requests ask for approval before sending the email and selected samples.</p>
-          <div id="reply-approval"></div>
-          <p id="reply-status" role="status" class="reply-status"></p>
         </form>
+        <div class="email-feedback" aria-live="polite">
+          <div id="reply-approval"></div>
+          <div id="partial-review" aria-label="Incomplete draft" hidden></div>
+          <p id="reply-status" role="status" class="reply-status"></p>
+        </div>
         <section class="reply-panel" aria-labelledby="result-heading">
           <div class="reply-result-header">
             <h2 id="result-heading"><label for="reply-result">Reply draft</label></h2>
@@ -86,8 +104,32 @@
               <span data-icon="copy"></span> Copy reply
             </button>
           </div>
-          <textarea class="pc-textarea" id="reply-result" rows="8" placeholder="Your draft will appear here for you to review and edit."></textarea>
-          <p class="pc-field__hint">Paste your reviewed draft into your email app when it’s ready.</p>
+          <div class="reply-actions" id="edit-actions" role="group" aria-label="Edit draft">
+            <button data-edit="polish" type="button" class="pc-btn pc-btn--secondary pc-btn--sm">Polish</button>
+            <button data-edit="shorter" type="button" class="pc-btn pc-btn--secondary pc-btn--sm">Shorten</button>
+            <button data-edit="formal" type="button" class="pc-btn pc-btn--secondary pc-btn--sm">More formal</button>
+            <button data-edit="friendly" type="button" class="pc-btn pc-btn--secondary pc-btn--sm">Friendlier</button>
+          </div>
+          <div class="reply-actions" id="revision-controls">
+            <label class="pc-field">Custom change
+              <input class="pc-input" id="change-request" maxlength="300" placeholder="For example, soften the opening">
+            </label>
+            <button type="button" id="apply-change" class="pc-btn pc-btn--secondary pc-btn--md">Revise</button>
+          </div>
+          <div id="comparison" class="email-reading" hidden>
+            <strong>Before</strong>
+            <div id="before-text"></div>
+            <strong>After</strong>
+          </div>
+          <textarea class="pc-textarea" id="reply-result" rows="8" placeholder="Write or paste your own draft here, or use Draft reply above."></textarea>
+          <div class="reply-actions">
+            <button type="button" id="compare-draft" aria-controls="comparison" aria-expanded="false" class="pc-btn pc-btn--secondary pc-btn--sm">Compare</button>
+            <button type="button" id="undo-draft" class="pc-btn pc-btn--secondary pc-btn--sm">Undo rewrite</button>
+          </div>
+          <div class="reply-actions">
+            <button type="button" id="clear-work" class="pc-btn pc-btn--secondary pc-btn--sm">Clear email</button>
+            <span class="pc-field__hint" id="recovery-status">Drafts stay in this browser session. Clear email to remove this draft.</span>
+          </div>
         </section>
       </div>
     </div>

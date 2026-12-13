@@ -249,7 +249,7 @@ test('FreeLLMAPI replies disclose destination and sample, honor style, and never
     freellmapiModel:'local/model',replyTone:'Direct',replyLength:'Short',replyExample:'Keep it simple.'};
   const f=fixture({settings});
   await f.send({type:'prepare'});
-  assert.deepEqual(f.posted.at(-1),{type:'ready',model:'local/model',provider:'freellmapi',hasExample:true});
+  assert.deepEqual(f.posted.at(-1),{type:'ready',model:'local/model',provider:'freellmapi',timeoutMs:30000,hasExample:true});
   await f.send({type:'approve',approved:true,model:'local/model',route:sender.url});
   await f.send({...generate,regenerate:'verify'});
   assert.equal(f.requests.length,1);
@@ -332,4 +332,31 @@ test('one complete JSON fence is allowed without weakening validation', () => {
     wrap(json.replace('Prepare a rollback plan.', 'sk-or-v1-' + 'a'.repeat(40)))]) {
     assert.equal(validateSuggestedReplies(raw, turns), null);
   }
+});
+
+test('custom reply timeout reports timeout and never implies user cancellation', async t => {
+  t.mock.timers.enable({apis:['setTimeout']});
+  let started;
+  const ready = new Promise(resolve=>{started=resolve;});
+  const f=fixture({settings:{replyTimeout:60},response:(_,init)=>new Promise((resolve,reject)=>{
+    init.signal.addEventListener('abort',()=>reject(init.signal.reason));
+    started();
+  })});
+  await enable(f);
+  assert.equal(f.posted[0].timeoutMs,60000);
+  const pending=f.send(generate);
+  await ready;
+  t.mock.timers.tick(59000);
+  assert.equal(f.requests[0].init.signal.aborted,false);
+  t.mock.timers.tick(1000);
+  await pending;
+  assert.equal(f.posted.at(-1).code,'TIMEOUT');
+  f.close();
+});
+test('connection failures have a distinct retryable reply status',async()=>{
+  const f=fixture({response:async()=>{throw Error('network');}});
+  await enable(f);
+  await f.send(generate);
+  assert.equal(f.posted.at(-1).code,'CONNECTION');
+  f.close();
 });

@@ -3,12 +3,12 @@ import { detectSecrets } from './secrets.js';
 export const REPLY_PORT = 'suggested-replies-v1';
 export const MAX_CONTEXT_BYTES = 4000;
 export const REPLY_COOLDOWN = 15000;
-export const REPLY_TIMEOUT = 10000;
+export const REPLY_TIMEOUT = 30000;
 export const REPLY_HOSTS = Object.freeze(['chatgpt.com', 'chat.openai.com', 'gemini.google.com', 'claude.ai']);
 export function repliesAllowed(settings, hostname) {
   const flag = { 'chatgpt.com':'repliesChatGPT', 'chat.openai.com':'repliesChatGPT',
     'claude.ai':'repliesClaude', 'gemini.google.com':'repliesGemini' }[hostname];
-  return !!flag && settings[flag] !== false && settings.suggestedRepliesEnabled !== false && settings.enableFloatingWidget !== false;
+  return !!flag && settings[flag] !== false && settings.suggestedRepliesEnabled !== false;
 }
 export const REPLY_INTENTS = Object.freeze(['advance', 'verify', 'alternative']);
 // Intent keys stay stable for validation and stored batches; labels describe them.
@@ -27,8 +27,21 @@ Maximum 24 words and 160 characters each. Return only JSON: {"replies":[{"intent
 // This is a local, editable shortcut. No fourth model output or extra transmission.
 export function continuationText(turns) {
   const lastUser = turns.findLast(t => t.role === 'user');
-  const language = preferredReplyLanguage(lastUser?.text || turns.at(-1)?.text || '');
-  return ({ fr: 'Continue.', es: 'Continúa.', de: 'Mach weiter.' })[language] || 'Continue.';
+  const source = lastUser?.text || turns.at(-1)?.text || '';
+  const language = preferredReplyLanguage(source);
+  const known = { fr: 'Continue.', es: 'Continúa.', de: 'Mach weiter.', en: 'Continue.' };
+  if (language) return known[language] || 'Continue.';
+  const translations = [
+    [/\b(?:italian|italiano|italien|rispondi)\b/i, 'Continua.'],
+    [/\b(?:portuguese|português|portugais)\b/i, 'Continue.'],
+    [/\b(?:japanese|japonais)\b|[ぁ-ヿ]/i, '続けてください。'],
+    [/\b(?:chinese|mandarin|chinois)\b|\p{Script=Han}/iu, '请继续。'],
+    [/\b(?:korean)\b|\p{Script=Hangul}/iu, '계속해 주세요.'],
+    [/\b(?:arabic|arabe)\b|\p{Script=Arabic}/iu, 'تابع.'],
+    [/\bhindi\b|\p{Script=Devanagari}/iu, 'जारी रखें।'],
+    [/\brussian\b|[ыэёъ]/i, 'Продолжай.']
+  ];
+  return translations.find(([match]) => match.test(source))?.[1] || 'Continue.';
 }
 
 export const byteLength = s => new TextEncoder().encode(s).length;

@@ -60,3 +60,23 @@ test('advanced email tasks validate input and keep summaries free of style mater
   assert.throws(() => buildEmailDraftTask({ task: 'compose' }), /type a few words/i);
   assert.throws(() => buildEmailDraftTask({ task: 'unknown' }), /unknown email task/i);
 });
+
+test('continuing an email preserves the partial body and passes through approval again', async () => {
+  installChromeStub({promptcraft_settings:{preferredEngine:'openai',openaiApiKey:'fixture-only'}});
+  const original = globalThis.fetch;
+  const calls = stubFetch(() => jsonResponse({choices:[{finish_reason:'stop',message:{content:'the agenda.'}}]}));
+  try {
+    let approved = false;
+    const result = await draftEmailReply({email:'What do you need?', partial:'Please share'}, {
+      beforeSend({userMessage}) {
+        assert.equal(calls.length,0);
+        assert.match(userMessage, /<partial_draft>\nPlease share/);
+        approved = true;
+      }
+    });
+    assert.ok(approved);
+    assert.equal(result.draft,'Please share the agenda.');
+    assert.equal(result.truncated,false);
+    assert.throws(()=>buildEmailDraftTask({email:'Hi',partial:'a'.repeat(12001)}), /partial draft exceeds/);
+  } finally { globalThis.fetch = original; }
+});
