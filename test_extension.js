@@ -1901,6 +1901,19 @@ async function runTests() {
             }
           };
 
+          if (userMsg === 'Reply only with OK.') {
+            const {model} = JSON.parse(body);
+            if (req.headers.authorization !== 'Bearer setup-fixture') {
+              res.writeHead(401); res.end(); return;
+            }
+            if (model === 'missing') {
+              res.writeHead(404, { 'Content-Type':'application/json' });
+              res.end(JSON.stringify({error:{message:'model not found, private diagnostics'}}));
+              return;
+            }
+            respondJson([{type:'text',text:'OK'}]);
+            return;
+          }
           if (userMsg.includes('HIDDEN_PREHEADER') || userMsg.includes('WRONG_THREAD')) {
             res.writeHead(400); res.end(); return;
           }
@@ -2142,6 +2155,40 @@ async function runTests() {
     fixturePort = server.address().port;
 
     try {
+      const gatewaySetup = await optionsClient.send('Runtime.evaluate', {
+        awaitPromise:true, returnByValue:true,
+        expression: `(async () => {
+          const read = async () => (await chrome.storage.local.get('promptcraft_settings')).promptcraft_settings;
+          const previous = await read();
+          const el = id => document.getElementById(id);
+          const set = (id, value) => {
+            el(id).value = value;
+            el(id).dispatchEvent(new Event('input', {bubbles:true}));
+          };
+          const test = async () => {
+            el('gateway-test').click();
+            for (let i=0; i<100 && el('gateway-test').disabled; i++)
+              await new Promise(resolve => setTimeout(resolve, 50));
+            return el('gateway-card').dataset.state;
+          };
+          try {
+            set('freellmapi-api-key', 'Authorization: Bearer setup-fixture');
+            set('freellmapi-model', 'missing');
+            if (await test() !== 'error' || !el('gateway-message').textContent.includes('Model unavailable') ||
+                el('gateway-message').textContent.includes('private diagnostics')) return 'model error';
+            if ((await read()).freellmapiApiKey !== previous.freellmapiApiKey) return 'overwritten key';
+            el('gateway-auto').click();
+            if (await test() !== 'ok') return 'auto failed';
+            const saved = await read();
+            return saved.freellmapiApiKey === 'setup-fixture' && saved.freellmapiModel === 'auto' &&
+              saved.preferredEngine === previous.preferredEngine ? 'pass' : 'unexpected save';
+          } finally {
+            await chrome.storage.local.set({promptcraft_settings:previous});
+          }
+        })()`
+      });
+      if (gatewaySetup.result.value !== 'pass') throw Error('FreeLLMAPI setup regression: ' + (gatewaySetup.result.value || gatewaySetup.exceptionDetails?.exception?.description));
+      console.log('✓ FreeLLMAPI rejected model kept settings and tested Auto saved the normalized key');
       const pageTabRes = await cdpFetch('/json/new', { method: 'PUT' });
       const pageTab = await pageTabRes.json();
 

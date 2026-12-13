@@ -1,5 +1,12 @@
 # PromptOptimizer changes
 
+## 1.16.0
+
+- Verify FreeLLMAPI text generation before saving a setup. Test fast and reasoning routes separately and distinguish model discovery from generation.
+- Handle copied Bearer headers, multipart text, reasoning budgets and event streams. Show targeted recovery steps for gateway failures.
+- Refresh all seven built-in frameworks and offline templates while retaining custom edits. [Review the methods and sources](docs/prompt-methods.md).
+- Fit the prompt editor to narrow screens. Show framework guidance, disable unavailable output actions and report clipboard failures.
+
 ## 1.15.0
 
 - Redact history, expand masking, isolate tabs and preserve draft recovery during profile changes.

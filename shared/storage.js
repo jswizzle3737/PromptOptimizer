@@ -8,7 +8,7 @@
  * constant alone will never reach an existing install.
  */
 
-import { privateHistoryText } from './secrets.js';
+import { gatewayKey, privateHistoryText } from './secrets.js';
 import { hasIcon } from './icons.js';
 import { isEngine } from './engines.js';
 import { isMode, DEFAULT_MODE } from './modes.js';
@@ -239,6 +239,7 @@ export async function migrateSettings(stored, retiredKeyHashes = RETIRED_OPENROU
   }
 
   // Never reuse a custom gateway URL for the local credential.
+  merged.freellmapiApiKey = gatewayKey(merged.freellmapiApiKey);
   merged.freellmapiBaseUrl = PROVIDER_DEFAULTS.freellmapi.baseUrl;
   merged.recordHistory = merged.recordHistory !== false;
   merged.includePageContext = merged.includePageContext === true;

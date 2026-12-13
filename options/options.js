@@ -1,5 +1,5 @@
-import { safeModel, STATS, discoverModels, portableSettings } from '../shared/local-tools.js';
-import { detectSecrets } from '../shared/secrets.js';
+import { gatewayIssue, verifyRoute, safeModel, STATS, discoverModels, portableSettings } from '../shared/local-tools.js';
+import { gatewayKey, detectSecrets } from '../shared/secrets.js';
 import {
   getSettings, OPENROUTER_FREE_MODELS, OPENROUTER_MODEL_PRESETS, PROVIDER_DEFAULTS,
   PROVIDER_MODEL_PRESETS, clampMaxHistory,
@@ -212,6 +212,7 @@ document.addEventListener('DOMContentLoaded', async () => {
   function getFormState() {
     return Object.fromEntries(Object.entries(getSettingControls()).map(([key, control]) => {
       if (['variantCount','replyTimeout','freellmapiTimeout'].includes(key)) return [key, Number(control.value)];
+      if (key==='freellmapiApiKey') return [key,gatewayKey(control.value)];
       if (control.getValue) return [key, control.getValue()];
       if (control.type === 'checkbox') return [key, control.checked];
       return [key, control.value.trim()];
@@ -301,7 +302,8 @@ document.addEventListener('DOMContentLoaded', async () => {
     gemini: el.geminiApiKey,
     openai: el.openaiApiKey,
     anthropic: el.anthropicApiKey,
-    openrouter: el.orApiKey
+    openrouter: el.orApiKey,
+    freellmapi: el.localGatewayApiKey
   };
 
   let orRawCatalog = null;
@@ -567,12 +569,17 @@ document.addEventListener('DOMContentLoaded', async () => {
         hintEl.textContent = 'Skipped while cloud fallback is off.';
         continue;
       }
+      const effModel = rawModel || providerDefaultModel(eng);
+      if (eng === 'freellmapi' && !gatewayKey(el.localGatewayApiKey.value)) {
+        const model = safeModel(effModel) ? ' (' + effModel + ')' : '';
+        hintEl.textContent = 'FreeLLMAPI' + model + ' will be skipped until you save a unified key.';
+        continue;
+      }
       if (API_KEY_FIELDS[eng] && !API_KEY_FIELDS[eng].value.trim()) {
         hintEl.textContent = `No ${ENGINE_LABELS[eng] || eng} API key entered below yet — skipped until a key is saved.`;
         continue;
       }
 
-      const effModel = rawModel || providerDefaultModel(eng);
       const effPrimaryModel = providerDefaultModel(primary);
       if (eng === primary && effModel === effPrimaryModel) {
         hintEl.textContent = `Matches Default engine (${ENGINE_LABELS[eng] || eng} · ${effModel}) — enter a different Model ID override to retry another model on this provider.`;
@@ -628,6 +635,7 @@ document.addEventListener('DOMContentLoaded', async () => {
           input.select();
         } else {
           input.value = v;
+          input.dispatchEvent(new Event('input',{bubbles:true}));
           refreshFallbackSlots();
           syncDirtyState();
         }
@@ -787,16 +795,17 @@ document.addEventListener('DOMContentLoaded', async () => {
 
   el.fetchLocalModelsBtn.addEventListener('click', async () => {
     const btn = el.fetchLocalModelsBtn;
+    const key = gatewayKey(el.localGatewayApiKey.value);
     try {
       const baseUrl = PROVIDER_DEFAULTS.freellmapi.baseUrl;
       el.localGatewayBaseUrl.value = baseUrl;
-      btn.disabled = true;
+      btn.disabled = gatewayTest.disabled = true;
       btn.innerHTML = `<span class="pc-spinner"></span> Fetching…`;
 
-      const key = el.localGatewayApiKey.value.trim();
       if (!key) throw new Error('Enter your FreeLLMAPI key first.');
       const ids = await discoverModels(key);
-      if (key !== el.localGatewayApiKey.value.trim()) return;
+      if (key !== gatewayKey(el.localGatewayApiKey.value)) return;
+      gatewayMessage(ids.length + (ids.length===1 ? ' model' : ' models') + ' listed. Test the selected model to verify generation.');
       const discovered = ids.filter(id=>id!=='auto').map(id=>({id,name:id}));
       if (!discovered.length) {
         localGatewayModels = PROVIDER_MODEL_PRESETS.freellmapi.slice();
@@ -810,9 +819,9 @@ document.addEventListener('DOMContentLoaded', async () => {
       refreshFallbackSlots();
       syncDirtyState();
     } catch (err) {
-      toast(`Fetch failed: ${err.message}`, 'danger');
+      if (key === gatewayKey(el.localGatewayApiKey.value)) gatewayMessage(gatewayIssue(err), 'error');
     } finally {
-      btn.disabled = false;
+      btn.disabled = gatewayTest.disabled = false;
       btn.innerHTML = `${icon('refresh', { size: 12 })} Fetch models`;
     }
   });
@@ -1722,6 +1731,8 @@ document.addEventListener('DOMContentLoaded', async () => {
       for (const id of [submitted.fastModel, submitted.reasoningModel]) {
         if (id && !safeModel(id, submitted)) throw Error('Use valid model IDs without spaces or credentials.');
       }
+      if ('freellmapiApiKey' in patch && /\s/.test(patch.freellmapiApiKey)) throw Error('Paste only the unified FreeLLMAPI key.');
+      if ('freellmapiModel' in patch && patch.freellmapiModel && !safeModel(patch.freellmapiModel,submitted)) throw Error('Enter a model ID, without spaces or credentials.');
       if (patch.replyExample && (detectSecrets(patch.replyExample).length || Object.entries(submitted).some(
         ([name,value])=>name.endsWith('ApiKey') && value && patch.replyExample.includes(value))))
         throw Error('Remove credentials from the reply examples.');
@@ -1747,6 +1758,7 @@ document.addEventListener('DOMContentLoaded', async () => {
       refreshOpenRouterOptions();
       refreshFallbackSlots();
       syncDirtyState();
+      if (Object.keys(patch).some(k=>k.startsWith('freellmapi'))) resetGateway();
       toast('Settings saved');
     } catch (err) {
       toast(`Save failed: ${err.message}`, 'danger');
@@ -1763,6 +1775,122 @@ document.addEventListener('DOMContentLoaded', async () => {
       if (!el.saveBtn.disabled) el.saveBtn.click();
     }
   });
+
+  const localKey = el.localGatewayApiKey;
+  const localModel = el.localGatewayModelInput;
+  const gatewayTest = $('gateway-test');
+  let checkRevision = 0;
+  function gatewayMessage(message, state = 'idle') {
+    $('gateway-message').textContent = message;
+    $('gateway-card').dataset.state = state;
+    $('gateway-badge').textContent = {pending:'Testing…', ok:'Model verified', error:'Check model', idle:'Local gateway'}[state];
+  }
+  function resetGateway() {
+    checkRevision++;
+    const key = gatewayKey(localKey.value);
+    const dirty = key !== savedSnapshot.freellmapiApiKey || localModel.value.trim() !== savedSnapshot.freellmapiModel ||
+      Number(extraControls.freellmapiTimeout.value) !== savedSnapshot.freellmapiTimeout;
+    gatewayMessage(!key ? 'Start FreeLLMAPI and paste your unified key.' :
+      dirty ? 'Unsaved setup. Test the model or save changes without testing.' : 'Saved locally. Test to verify text generation.');
+    const routing = extraControls.routeModels.checked;
+    $('gateway-route').textContent = routing ? 'Routing is on. Fast and reasoning models can override this selection.' : '';
+    $('gateway-route-link').hidden = !routing;
+  }
+  for (const input of [localKey,localModel,extraControls.freellmapiTimeout,extraControls.routeModels])
+    input.addEventListener('input',resetGateway);
+  function reveal(show) {
+    localKey.type = show ? 'text' : 'password';
+    $('gateway-reveal').textContent = show ? 'Hide' : 'Show';
+    $('gateway-reveal').setAttribute('aria-pressed',String(show));
+  }
+  $('gateway-reveal').onclick = () => reveal(localKey.type === 'password');
+  document.addEventListener('visibilitychange',()=>{if(document.hidden) reveal(false);});
+  $('gateway-auto').onclick = () => {
+    localModel.value='auto';
+    localModel.dispatchEvent(new Event('input',{bubbles:true}));
+    gatewayTest.focus();
+  };
+  async function testGateway() {
+    if (gatewayTest.disabled || el.saveBtn.disabled || el.fetchLocalModelsBtn.disabled) return;
+    const submitted = getFormState();
+    const {freellmapiApiKey:apiKey, freellmapiTimeout:seconds}=submitted;
+    const model = submitted.freellmapiModel || 'auto';
+    if (!apiKey || /\s/.test(apiKey)) {
+      gatewayMessage('Paste only the unified key from the FreeLLMAPI dashboard.', 'error'); localKey.focus(); return;
+    }
+    if (!safeModel(model,submitted)) {
+      gatewayMessage('Use a chat model ID without spaces or credentials.', 'error');localModel.focus();return;
+    }
+    reveal(false);
+    const revision=++checkRevision;
+    gatewayTest.disabled = el.saveBtn.disabled = el.fetchLocalModelsBtn.disabled = true;
+    const start=performance.now();
+    gatewayMessage('Waiting for a reply from '+model+'…','pending');
+    let writing=false;
+    try {
+      await verifyProvider('freellmapi',{ apiKey, model, timeoutMs:seconds*1000 });
+      if (revision!==checkRevision) return;
+      writing=true;
+      const patch={freellmapiApiKey:apiKey,freellmapiModel:model,freellmapiTimeout:seconds};
+      const saved=await writeUserData('saveSettings',patch);
+      for(const field of Object.keys(patch)) savedSnapshot[field]=saved[field];
+      if (revision!==checkRevision) { syncDirtyState(); return; }
+      localKey.value=apiKey;
+      localModel.value=model;
+      localGatewayPreset.syncFromInput();
+      syncDirtyState();
+      const active=engineSelect.getValue()==='freellmapi';
+      gatewayMessage(model+' replied in '+((performance.now()-start)/1000).toFixed(1)+' s. Setup saved.'+
+        (active?'':' Select FreeLLMAPI under Engine & defaults to use it.'),'ok');
+    } catch(error) {
+      if (revision===checkRevision) gatewayMessage(writing ? 'Model replied, but settings could not be saved. Check browser storage.' :
+        gatewayIssue(error)+' Setup was not saved.','error');
+    } finally {
+      gatewayTest.disabled = el.saveBtn.disabled = el.fetchLocalModelsBtn.disabled = false;
+    }
+  }
+  resetGateway();
+
+  const routeChecks = [...document.querySelectorAll('[data-check-route]')];
+  const routeResult = $('route-result');
+  let routeVersion = 0;
+  for (const input of [localKey, localModel, extraControls.fastModel, extraControls.reasoningModel,
+    extraControls.routeModels, extraControls.freellmapiTimeout]) {
+    input.addEventListener('input', () => {
+      routeVersion++;
+      routeResult.textContent = '';
+    });
+  }
+  for (const button of routeChecks) {
+    button.onclick = async () => {
+      const config = getFormState();
+      const apiKey = config.freellmapiApiKey;
+      const override = config[button.dataset.checkRoute];
+      const model = override || config.freellmapiModel || 'auto';
+      if (!apiKey || /\s/.test(apiKey)) {
+        routeResult.textContent = 'Enter your unified key under API keys & models first.';
+        return;
+      }
+      if (!safeModel(model, config)) {
+        routeResult.textContent = 'Enter a valid model ID without spaces or credentials.';
+        return;
+      }
+      const version = ++routeVersion;
+      routeChecks.forEach(b => b.disabled = true);
+      routeResult.textContent = 'Testing ' + model + '…';
+      try {
+        if (override) await verifyRoute({...config, routeModels:true}, 'freellmapi', model);
+        if (version !== routeVersion) return;
+        await verifyProvider('freellmapi', {apiKey, model, timeoutMs:config.freellmapiTimeout * 1000});
+        if (version === routeVersion) routeResult.textContent = model + ' replied.' +
+          (config.routeModels ? '' : ' Routing is off.');
+      } catch (error) {
+        if (version === routeVersion) routeResult.textContent = gatewayIssue(error);
+      } finally {
+        routeChecks.forEach(b => b.disabled = false);
+      }
+    };
+  }
 
   /* ------------------------------------------------- Connection testing */
   /* One request builder for the real optimizer and the Test buttons, so a green
@@ -1786,6 +1914,7 @@ document.addEventListener('DOMContentLoaded', async () => {
   document.querySelectorAll('[data-api]').forEach(btn => {
     btn.addEventListener('click', async () => {
       const provider = btn.dataset.api;
+      if (provider==='freellmapi') return testGateway();
       try {
         const apiKey = $(KEY_FIELDS[provider]).value.trim();
         if (!apiKey) throw new Error(`Enter a ${PROVIDER_NAMES[provider]} key first`);

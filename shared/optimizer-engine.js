@@ -1,5 +1,5 @@
-import { maskSensitive } from './secrets.js';
-import { verifyRoute, routeModel, recordUsage, tokenCount } from './local-tools.js';
+import { gatewayKey, maskSensitive } from './secrets.js';
+import { gatewayText, gatewayIssue, verifyRoute, routeModel, recordUsage, tokenCount } from './local-tools.js';
 import { chooseFramework, getFrameworks, generateOfflineOptimization, analyzePromptSignals } from './frameworks.js';
 import { getOfflineClarifyQuestions, parseQuestions } from './clarify.js';
 import { buildEmailDraftTask, splitSubject } from './email-draft.js';
@@ -96,6 +96,7 @@ export function buildSystemPrompt(base, { targetProfile = null, modeId, intensit
   parts.push('Keep the rewrite short. Unless the instructions above set a different shape, group related requirements under headings with bullets. ' +
     'Convey these defaults briefly in the prompt only where compatible with the task:\n- ' + RESPONSE_STYLE);
   parts.push(PRESERVATION_RULE);
+  parts.push('Before returning the prompt, silently check it against the draft. Restore any lost requirement and remove unsupported additions.');
   parts.push(RAW_PROMPT_RULE);
   return parts.join('\n\n');
 }
@@ -245,23 +246,23 @@ const PROVIDERS = {
       if (base !== PROVIDER_DEFAULTS.freellmapi.baseUrl) {
         throw new Error('FreeLLMAPI Base URL is invalid. Use http://127.0.0.1:31415.');
       }
-      const key = String(apiKey || '').trim();
+      const key = gatewayKey(apiKey);
       return {
         url: `${base}/chat/completions`,
         headers: key ? { Authorization: `Bearer ${key}` } : {},
         body: {
           model: String(model || '').trim() || PROVIDER_DEFAULTS.freellmapi.model,
           messages: chatMessages(systemPrompt, userMessage),
-          ...(!fixedTemperature(model) && { temperature: TEMPERATURE }),
+          // Auto may resolve to a fixed-temperature reasoning model.
           ...(maxTokens && { max_tokens: maxTokens }),
           ...(stream && { stream: true })
         }
       };
     },
-    extract: data => data.choices?.[0]?.message?.content,
+    extract: data => gatewayText(data.choices?.[0]?.message?.content),
     truncated: data => data.choices?.[0]?.finish_reason === 'length',
     parseEvent: data => ({
-      delta: data.choices?.[0]?.delta?.content || '',
+      delta: gatewayText(data.choices?.[0]?.delta?.content ?? data.choices?.[0]?.message?.content) || '',
       truncated: data.choices?.[0]?.finish_reason === 'length'
     })
   }
@@ -426,6 +427,7 @@ async function readEventStream(response, spec, onToken, onActivity) {
     catch { throw new Error(spec.name + ' returned a malformed stream event.'); }
     if (!data || typeof data !== 'object' || Array.isArray(data)) throw new Error(spec.name + ' returned an invalid stream event.');
     if (data.error || data.type === 'error') {
+      if (spec === PROVIDERS.freellmapi) throw Error('FreeLLMAPI stream error · ' + gatewayIssue(data.error?.message || data.message));
       throw new Error(`${spec.name} stream error: ${data.error?.message || 'unknown error'}`);
     }
     // Transport EOF alone cannot distinguish a complete response from a dropped connection.
@@ -477,7 +479,7 @@ export async function sendProviderRequest(engine, params, timeoutMs, io = {}) {
   }
   // Providers and gateways may echo a submitted credential in diagnostic text.
   // Scrub it before errors reach the UI, retry status, or fallback logs.
-  const credential = String(params.apiKey || '').trim();
+  const credential = engine === 'freellmapi' ? gatewayKey(params.apiKey) : String(params.apiKey || '').trim();
   const redact = value => {
     const text = String(value ?? '');
     return credential ? text.split(credential).join('[redacted]') : text;
@@ -550,11 +552,13 @@ export async function sendProviderRequest(engine, params, timeoutMs, io = {}) {
     try {
       if (!response.ok) {
         const detail = await readApiErrorDetail(response, redact);
-        const errorMessage = `${spec.name} API error (${response.status}): ${detail}`;
+        const errorMessage = engine === 'freellmapi'
+          ? 'FreeLLMAPI (' + response.status + ') · ' + gatewayIssue(detail, response.status)
+          : `${spec.name} API error (${response.status}): ${detail}`;
         if (isRetryableStatus(response.status) && attempt < MAX_RETRIES) {
           retryDelay = parseRetryAfterMs(response.headers.get('Retry-After'), attempt);
           retryStatus = response.status;
-          retryDetail = detail;
+          retryDetail = engine === 'freellmapi' ? errorMessage : detail;
           console.warn(`${spec.name} returned ${response.status} (attempt ${attempt + 1}/${MAX_RETRIES + 1}), retrying in ${Math.round(retryDelay)}ms`);
         } else {
           throw new Error(errorMessage);
@@ -562,12 +566,13 @@ export async function sendProviderRequest(engine, params, timeoutMs, io = {}) {
       } else {
         /* A provider (or a test double) may ignore `stream` and answer with
            plain JSON; read it as such rather than failing. */
-        const isEventStream = streaming && response.body &&
+        const isEventStream = (streaming || engine==='freellmapi') && response.body &&
           /event-stream/i.test(response.headers.get('Content-Type') || '');
         if (!isEventStream) {
           const data = await response.json();
           if (!data || typeof data !== 'object' || Array.isArray(data) || data.error || data.type === 'error') {
-            throw new Error(spec.name + ' returned an error response.');
+            throw new Error(spec.name + ' returned an error response.' +
+              (engine==='freellmapi' ? ' ' + gatewayIssue(data?.error?.message || data?.message) : ''));
           }
           checkCompletion(spec, data);
           const text = spec.extract(data) ?? '';
@@ -577,8 +582,9 @@ export async function sendProviderRequest(engine, params, timeoutMs, io = {}) {
           if (text) onToken(text);
           return { spec, streamed: { text, truncated: Boolean(spec.truncated(data)) } };
         }
-        const streamed = await readEventStream(response, spec, onToken, arm);
+        const streamed = await readEventStream(response, spec, onToken || (()=>{}), arm);
         if (streamed.text.trim()) recordUsage(engine, params.model, started, streamed.tokens);
+        if (!streaming) return { spec, data:{choices:[{message:{content:streamed.text},finish_reason:streamed.truncated?'length':'stop'}]} };
         return { spec, streamed };
       }
     } catch (err) {
@@ -627,7 +633,7 @@ export async function verifyProvider(engine, { apiKey, model, baseUrl, timeoutMs
       apiKey,
       model: model || PROVIDER_DEFAULTS[engine]?.model,
       baseUrl,
-      maxTokens: 64
+      maxTokens: engine === 'freellmapi' ? 1024 : 64
     },
     timeoutMs
   );
