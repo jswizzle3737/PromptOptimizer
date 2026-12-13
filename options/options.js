@@ -114,6 +114,37 @@ document.addEventListener('DOMContentLoaded', async () => {
       : 'No responses recorded yet. Only timing and provider-reported token counts are counted.';
   };
   showUsage((await chrome.storage.local.get(STATS))[STATS]);
+  let report;
+  $('check-gateway').onclick = async () => {
+    const run = $('check-gateway'), download = $('export-diagnostics'), status = $('gateway-status');
+    run.disabled = download.disabled = true;
+    status.textContent = 'Checking the local gateway…';
+    const started = performance.now();
+    report = { version:chrome.runtime.getManifest().version, checked:new Date().toISOString(), status:'unavailable' };
+    try {
+      const s = await getSettings();
+      if (!s.freellmapiApiKey) { report.status = 'key missing'; return; }
+      const ids = await discoverModels(s.freellmapiApiKey);
+      report.status = 'connected';
+      report.models = ids.length;
+      const availability = id => !id || id==='auto' ? 'automatic' : ids.includes(id) ? 'available' : 'missing';
+      report.primary = availability(s.freellmapiModel);
+      if (s.routeModels) {
+        report.fast = availability(s.fastModel);
+        report.reasoning = availability(s.reasoningModel);
+      }
+    } catch (error) {
+      report.status = /API key/.test(error.message) ? 'check key' :
+        /model list/i.test(error.message) ? 'invalid model list' :
+        error.name === 'TimeoutError' ? 'timed out' : 'connection failed';
+    } finally {
+      report.latencyMs = Math.round(performance.now()-started);
+      status.textContent = [report.status, report.latencyMs+' ms',
+        ...['models','primary','fast','reasoning'].filter(k=>k in report).map(k=>k+' '+report[k])].join(' · ');
+      run.disabled = download.disabled = false;
+    }
+  };
+  $('export-diagnostics').onclick = () => report && downloadJson('promptoptimizer-diagnostics.json',report);
   $('backup-settings').onclick = async () => downloadJson('promptoptimizer-preferences.json',
     {format:'promptoptimizer-preferences-1',settings:portableSettings(await getSettings())});
   $('restore-settings').onclick = () => $('preferences-file').click();
@@ -1556,6 +1587,9 @@ document.addEventListener('DOMContentLoaded', async () => {
     ['Appearance', 'sec-appearance', 'theme dark light contrast colors ' + THEMES.map(t => t.name).join(' ')],
     ['Default engine', 'preferred-engine-slot', 'provider offline'],
     ['Default framework', 'preferred-framework-slot', 'preset optimizer'],
+    ['Connection diagnostics', 'check-gateway', 'freeLLMAPI latency report troubleshooting'],
+    ['Language and tone', 'replyLocale', 'language site preferences email coding'],
+    ['Automatic choices', 'autoFramework', 'framework routing fast reasoning commands'],
     ['Optimization controls', 'advanced-controls', 'mode intensity target'],
     ['Rewrites per optimization', 'variantCount', 'variants alternatives'],
     ['Include page context', 'includePageContext', 'privacy selection url'],

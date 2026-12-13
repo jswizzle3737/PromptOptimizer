@@ -17,7 +17,7 @@ import { detectSecrets } from '../shared/secrets.js';
 import { validateReplyContext, allowedReplySender } from '../shared/suggested-replies.js';
 import { createSuggestedRepliesWorker } from './suggested-replies.js';
 import {
-  addHistoryEntry, removeHistoryEntry, clearHistory, saveSettings, getSettings, getSites, optimizationPatch, setPendingPrompt, SITES_KEY, migrateTheme, isFreeOpenRouterModel
+  protectHistory, addHistoryEntry, removeHistoryEntry, clearHistory, saveSettings, getSettings, getSites, optimizationPatch, setPendingPrompt, SITES_KEY, migrateTheme, isFreeOpenRouterModel
 } from '../shared/storage.js';
 import { saveToLibrary, updateLibraryEntry, deleteLibraryEntry, getLibrary, collectLabels } from '../shared/library.js';
 import { getFrameworks, saveFrameworks, upsertFramework, deleteFramework, resetFrameworksToDefault } from '../shared/frameworks.js';
@@ -47,7 +47,7 @@ async function requireStorageIsolation() {
 }
 const suggestedReplies = createSuggestedRepliesWorker({ requireStorageIsolation, getSettings });
 const PUBLIC_SETTINGS = ['theme', 'preferredEngine', 'preferredFramework', 'variantCount',
-  'autoFramework', 'includePageContext', 'repliesChatGPT', 'repliesGemini', 'repliesClaude', 'suggestedRepliesEnabled', 'enableFloatingWidget', 'quickRepairEnabled', 'modeId', 'preferredTarget', 'optimizationIntensity'];
+  'replyLocale', 'autoFramework', 'includePageContext', 'repliesChatGPT', 'repliesGemini', 'repliesClaude', 'suggestedRepliesEnabled', 'enableFloatingWidget', 'quickRepairEnabled', 'modeId', 'preferredTarget', 'optimizationIntensity'];
 function publicSettings(value) {
   return Object.fromEntries(PUBLIC_SETTINGS.filter(key => value && Object.hasOwn(value, key) &&
     ['boolean', 'number', 'string'].includes(typeof value[key])).map(key => [key, value[key]]));
@@ -76,6 +76,7 @@ chrome.storage.onChanged.addListener(async (changes, area) => {
   if (changes.promptcraft_settings) {
     const {oldValue = {}, newValue = {}} = changes.promptcraft_settings;
     if (['openrouterApiKey', 'openrouterModel', 'freellmapiApiKey', 'freellmapiModel',
+      'replyLocale', 'toneChatGPT', 'toneClaude', 'toneGemini', 'toneCode', 'toneEmail',
       'routeModels', 'fastModel', 'replyProvider', 'replyTimeout', 'replyTone', 'replyLength', 'replyExample', 'repliesChatGPT',
       'repliesClaude', 'repliesGemini', 'suggestedRepliesEnabled'].some(key => oldValue[key] !== newValue[key])) suggestedReplies.invalidate();
   }
@@ -102,6 +103,7 @@ const activeSiteRuns = new Map();
 
 chrome.runtime.onInstalled.addListener(async () => {
   if (!(await storageIsolationReady)) return;
+  try { await writeUserData(protectHistory); } catch { console.warn('Could not protect older history entries.'); }
   // removeAll first: reloading an unpacked extension re-fires onInstalled and a
   // second create() with the same id fails with "duplicate id".
   await chrome.contextMenus.removeAll();

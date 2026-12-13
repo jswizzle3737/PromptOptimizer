@@ -1730,6 +1730,7 @@
           return;
         }
         if (preRunSnapshot) pushUndoSnapshot(preRunSnapshot);
+        else if (isOptimize) pushUndoSnapshot({ text:payload.text, original:payload.text, framework:activeFramework });
         if (payload.kind === 'custom') resultActions?.clearCustomInput?.();
         applyResult(data, isOptimize ? payload.text : lastOriginal);
       } catch (err) {
@@ -2400,10 +2401,11 @@
         ? currentTargetElement
         : findChatInput();
 
+      const previous = target ? getElementValue(target) : '';
       if (insertTextIntoElement(target, latest)) {
         if (target) currentTargetElement = target;
         insertBtn.innerHTML = `${ICON('check', 13)}<span>Inserted</span>`;
-        toast('Inserted into chat', 'success');
+        if (target) offerInsertionUndo(target,previous);
         clearTimeout(insertCloseTimer);
         insertCloseTimer = setTimeout(() => {
           insertCloseTimer = null;
@@ -2752,8 +2754,25 @@
 
     const showReplies = settings => suggestedReplies?.repliesAllowed(settings, location.hostname) === true;
     let repliesEnabled = false;
+    let replyLocale = 'Auto';
+    function offerInsertionUndo(target, previous) {
+      const inserted = getElementValue(target);
+      const route = location.href;
+      toast('Inserted. Review before sending.', 'success', {
+        actionLabel:'Undo', duration:10000,
+        onAction:() => {
+          if (!siteAvailable || isQuickBusy() || route!==location.href || !target.isConnected ||
+              !isEligibleField(target) || getElementValue(target)!==inserted ||
+              target.querySelector('img,video,audio,[contenteditable="false"],[data-mention],[data-attachment]')) {
+            toast('Draft changed. Your edits were kept.');
+            return;
+          }
+          if (writeQuickText(target,previous)) toast('Insertion undone.');
+        }
+      });
+    }
     const replies = suggestedReplies?.mountSuggestedReplies({
-      root, readDraft: getElementValue,
+      root, readDraft: getElementValue, locale:()=>replyLocale, onInserted:offerInsertionUndo,
       insert: (target, text) => {
         if (isQuickBusy() || !siteAvailable || isModalOpen || currentTargetElement !== target ||
             !isEligibleField(target) || !isVisibleElement(target) || getElementValue(target).trim()) return false;
@@ -3212,6 +3231,7 @@
       if (next && 'quickRepairEnabled' in next) {
         quickRepairCached = next.quickRepairEnabled !== false;
       }
+      if (next?.replyLocale) replyLocale = next.replyLocale;
       if (next?.variantCount != null) setVariantCount(next.variantCount);
       if (typeof next?.includePageContext === 'boolean') contextToggle.checked = next.includePageContext;
       if (next && (showReplies(next) !== repliesEnabled ||
@@ -3237,6 +3257,7 @@
         stored = await readPageState(['settings', 'frameworks', 'sites']);
       } catch {}
       const settings = stored.promptcraft_settings || {};
+      replyLocale = settings.replyLocale || 'Auto';
       repliesEnabled = showReplies(settings);
       widgetEnabled = settings.enableFloatingWidget !== false;
       quickRepairCached = settings.quickRepairEnabled !== false;

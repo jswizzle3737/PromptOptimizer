@@ -29,8 +29,16 @@ Open the toolbar popup or press **Alt+O** on a supported page. Enter a draft, se
 - With Replies enabled in a supported chat, type `/reply` or `/continue` alone and press **Ctrl + Space**. The first opens suggestions or consent. The second inserts a local continuation. Neither sends your message.
 - **Settings → Guidelines** lets you start on **Auto** and override its framework by selecting any tab. Optional FreeLLMAPI routing uses your fast model for grammar and suggested replies and your reasoning model for other provider tasks. Leave an ID blank to keep your usual model.
 - In the in-page optimizer, **Include visible excerpt of last answer once** previews up to 4,000 bytes from the latest visible answer. Approve sharing for the rewrite. This option resets after use and the rewrite skips history.
-- The popup separates session drafts by page URL. A local check flags changed requirements, references, scope and quantities. Review the result yourself since the check can miss changes in meaning.
+- The popup separates session drafts by tab and page URL. A local check flags changed requirements, references, scope and quantities. Review the result yourself since the check can miss changes in meaning.
 - Before provider requests, common email addresses, North American phone numbers and US Social Security numbers are replaced with temporary codes. Matching codes in a response are restored locally. Recognized credentials are redacted. This is a best-effort filter. Remove sensitive data yourself, especially from page context, examples and chat excerpts.
+
+### Reply preferences and diagnostics
+
+- **Settings → Suggested replies** saves separate chat and email languages. Auto follows the conversation. Set a tone per site, with optional overrides for engineering and email chats.
+- Use **Retry** for a missing suggestion after the cooldown. Undo a chat insertion within ten seconds while the editor is unchanged.
+- **Settings → Usage & backup → Check connection** tests the saved FreeLLMAPI key against the local model list. Download a JSON report with version, model counts, availability and request timing. It excludes model IDs, keys and conversation content.
+- Explicitly routed models must appear in the first 500 accepted model IDs. Discovery caps the response at 1 MiB and retries a connection failure once.
+- On update, recognized secrets and personal details in existing prompt history are replaced with labels. Redaction is permanent for matching history text and can miss sensitive content. Draft recovery stores the actual draft for the browser session.
 
 ### Quick controls
 

@@ -1,5 +1,5 @@
 export { repliesAllowed } from './suggested-replies.js';
-import { replyDirection, REPLY_PORT, REPLY_HOSTS, REPLY_INTENT_LABELS, continuationText, byteLength, validateReplyContext, validateSuggestedReplies } from './suggested-replies.js';
+import { recoverReplies, REPLY_INTENTS, replyDirection, REPLY_PORT, REPLY_HOSTS, REPLY_INTENT_LABELS, continuationText, byteLength, validateReplyContext, validateSuggestedReplies } from './suggested-replies.js';
 
 // Live-host selectors are candidates; fail closed on ambiguous roots/editors.
 const ADAPTERS = {
@@ -116,6 +116,28 @@ export function visibleAnswer(adapter) {
   return { element:latest.element, signature:text, route:location.href };
 }
 
+// Rank only text that passed the visibility checks. Preserve sentence order.
+export function relevantExcerpt(text, budget) {
+  if (byteLength(text)<=budget) return text;
+  const parts=text.split(/(?<=[.!?])\s+/);
+  const scored=parts.map((piece,i)=>({piece,i,rank:
+    /\b(?:must|never|avoid|do not|only|agreed|decided|pending|remaining|blocked|next|deadline|required)\b|\?/i.test(piece) ? 3 :
+    i===parts.length-1 ? 2 : i===0 ? 1 : 0}));
+  const keep=[];
+  for (const p of scored.sort((a,b)=>b.rank-a.rank||b.i-a.i)) {
+    const size=byteLength(p.piece)+(keep.length?1:0);
+    if (size<=budget) {keep.push(p);budget-=size;}
+  }
+  if (keep.length) return keep.sort((a,b)=>a.i-b.i).map(p=>p.piece).join(' ');
+  const words=text.split(/\s+/), tail=[];
+  for (const word of words.reverse()) {
+    const size=byteLength(word)+(tail.length?1:0);
+    if(size>budget) break;
+    tail.unshift(word);budget-=size;
+  }
+  return tail.join(' ');
+}
+
 export function visibleReplySnapshot(adapter) {
   const turns=adapter.turns(), latest=turns.at(-1);
   if (latest?.role!=='assistant') return null;
@@ -123,7 +145,11 @@ export function visibleReplySnapshot(adapter) {
   const context=[];
   for(const t of turns.slice(-6).reverse()) {
     // Reserve space for the user's goal when a long answer would crowd it out.
-    const text=visibleText(t.element,!context.length && turns.length>1 ? 3200 : remaining);
+    const budget = !context.length && turns.length>1 ? 2600 :
+      context.length===1 && turns.length>2 ? Math.max(1,remaining-400) : remaining;
+    const visible = visibleText(t.element,4000);
+    if (visible && !validateReplyContext([{role:'assistant',text:visible}])) return null;
+    const text=relevantExcerpt(visible,budget);
     if (!context.length && !text) return null;
     if (text) { context.unshift({role:t.role,text}); remaining-=byteLength(text); }
     if (remaining<=0) break;
@@ -198,7 +224,7 @@ export function insertEmptyReplyText(target, text, {readDraft, eligible, matches
   } catch { return false; }
 }
 
-export function mountSuggestedReplies({root,readDraft,insert,canUse,notify}, {
+export function mountSuggestedReplies({root,readDraft,insert,canUse,notify,locale=()=>'Auto',onInserted}, {
   adapter=createReplyAdapter(location.hostname),
   connect=()=>chrome.runtime.connect({name:REPLY_PORT})
 }={}) {
@@ -221,10 +247,10 @@ export function mountSuggestedReplies({root,readDraft,insert,canUse,notify}, {
         !consentPanel.hidden || adapter.composer() !== target || !isEmptyReplyComposer(target,readDraft)) return;
     if (adapter.streaming()) { problem('Wait for the response to finish.'); return; }
     const snapshot = snapshotNow();
-    const text = continuationText(snapshot?.context || []);
+    const text = continuationText(snapshot?.context || [],locale());
     if (pending || timer) { cancel(); lastAttempt=null; state=cache?'ready':'idle'; render(); }
     if (!insertReplyIntoEmptyComposer(adapter,target,text,readDraft,insert)) problem('Could not insert. Check your draft.');
-    else notify?.('Continuation inserted. Review and send manually.');
+    else if(onInserted) onInserted(target,''); else notify?.('Continuation inserted. Review and send manually.');
   });
   localContinue.classList.add('pc-sr-local');
   localContinue.title='Insert a continuation locally, without a model request';
@@ -382,23 +408,25 @@ export function mountSuggestedReplies({root,readDraft,insert,canUse,notify}, {
       if(target!==geometry.target||!isEmptyReplyComposer(target,readDraft)){
         notify('Existing draft preserved. Clear it before inserting a reply.');return;
       }
-      if(insertReplyIntoEmptyComposer(adapter,target,text,readDraft,insert)){announce('Reply inserted. Review and send manually.');notify('Suggested reply inserted.');}
+      if(insertReplyIntoEmptyComposer(adapter,target,text,readDraft,insert)){announce('Reply inserted. Review and send manually.');if(onInserted) onInserted(target,''); else notify('Suggested reply inserted.');}
       else notify('Insertion not confirmed. Check your composer.');
     }
-    if(enabled&&state==='ready'&&batch)for(const reply of batch.replies){
-      const choice=button(reply.text,()=>insertChoice(reply.text));
-      const refresh=button('↻',()=>{
+    if(enabled&&state==='ready'&&batch)for(const intent of REPLY_INTENTS){
+      const reply=batch.replies.find(r=>r.intent===intent);
+      const refresh=button(reply?'↻':'Retry '+REPLY_INTENT_LABELS[intent],()=>{
         if(!valid() || cache!==batch || pending || !sameReplySnapshot(batch,snapshotNow()))return;
         if(Date.now()<retryAt){notify('Try again in '+Math.ceil((retryAt-Date.now())/1000)+' seconds.');return;}
         const id=crypto.randomUUID();
-        pending={...batch,id,replace:reply.intent};
+        pending={...batch,id,replace:intent};
         state='loading';render();
         requestTimer=setTimeout(()=>{
           if(pending?.id===id){cancel();state='ready';render();problem('Timed out. Original suggestions kept.');}
         },requestLimit);
-        try{port.postMessage({type:'generate',id,route,turns:batch.context,regenerate:reply.intent});}
+        try{port.postMessage({type:'generate',id,route,turns:batch.context,regenerate:intent});}
         catch{close('Connection unavailable.');}
       });
+      if (!reply) { items.append(refresh); continue; }
+      const choice=button(reply.text,()=>insertChoice(reply.text));
       const label=reply.intent==='advance' ? replyDirection(batch.context).label : REPLY_INTENT_LABELS[reply.intent]||reply.intent;
       choice.dataset.direction=label;
       choice.title=label+': '+reply.text;
@@ -410,7 +438,7 @@ export function mountSuggestedReplies({root,readDraft,insert,canUse,notify}, {
       pair.append(choice,refresh);items.append(pair);
     }
     if(enabled&&state==='ready'&&batch){
-      const text=continuationText(batch.context);
+      const text=continuationText(batch.context,locale());
       const plain=button(text,()=>insertChoice(text));
       plain.classList.add('pc-sr-continue');
       plain.title='Insert a simple continuation without another model request';
@@ -574,12 +602,13 @@ export function mountSuggestedReplies({root,readDraft,insert,canUse,notify}, {
       const prior=pending;pending=null;
       if(adapter.streaming()||!sameReplySnapshot(prior,snapshotNow())){state='empty';render();announce('Conversation changed. Retry.');return;}
       if(m.code==='SETTINGS_CHANGED'){close('Provider settings changed. Enable again.');return;}
-      const replies=m.code==='OK'?validateSuggestedReplies(JSON.stringify({replies:m.replies}),prior.context,prior.replace):null;
+      const replies=m.code==='PARTIAL'&&!prior.replace ? recoverReplies(JSON.stringify({replies:m.replies}),prior.context,locale()) : m.code==='OK'?validateSuggestedReplies(JSON.stringify({replies:m.replies}),prior.context,prior.replace,locale()):null;
       if(prior.replace){
         const replacement=replies?.find(r=>r.intent===prior.replace);
-        const updated=prior.replies.map(r=>r.intent===prior.replace?replacement:r);
-        const validSet=replacement && validateSuggestedReplies(JSON.stringify({replies:updated}),prior.context);
-        if(validSet && prior.replies.find(r=>r.intent===prior.replace).text!==replacement.text){
+        const updated=[...prior.replies.filter(r=>r.intent!==prior.replace),replacement];
+        const raw=JSON.stringify({replies:updated});
+        const validSet=replacement && (updated.length===3 ? validateSuggestedReplies(raw,prior.context,undefined,locale()) : recoverReplies(raw,prior.context,locale()));
+        if(validSet && validSet.length===updated.length && prior.replies.find(r=>r.intent===prior.replace)?.text!==replacement.text){
           cache={element:prior.element,signature:prior.signature,context:prior.context,replies:validSet};
           announce('Suggestion updated.');
         }else{
@@ -589,7 +618,7 @@ export function mountSuggestedReplies({root,readDraft,insert,canUse,notify}, {
         }
         state='ready';render();return;
       }
-      if(replies){cache={...prior,replies};state='ready';announce('Three suggestions and a simple continuation ready.');}
+      if(replies){cache={...prior,replies};state='ready';announce(replies.length===3?'Three suggestions and a simple continuation ready.':'Valid choices kept. Retry missing choices after the cooldown.');}
       else{cache=null;state=m.code==='RATE_LIMIT'?'rate':['EMPTY','UNSAFE_OR_EMPTY'].includes(m.code)?'empty':'error';
         retryAt=Date.now()+Math.max(0,Number(m.retryMs)||0);
         const msg={TIMEOUT:'Reply request timed out. Retry or increase the timeout in Settings.',CONNECTION:destination==='FreeLLMAPI'?'Cannot connect. Check FreeLLMAPI at 127.0.0.1:31415 and retry.':'Cannot reach OpenRouter. Check your connection and retry.',RATE_LIMIT:'Rate limited. Retry after cooldown.',PROVIDER_AUTH:'Provider rejected the key. Check Settings.',PROVIDER_CREDIT:'Provider reports insufficient credits. Choose a free model or check your account.',PROVIDER_MODEL:'The configured reply model is unavailable. Check Settings.',PROVIDER_ERROR:'Provider returned an error. Retry or check Settings.',UNSAFE_OR_EMPTY:'No eligible visible text or possible credential. Scroll to the latest reply and retry.',EMPTY:'The model did not return three valid distinct replies. Retry or choose another model.',CANCELLED:'Request cancelled. Retry when ready.'}[m.code]||'Generation unavailable. Retry or check Settings.';
@@ -625,10 +654,10 @@ export function mountSuggestedReplies({root,readDraft,insert,canUse,notify}, {
     command(event,target,command) {
       if (!event.isTrusted || !canUse() || geometry?.target !== target || adapter.composer() !== target ||
           !document.hasFocus() || document.hidden || !consentPanel.hidden || adapter.streaming()) return false;
-      const text = command === '/continue' ? continuationText(snapshotNow()?.context || []) : '';
+      const text = command === '/continue' ? continuationText(snapshotNow()?.context || [],locale()) : '';
       if (!insertEmptyReplyText(target,text,{readDraft,command,
           eligible:el=>adapter.composer()===el && canUse(), matches:(a,b)=>a.trim()===b})) return false;
-      if (command === '/continue') { notify('Continuation inserted. Review and send manually.'); return true; }
+      if (command === '/continue') { if(onInserted) onInserted(target,command); else notify('Continuation inserted. Review and send manually.'); return true; }
       place();
       if (!port) beginConsent();
       else if (enabled && cache && sameReplySnapshot(cache,snapshotNow())) showPreview();

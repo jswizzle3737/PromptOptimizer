@@ -443,6 +443,17 @@
           <p>Build on the latest answer, request a senior review, explore a new idea or simply continue. Choose a suggestion to insert it, then review and send it yourself.</p>
         </header>
         <div class="pc-card" id="reply-preferences">
+          <h3>Language and tone</h3>
+          <p class="pc-field__hint">Auto follows your conversation. A conversation-specific tone takes priority over a site choice. Default uses the next available preference.</p>
+          <div class="pc-grid-2">
+            <label class="pc-field">Chat language<select class="pc-input" id="replyLocale"><option>Auto</option><option>English</option><option>French</option><option>Spanish</option><option>German</option><option>Italian</option><option>Portuguese</option><option>Japanese</option><option>Chinese</option><option>Korean</option><option>Arabic</option><option>Hindi</option><option>Russian</option></select></label>
+            <label class="pc-field">Email language<select class="pc-input" id="emailLocale"><option>Auto</option><option>English</option><option>French</option><option>Spanish</option><option>German</option><option>Italian</option><option>Portuguese</option><option>Japanese</option><option>Chinese</option><option>Korean</option><option>Arabic</option><option>Hindi</option><option>Russian</option></select></label>
+            <label class="pc-field">ChatGPT<select class="pc-input" id="toneChatGPT"><option>Default</option><option>Friendly</option><option>Professional</option><option>Direct</option><option>Casual</option></select></label>
+            <label class="pc-field">Claude<select class="pc-input" id="toneClaude"><option>Default</option><option>Friendly</option><option>Professional</option><option>Direct</option><option>Casual</option></select></label>
+            <label class="pc-field">Gemini<select class="pc-input" id="toneGemini"><option>Default</option><option>Friendly</option><option>Professional</option><option>Direct</option><option>Casual</option></select></label>
+            <label class="pc-field">Engineering chats<select class="pc-input" id="toneCode"><option>Default</option><option>Friendly</option><option>Professional</option><option>Direct</option><option>Casual</option></select></label>
+            <label class="pc-field">Email chats<select class="pc-input" id="toneEmail"><option>Default</option><option>Friendly</option><option>Professional</option><option>Direct</option><option>Casual</option></select></label>
+          </div>
           <p class="pc-field__hint"><a href="#sec-overview">Turn replies on or off</a> in Quick controls. Each conversation requires approval before sharing visible excerpts. Charges may apply.</p>
           <div class="pc-grid-2">
             <label class="pc-field">Provider
@@ -564,6 +575,13 @@
         <div class="pc-card">
           <h3>Usage on this device</h3>
           <p id="usage-summary" class="pc-field__hint"></p>
+          <h3>FreeLLMAPI diagnostics</h3>
+          <p class="pc-field__hint">Check the local model list with your saved key. The report includes version, availability, latency and model counts. No drafts, model IDs or keys.</p>
+          <div class="reply-sites">
+            <button type="button" id="check-gateway" class="pc-btn pc-btn--secondary pc-btn--sm">Check connection</button>
+            <button type="button" id="export-diagnostics" class="pc-btn pc-btn--secondary pc-btn--sm" disabled>Download report</button>
+          </div>
+          <p id="gateway-status" role="status" class="pc-field__hint"></p>
           <h3>Back up preferences</h3>
           <p class="pc-field__hint">Includes appearance, replies, widget switches, intensity, mode, history preferences and variants. Excludes keys, provider destinations, examples, prompts, history and permissions.</p>
           <div class="reply-sites">
