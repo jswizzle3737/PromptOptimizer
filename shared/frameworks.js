@@ -150,7 +150,8 @@ Directives:
 
 // Update shipped defaults only when their individual fields still match the old
 // values. A user-edited field or custom framework is never overwritten.
-const REFRESHED_DEFAULTS = {
+// Previous values are used only to recognize untouched fields during upgrades.
+const V190_DEFAULTS = {
   "smart-expand": {
     "tagline": "Turn a draft into a compact, actionable brief with goal, constraints and acceptance criteria.",
     "systemPrompt": "Rewrite the draft as a focused task brief. State the objective first, give a relevant role only if useful, include explicit constraints and a checkable deliverable. Add only material missing context or edge cases; never invent facts, scope or permissions. Output only the rewritten prompt.",
@@ -177,6 +178,34 @@ const REFRESHED_DEFAULTS = {
     "template": "### Task\n{{prompt}}\n\n### Deliverable\n- {{deliverable}}. Respect the exact requested format; omit filler."
   }
 };
+const REFRESHED_DEFAULTS = {
+  "smart-expand": {
+    "tagline": "A clear goal, essential constraints and a checkable result.",
+    "systemPrompt": "Put the goal first. Keep only the context, constraints and success criteria needed to complete it. Leave a clear, simple request short. Return only the rewritten prompt.",
+    "template": "### Task\n{{prompt}}\n\nVerify the result against the stated constraints."
+  },
+  "rtf": {
+    "tagline": "Role, task and output format in three short sections.",
+    "systemPrompt": "Use Role, Task and Format. Preserve any specified role. Otherwise choose a relevant perspective without inventing credentials. Specify the deliverable once. Return only the rewritten prompt.",
+    "template": "### Role\nAct as a {{persona}} unless another role is specified.\n\n### Task\n{{prompt}}\n\n### Format\n- Return the requested deliverable directly."
+  },
+  "create": {
+    "tagline": "Organize the context, task, audience and expected output.",
+    "systemPrompt": "Separate context from instructions. Include role, audience and tone only when supplied or essential. End with the expected output. Omit empty sections. Return only the rewritten prompt.",
+    "template": "### Context and task\n{{prompt}}\n\n### Expected output\n- Use the stated audience, tone and format. Preserve facts and required wording."
+  },
+  "chain-of-thought": {
+    "tagline": "Compare evidence and verify the conclusion.",
+    "systemPrompt": "State the decision and criteria. Request a concise conclusion supported by evidence, material trade-offs and uncertainty. Ask for verification, never private reasoning. Return only the rewritten prompt.",
+    "template": "### Question\n{{prompt}}\n\n### Evidence\n1. Check the relevant facts and assumptions.\n2. Verify the conclusion against the stated criteria. Give only the decisive reasons."
+  },
+  "concise": {
+    "tagline": "The shortest instruction that keeps every requirement.",
+    "systemPrompt": "Use one direct instruction when possible. Remove filler and repetition. Preserve every constraint and the requested output format. Skip role labels and boilerplate. Return only the rewritten prompt.",
+    "template": "{{prompt}}"
+  }
+};
+
 export const DEFAULT_FRAMEWORKS = LEGACY_DEFAULT_FRAMEWORKS.map(fw => ({ ...fw, ...REFRESHED_DEFAULTS[fw.id] }));
 
 /**
@@ -214,7 +243,7 @@ export function migrateFrameworks(stored) {
       if (legacy && next) {
         const patch = {};
         for (const field of ['tagline', 'systemPrompt', 'template']) {
-          if (fw[field] === legacy[field] && fw[field] !== next[field]) patch[field] = next[field];
+          if ((fw[field] === legacy[field] || fw[field] === V190_DEFAULTS[fw.id]?.[field]) && fw[field] !== next[field]) patch[field] = next[field];
         }
         if (Object.keys(patch).length) { fw = { ...fw, ...patch }; changed = true; }
       }
@@ -309,26 +338,26 @@ const ANALYSIS_CUES = /\b(?:analy[sz]e|analysis|data|metrics?|reports?|sql)\b/i;
  *             signal: 'code' | 'writing' | 'analysis' | null }}
  */
 export function analyzePromptSignals(trimmed) {
-  let persona = 'Senior Domain Expert and Technical Consultant';
-  let audience = 'Professional stakeholders';
-  let deliverable = 'Comprehensive, actionable response';
+  let persona = 'Senior Domain Expert';
+  let audience = 'the intended reader';
+  let deliverable = 'The requested result';
   let signal = null;
 
   if (CODE_CUES.test(trimmed)) {
     signal = 'code';
-    persona = 'Principal Software Engineer and System Architect';
+    persona = 'Software Engineer';
     audience = 'Senior software developers';
-    deliverable = 'Production-ready, well-commented code with complexity analysis and unit test cases';
+    deliverable = 'The requested technical result';
   } else if (WRITING_CUES.test(trimmed)) {
     signal = 'writing';
-    persona = 'Lead Communications Strategist and Executive Copywriter';
+    persona = 'Communications Strategist';
     audience = 'Target end-users and decision-makers';
-    deliverable = 'Compelling, high-converting copy formatted with clear headings';
+    deliverable = 'Copy in the requested format';
   } else if (ANALYSIS_CUES.test(trimmed)) {
     signal = 'analysis';
-    persona = 'Principal Data Scientist and Quantitative Analyst';
+    persona = 'Data Scientist';
     audience = 'Technical and leadership teams';
-    deliverable = 'Rigorous analytical breakdown with key metrics, insights, and recommendations';
+    deliverable = 'Findings supported by the supplied data';
   }
 
   return { persona, audience, deliverable, signal };
@@ -358,10 +387,9 @@ export function generateOfflineOptimization(rawPrompt, frameworkId = 'smart-expa
   // over the template with a function replacer: a string replacement would
   // interpret `$&` / `$'` in the user's text, and chained passes would
   // re-substitute any `{{persona}}` the user typed.
-  const mode = options.modeId ? modeInstructions(options.modeId) : '';
-  const responseSection = '\n\n### Response standard\n- ' + RESPONSE_STYLE +
-    (mode ? '\n- Task-specific guidance (apply only where relevant; original requirements take precedence): ' + mode : '') +
-    '\n- Original requirements and any exact output format take precedence over template defaults.';
+  // General guidance is already covered by the default task and response rules.
+  const mode = options.modeId && options.modeId !== 'general' ? modeInstructions(options.modeId) : '';
+  const responseSection = '\n\n### Response\n- ' + (mode ? mode + '\n- ' : '') + RESPONSE_STYLE;
   const targetSection = responseSection + (options.targetNote
     ? `\n\n**Target model note:**\n${options.targetNote}`
     : '');
@@ -371,18 +399,6 @@ export function generateOfflineOptimization(rawPrompt, frameworkId = 'smart-expa
     return fw.template.replace(/{{(prompt|persona|audience|deliverable)}}/g, (_, key) => values[key]) + targetSection;
   }
 
-  // Fallback if no template specified for a custom framework
-  return `### ${fw.name.toUpperCase()}
-Act as a ${persona}.
-
-**Primary Directive:**
-${trimmed}
-
-**Context & Guidelines:**
-- Target audience: ${audience}.
-- Expected deliverable: ${deliverable}.
-- Follow the methodology of ${fw.name}: ${fw.tagline || ''}
-
-**Output Structure:**
-- Deliver a clear, professional, and well-structured response.` + targetSection;
+  // Never invent an audience or deliverable for a template-free custom framework.
+  return [trimmed, fw.tagline].filter(Boolean).join('\n\n') + targetSection;
 }

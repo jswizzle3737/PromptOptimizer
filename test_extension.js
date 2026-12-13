@@ -663,7 +663,7 @@ async function runTests() {
       expression: 'document.getElementById("result-text")?.textContent'
     });
     const rtfText = rtfResult.result.value || '';
-    if (rtfText.includes('### ROLE') && rtfText.includes('### TASK') && rtfText.includes('### FORMAT')) {
+    if (/### Role[\s\S]*### Task[\s\S]*### Format/i.test(rtfText)) {
       console.log('✓ RTF Framework correctly formatted output with ROLE, TASK, and FORMAT sections');
     } else {
       console.warn('⚠️ RTF text did not contain standard headings:', rtfText);
@@ -770,6 +770,16 @@ async function runTests() {
         // 1. No FreeLLMAPI in this browser and no key: the setup card says so.
         out.setupVisible = !(await until(() => !$('setup-card').hidden) === null);
         out.setupText = $('setup-text').textContent.slice(0, 60);
+        const picker = $('setup-provider-slot');
+        for (const provider of ['openai','freellmapi']) {
+          $('setup-key').value = 'synthetic-test-only';
+          picker.querySelector('.pc-select__trigger').click();
+          await wait(180);
+          picker.querySelector('.pc-select__option[data-value="'+provider+'"]').click();
+          await wait(180);
+          if ($('setup-key').value) throw Error('Provider switch retained the previous key');
+        }
+        out.keyCleared = true;
 
         // 2. Offline fallback results offer no refinements.
         out.refineHiddenOnFallback = document.querySelector('.pc-assist')?.hidden !== false
@@ -836,6 +846,7 @@ async function runTests() {
     const assist = assistRes.result.value || assistRes.result;
     console.log('  assist:', JSON.stringify(assist));
     if (!assist.setupVisible) throw new Error('Setup card should show when FreeLLMAPI is missing and no key is saved: ' + JSON.stringify(assist));
+    if (!assist.keyCleared) throw Error('Provider isolation check failed');
     if (!assist.refineHiddenOnFallback) throw new Error('Refine actions must not be offered on an offline fallback');
     if (!/where.*dates.*budget/i.test(assist.questions.join(' '))) throw new Error('Ask me first should identify missing trip details: ' + JSON.stringify(assist.questions));
     if (!/Details:\n- .*Lisbon, Portugal/.test(assist.draftAfterAnswers)) {
@@ -2697,7 +2708,8 @@ async function runTests() {
       if (
         !qsr.replaced ||
         qsr.modalWasOpened ||
-        !/### ROLE/.test(qsr.enhancedValue) ||
+        !/### Role[\s\S]*### Task[\s\S]*### Format/i.test(qsr.enhancedValue) ||
+        !qsr.enhancedValue.includes(qsr.originalDraft) ||
         !qsr.toastShown ||
         qsr.restoredValue !== qsr.originalDraft
       ) {
@@ -2726,7 +2738,7 @@ async function runTests() {
         const shellRect = document.getElementById('composer-shell').getBoundingClientRect();
 
         star.click();
-        const updated = await until(() => (ce.innerText || ce.textContent).includes('ROLE') && (ce.innerText || ce.textContent).includes('draft a launch announcement'));
+        const updated = await until(() => /### Role/i.test(ce.innerText || ce.textContent) && (ce.innerText || ce.textContent).includes('draft a launch announcement'));
         const afterText = ce.innerText || ce.textContent;
         shadow.querySelector('.pc-toast__action')?.click();
         await wait(150);

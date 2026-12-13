@@ -64,3 +64,34 @@ test('auto mode reaches offline result and variants', async () => {
     assert.ok(r.techniques.some(c => c.label === 'Auto: Extraction'));
   } finally { globalThis.chrome = prior; }
 });
+
+test('defaults favor concise and scannable prose without inventing extra deliverables',()=>{
+  const draft='Write a short email confirming delivery of 3 items. Keep {{name}} and do not call.';
+  for (const fw of DEFAULT_FRAMEWORKS) {
+    const text=generateOfflineOptimization(draft,fw.id,DEFAULT_FRAMEWORKS,{modeId:'general'});
+    assert.ok(text.includes(draft));
+    assert.equal(text.split(RESPONSE_STYLE).length,2);
+    assert.match(text,/fewest words/);
+    assert.match(text,/headings and bullet points/);
+    assert.doesNotMatch(text,/high-converting|executive copywriter|production-ready|complexity analysis/i);
+    assert.ok(text.split(/\s+/).length<105,fw.id);
+    const system=buildSystemPrompt(fw.systemPrompt,{modeId:'general'});
+    assert.doesNotMatch(system,/anchor the task with an expert persona/);
+    assert.match(system,/compatible with the task/);
+    assert.match(system,/permissions and scope/);
+  }
+});
+
+test('1.9.0 upgrades only fields that match shipped text',()=>{
+  const old={
+    ...DEFAULT_FRAMEWORKS[4],
+    tagline:'Minimal directive and exact deliverable; no boilerplate.',
+    systemPrompt:'Rewrite as the shortest complete instruction that retains every requirement. Keep the goal, constraints and requested format; remove repetition. Do not add generic roles, invented details or unnecessary steps. Output only the rewritten prompt.',
+    template:'### Task\n{{prompt}}\n\n### Deliverable\n- {{deliverable}}. Respect the exact requested format; omit filler.'
+  };
+  const custom={...old,isDefault:false,id:'mine'};
+  const edited={...old,systemPrompt:'My private writing conventions'};
+  const {frameworks}=migrateFrameworks([old,edited,custom]);
+  assert.deepEqual(frameworks,[DEFAULT_FRAMEWORKS[4],{...DEFAULT_FRAMEWORKS[4],systemPrompt:edited.systemPrompt},custom]);
+  assert.equal(migrateFrameworks(frameworks).changed,false);
+});
