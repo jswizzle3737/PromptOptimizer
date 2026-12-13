@@ -401,7 +401,9 @@ async function readEventStream(response, spec, onToken, onActivity) {
     // Transport EOF alone cannot distinguish a complete response from a dropped connection.
     const reason = spec === PROVIDERS.gemini ? data.candidates?.[0]?.finishReason :
       spec === PROVIDERS.anthropic ? data.delta?.stop_reason : data.choices?.[0]?.finish_reason;
-    if (reason && !['stop','length','STOP','MAX_TOKENS','end_turn','stop_sequence','max_tokens'].includes(reason)) {
+    const validReasons = spec === PROVIDERS.gemini ? ['STOP', 'MAX_TOKENS'] :
+      spec === PROVIDERS.anthropic ? ['end_turn', 'stop_sequence', 'max_tokens'] : ['stop', 'length'];
+    if (reason && !validReasons.includes(reason)) {
       throw new Error(spec.name + ' stopped without a usable completion.');
     }
     if (spec === PROVIDERS.anthropic) complete ||= data.type === 'message_stop';
