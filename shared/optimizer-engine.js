@@ -92,7 +92,7 @@ export function buildSystemPrompt(base, { targetProfile = null, modeId, intensit
   if (mode) parts.push(mode);
   if (reach) parts.push(reach);
   if (targetProfile) parts.push(targetProfile.systemGuidance);
-  parts.push('Keep the rewrite short. Group related requirements under headings with bullets. ' +
+  parts.push('Keep the rewrite short. Unless the instructions above set a different shape, group related requirements under headings with bullets. ' +
     'Convey these defaults briefly in the prompt only where compatible with the task:\n- ' + RESPONSE_STYLE);
   parts.push(PRESERVATION_RULE);
   parts.push(RAW_PROMPT_RULE);

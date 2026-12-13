@@ -65,7 +65,7 @@ async function readState(keys) {
   const state = {};
   if (want.has('settings')) state.settings = publicSettings(await getSettings());
   // Migrate here so the in-page widget sees upgraded icons and new defaults too.
-  if (want.has('frameworks')) state.frameworks = await getFrameworks();
+  if (want.has('frameworks')) state.frameworks = await writeUserData(getFrameworks);
   if (want.has('sites')) state.sites = await getSites();
   if (want.has('library')) state.library = await getLibrary();
   return state;

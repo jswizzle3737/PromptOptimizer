@@ -95,3 +95,8 @@ test('1.9.0 upgrades only fields that match shipped text',()=>{
   assert.deepEqual(frameworks,[DEFAULT_FRAMEWORKS[4],{...DEFAULT_FRAMEWORKS[4],systemPrompt:edited.systemPrompt},custom]);
   assert.equal(migrateFrameworks(frameworks).changed,false);
 });
+
+test('frameworks that set their own shape are not overridden by the default headings rule', () => {
+  const system = buildSystemPrompt('One paragraph, no headings.', { modeId: 'general' });
+  assert.match(system, /Unless the instructions above set a different shape, group related requirements under headings/);
+});
