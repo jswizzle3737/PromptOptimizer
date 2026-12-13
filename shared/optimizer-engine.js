@@ -1,5 +1,5 @@
 import { maskSensitive } from './secrets.js';
-import { routeModel, recordUsage, tokenCount } from './local-tools.js';
+import { verifyRoute, routeModel, recordUsage, tokenCount } from './local-tools.js';
 import { chooseFramework, getFrameworks, generateOfflineOptimization, analyzePromptSignals } from './frameworks.js';
 import { getOfflineClarifyQuestions, parseQuestions } from './clarify.js';
 import { buildEmailDraftTask, splitSubject } from './email-draft.js';
@@ -682,6 +682,8 @@ async function runEngineOnce(engine, task, timeoutMs, settings, io = {}, modelOv
   if (engine === 'freellmapi' && timeoutMs === REQUEST_TIMEOUT_MS) {
     timeoutMs = settings.freellmapiTimeout * 1000 || REQUEST_TIMEOUT_MS;
   }
+  if (!io.fallback) await verifyRoute(settings,engine,model);
+  if (io.signal?.aborted) throw new CancelledError();
   const body = maskSensitive(task.userMessage);
   const system = maskSensitive(task.systemPrompt);
   const masked = body.changed || system.changed;

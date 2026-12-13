@@ -81,3 +81,16 @@ test('check both invoice details and keep pending work under a byte budget',()=>
   assert.deepEqual(checkEmail(question,'Invoice INV-123 totals $50.'),[]);
   assert.match(relevantExcerpt('A long opening sentence with extra filler. Must keep CSV. Already done.',28),/Must keep CSV/);
 });
+
+import { mergeStyleTraits } from '../shared/email-draft.js';
+import { recoverReplies } from '../shared/suggested-replies.js';
+test('approved style changes replace contradictory learned lines only',()=>{
+  assert.equal(mergeStyleTraits('Custom tone.\nStart with a greeting.', ['Get straight to the point without a greeting.']), 'Custom tone.\nGet straight to the point without a greeting.');
+});
+test('keep valid suggestions and reject unsafe partial sets',()=>{
+  const context=[{role:'assistant',text:'Plan ready.'}];
+  const first={intent:'advance',text:'Implement the first step.'};
+  const pack=text=>JSON.stringify({replies:[first,{intent:'verify',text}]});
+  assert.deepEqual(recoverReplies(pack('Continue.'),context),[first]);
+  assert.equal(recoverReplies(pack('password=exampleOnly123'),context),null);
+});

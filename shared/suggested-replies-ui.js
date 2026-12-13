@@ -1,5 +1,5 @@
 export { repliesAllowed } from './suggested-replies.js';
-import { replyDirection, REPLY_PORT, REPLY_HOSTS, REPLY_INTENT_LABELS, continuationText, byteLength, validateReplyContext, validateSuggestedReplies } from './suggested-replies.js';
+import { recoverReplies, REPLY_INTENTS, replyDirection, REPLY_PORT, REPLY_HOSTS, REPLY_INTENT_LABELS, continuationText, byteLength, validateReplyContext, validateSuggestedReplies } from './suggested-replies.js';
 
 // Live-host selectors are candidates; fail closed on ambiguous roots/editors.
 const ADAPTERS = {
@@ -411,20 +411,22 @@ export function mountSuggestedReplies({root,readDraft,insert,canUse,notify}, {
       if(insertReplyIntoEmptyComposer(adapter,target,text,readDraft,insert)){announce('Reply inserted. Review and send manually.');notify('Suggested reply inserted.');}
       else notify('Insertion not confirmed. Check your composer.');
     }
-    if(enabled&&state==='ready'&&batch)for(const reply of batch.replies){
-      const choice=button(reply.text,()=>insertChoice(reply.text));
-      const refresh=button('↻',()=>{
+    if(enabled&&state==='ready'&&batch)for(const intent of REPLY_INTENTS){
+      const reply=batch.replies.find(r=>r.intent===intent);
+      const refresh=button(reply?'↻':'Retry '+REPLY_INTENT_LABELS[intent],()=>{
         if(!valid() || cache!==batch || pending || !sameReplySnapshot(batch,snapshotNow()))return;
         if(Date.now()<retryAt){notify('Try again in '+Math.ceil((retryAt-Date.now())/1000)+' seconds.');return;}
         const id=crypto.randomUUID();
-        pending={...batch,id,replace:reply.intent};
+        pending={...batch,id,replace:intent};
         state='loading';render();
         requestTimer=setTimeout(()=>{
           if(pending?.id===id){cancel();state='ready';render();problem('Timed out. Original suggestions kept.');}
         },requestLimit);
-        try{port.postMessage({type:'generate',id,route,turns:batch.context,regenerate:reply.intent});}
+        try{port.postMessage({type:'generate',id,route,turns:batch.context,regenerate:intent});}
         catch{close('Connection unavailable.');}
       });
+      if (!reply) { items.append(refresh); continue; }
+      const choice=button(reply.text,()=>insertChoice(reply.text));
       const label=reply.intent==='advance' ? replyDirection(batch.context).label : REPLY_INTENT_LABELS[reply.intent]||reply.intent;
       choice.dataset.direction=label;
       choice.title=label+': '+reply.text;
@@ -600,12 +602,13 @@ export function mountSuggestedReplies({root,readDraft,insert,canUse,notify}, {
       const prior=pending;pending=null;
       if(adapter.streaming()||!sameReplySnapshot(prior,snapshotNow())){state='empty';render();announce('Conversation changed. Retry.');return;}
       if(m.code==='SETTINGS_CHANGED'){close('Provider settings changed. Enable again.');return;}
-      const replies=m.code==='OK'?validateSuggestedReplies(JSON.stringify({replies:m.replies}),prior.context,prior.replace):null;
+      const replies=m.code==='PARTIAL'&&!prior.replace ? recoverReplies(JSON.stringify({replies:m.replies}),prior.context) : m.code==='OK'?validateSuggestedReplies(JSON.stringify({replies:m.replies}),prior.context,prior.replace):null;
       if(prior.replace){
         const replacement=replies?.find(r=>r.intent===prior.replace);
-        const updated=prior.replies.map(r=>r.intent===prior.replace?replacement:r);
-        const validSet=replacement && validateSuggestedReplies(JSON.stringify({replies:updated}),prior.context);
-        if(validSet && prior.replies.find(r=>r.intent===prior.replace).text!==replacement.text){
+        const updated=[...prior.replies.filter(r=>r.intent!==prior.replace),replacement];
+        const raw=JSON.stringify({replies:updated});
+        const validSet=replacement && (updated.length===3 ? validateSuggestedReplies(raw,prior.context) : recoverReplies(raw,prior.context));
+        if(validSet && validSet.length===updated.length && prior.replies.find(r=>r.intent===prior.replace)?.text!==replacement.text){
           cache={element:prior.element,signature:prior.signature,context:prior.context,replies:validSet};
           announce('Suggestion updated.');
         }else{
@@ -615,7 +618,7 @@ export function mountSuggestedReplies({root,readDraft,insert,canUse,notify}, {
         }
         state='ready';render();return;
       }
-      if(replies){cache={...prior,replies};state='ready';announce('Three suggestions and a simple continuation ready.');}
+      if(replies){cache={...prior,replies};state='ready';announce(replies.length===3?'Three suggestions and a simple continuation ready.':'Valid choices kept. Retry missing choices after the cooldown.');}
       else{cache=null;state=m.code==='RATE_LIMIT'?'rate':['EMPTY','UNSAFE_OR_EMPTY'].includes(m.code)?'empty':'error';
         retryAt=Date.now()+Math.max(0,Number(m.retryMs)||0);
         const msg={TIMEOUT:'Reply request timed out. Retry or increase the timeout in Settings.',CONNECTION:destination==='FreeLLMAPI'?'Cannot connect. Check FreeLLMAPI at 127.0.0.1:31415 and retry.':'Cannot reach OpenRouter. Check your connection and retry.',RATE_LIMIT:'Rate limited. Retry after cooldown.',PROVIDER_AUTH:'Provider rejected the key. Check Settings.',PROVIDER_CREDIT:'Provider reports insufficient credits. Choose a free model or check your account.',PROVIDER_MODEL:'The configured reply model is unavailable. Check Settings.',PROVIDER_ERROR:'Provider returned an error. Retry or check Settings.',UNSAFE_OR_EMPTY:'No eligible visible text or possible credential. Scroll to the latest reply and retry.',EMPTY:'The model did not return three valid distinct replies. Retry or choose another model.',CANCELLED:'Request cancelled. Retry when ready.'}[m.code]||'Generation unavailable. Retry or check Settings.';

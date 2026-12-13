@@ -1,6 +1,6 @@
-import { routeModel, LOCAL_BASE, recordUsage, tokenCount } from '../shared/local-tools.js';
+import { verifyRoute, routeModel, LOCAL_BASE, recordUsage, tokenCount } from '../shared/local-tools.js';
 import { maskSensitive } from '../shared/secrets.js';
-import { replyDirection, repliesAllowed, allowedReplySender, validateReplyContext, validateSuggestedReplies, REPLY_PORT,
+import { recoverReplies, replyDirection, repliesAllowed, allowedReplySender, validateReplyContext, validateSuggestedReplies, REPLY_PORT,
   replyPromptFor, REPLY_INTENTS, REPLY_COOLDOWN, REPLY_TIMEOUT } from '../shared/suggested-replies.js';
 
 import { detectSecrets } from '../shared/secrets.js';
@@ -150,6 +150,9 @@ export function createSuggestedRepliesWorker({ requireStorageIsolation, getSetti
           finish('SETTINGS_CHANGED'); return;
         }
         if (containsConfiguredCredential(turns.map(t => t.text).join('\n'),initial)) { finish('UNSAFE_OR_EMPTY'); return; }
+        try { await verifyRoute(initial,provider,model); }
+        catch (err) { finish(err.message.startsWith('Routed model') ? 'PROVIDER_MODEL' : 'CONNECTION'); return; }
+        if (!(await stillCurrent())) return;
         const wait = await reserve();
         if (wait) { finish('RATE_LIMIT',{retryMs:wait}); return; }
         if (!(await stillCurrent())) return;
@@ -204,12 +207,14 @@ export function createSuggestedRepliesWorker({ requireStorageIsolation, getSetti
           finish('PROVIDER_ERROR'); return;
         }
         const raw = choice?.message?.content;
-        const replies = validateSuggestedReplies(typeof raw === 'string' ? masks.reduce((s,m) => m.restore(s),raw) : raw, turns, m.regenerate);
+        const output = typeof raw === 'string' ? masks.reduce((s,m) => m.restore(s),raw) : raw;
+        const replies = validateSuggestedReplies(output, turns, m.regenerate) ||
+          (!m.regenerate && typeof output === 'string' && !containsConfiguredCredential(output,settings) && recoverReplies(output,turns));
         if (!replies || replies.some(r => containsConfiguredCredential(r.text, settings))) {
           finish('EMPTY'); return;
         }
         recordUsage(provider, model, started, tokenCount(data));
-        finish('OK', { replies });
+        finish(!m.regenerate && replies.length < 3 ? 'PARTIAL' : 'OK', { replies });
       } catch {
         if (!closed) finish(signal.aborted ? abortCode() : 'CONNECTION');
       } finally { clearTimeout(timer); controller = null; active = false; }

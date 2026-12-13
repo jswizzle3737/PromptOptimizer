@@ -1,4 +1,4 @@
-import { checkEmail, styleFromEdit, createPartialReview, EMAIL_LIMITS, EMAIL_STYLE_KEY, normalizeEmailStyle } from '../shared/email-draft.js';
+import { mergeStyleTraits, checkEmail, styleFromEdit, createPartialReview, EMAIL_LIMITS, EMAIL_STYLE_KEY, normalizeEmailStyle } from '../shared/email-draft.js';
 import { ENGINES, ENGINE_LABELS } from '../shared/engines.js';
 import { getSettings } from '../shared/storage.js';
 import { applyTheme, watchTheme } from '../shared/theme-picker.js';
@@ -306,7 +306,7 @@ function traits() {
 }
 byId('learn-edit').onclick = event => {
   if (!event.isTrusted || !traits().length) return;
-  const next = [style.value.trim(), ...traits()].filter(Boolean).join('\n');
+  const next = mergeStyleTraits(style.value,traits());
   if (next.length > style.maxLength) { status(styleStatus,'Shorten style instructions first.',true); return; }
   style.value = next;
   style.dispatchEvent(new Event('input'));

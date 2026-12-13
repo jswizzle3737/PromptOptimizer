@@ -244,9 +244,9 @@ export function reviewSuggestedReplyContext(replies,turns) {
   const past = new Set(context.flatMap(t => t.text.split(/(?<=[.!?])\s+|\n/)).map(s => WORDS(s).join(' ')));
   for(const reply of replies){
     const line = WORDS(reply.text).join(' ');
-    if (line && past.has(line)) issues.add('repeated-message');
+    if (line && past.has(line) && !/^(?:do not|don t|never|ne|no|nicht|kein)\b/.test(line)) issues.add('repeated-message');
     const action = line.match(/^(?:please )?(fix|implement|build|add|create|run) (?:the )?(.+)$/);
-    if (action) {
+    if (action && !/\b(?:not|never|failed|unable|still)\b/i.test(context.at(-1).text)) {
       const done = {fix:'fixed',implement:'implemented',build:'built',add:'added',create:'created',run:'ran'}[action[1]];
       if (context.filter(t=>t.role==='assistant').some(t=>WORDS(t.text).join(' ').includes(done+' the '+action[2]) ||
           WORDS(t.text).join(' ').includes(done+' '+action[2]))) issues.add('already-done');
@@ -302,6 +302,30 @@ export function validateSuggestedReplies(raw, turns, replace) {
   }
   if (turns !== undefined && reviewSuggestedReplyContext(result,turns).length) return null;
   return result;
+}
+// Only salvage ordinary formatting, omission or duplication failures. Unsafe
+// content, refusals and unrecognized envelopes must never become suggestions.
+export function recoverReplies(raw, turns) {
+  if (typeof raw !== 'string' || byteLength(raw)>4096 || detectSecrets(raw).length) return null;
+  let list;
+  try { list=JSON.parse(raw).replies; } catch { return null; }
+  if (!Array.isArray(list) || !list.length || list.length>3 ||
+      list.some(r=>!REPLY_INTENTS.includes(r?.intent) || typeof r.text!=='string' || detectSecrets(r.text).length)) return null;
+  const issues=reviewSuggestedReplyContext(list,turns);
+  if (issues.some(i=>['restricted-action','unsupported-presupposition','invalid-context'].includes(i))) return null;
+  const good=[];
+  for(const row of list) {
+    if (good.some(r=>r.intent===row.intent)) continue;
+    const one=validateSuggestedReplies(JSON.stringify({replies:[row]}),turns,row.intent)?.[0];
+    if (!one || reviewSuggestedReplyContext([...good,one],turns).length) continue;
+    const tokens = new Set(WORDS(one.text));
+    if (good.some(r=>{
+      const seen=new Set(WORDS(r.text));
+      return [...tokens].filter(t=>seen.has(t)).length >= .8*Math.min(tokens.size,seen.size);
+    })) continue;
+    good.push(one);
+  }
+  return good.length && good.length<3 ? good : null;
 }
 export function allowedReplySender(sender, extensionId) {
   try {
