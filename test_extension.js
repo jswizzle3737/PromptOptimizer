@@ -171,7 +171,9 @@ function prepareTestExtension() {
   // The same list the store package ships (ship-files.json).
   const { files } = JSON.parse(fs.readFileSync(path.join(EXT_PATH, 'ship-files.json'), 'utf8'));
   for (const entry of files) {
-    fs.cpSync(path.join(EXT_PATH, entry), path.join(dest, entry), { recursive: true });
+    const target = path.join(dest, entry);
+    fs.mkdirSync(path.dirname(target), { recursive: true });
+    fs.copyFileSync(path.join(EXT_PATH, entry), target);
   }
   const manifestPath = path.join(dest, 'manifest.json');
   const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
@@ -780,6 +782,25 @@ async function runTests() {
           if ($('setup-key').value) throw Error('Provider switch retained the previous key');
         }
         out.keyCleared = true;
+
+        // An unrelated provider's key must never suppress setup for the active engine.
+        const savedSetup = (await chrome.storage.local.get('promptcraft_settings')).promptcraft_settings;
+        try {
+          await chrome.storage.local.set({ promptcraft_settings: { ...savedSetup, geminiApiKey: 'fixture-only' } });
+          for (const id of ['offline', 'openai', 'freellmapi']) {
+            const slot = $('engine-slot');
+            slot.querySelector('.pc-select__trigger').click();
+            await wait(180);
+            slot.querySelector('.pc-select__option[data-value="'+id+'"]').click();
+            const matches = await until(() => id === 'offline' ? $('setup-card').hidden :
+              !$('setup-card').hidden && picker.querySelector('.pc-select').dataset.value === id);
+            if (!matches) throw Error('Setup did not follow engine ' + id);
+            await wait(200);
+          }
+        } finally {
+          if (savedSetup) await chrome.storage.local.set({ promptcraft_settings: savedSetup });
+          else await chrome.storage.local.remove('promptcraft_settings');
+        }
 
         // 2. Offline fallback results offer no refinements.
         out.refineHiddenOnFallback = document.querySelector('.pc-assist')?.hidden !== false

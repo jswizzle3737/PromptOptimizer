@@ -1,6 +1,6 @@
 # Chrome Web Store Listing — PromptOptimizer
 
-> Draft for PromptOptimizer 1.4.0 · Manifest V3
+> Unsubmitted draft for PromptOptimizer 1.12.1 · Manifest V3
 >
 > Items marked **TODO (you supply)** need a real value before submission. They are placeholders on purpose; the review team checks them.
 
@@ -10,17 +10,19 @@
 PromptOptimizer
 
 **Short Description** [REQUIRED]
-Elevate rough prompts into structured, high-performance directives directly in ChatGPT, Claude, and Gemini.
+Rewrite prompts in ChatGPT, Claude and Gemini with editable frameworks, offline templates or your own AI provider.
 
 **Detailed Description** [REQUIRED]
 PromptOptimizer rewrites rough, ambiguous drafts into structured prompts built for clearer, more accurate answers from AI chat assistants.
 
 Features:
 - An Optimize button beside the chat box on ChatGPT, Claude, Google Gemini, Perplexity, DeepSeek, and Mistral. On any other site, turn it on for that site only from the toolbar popup.
-- Six prompt frameworks: ✨ Smart Expand, 📐 RTF (Role-Task-Format), 🏗️ CREATE, 🧠 Reasoning (step-by-step with self-checking), ⚡ Concise, and 🎯 Expert Brief (one plain paragraph naming focus areas, format and evidence). Edit them, or add your own.
-- Choose where the rewrite happens: your local FreeLLMAPI gateway, built-in offline templates (no network at all), or a cloud provider with your own API key: Google Gemini, OpenAI, Anthropic Claude, or OpenRouter.
+- Seven editable frameworks include ✨ Smart Expand, 📐 RTF, 🏗️ CREATE, 🧠 Reasoning, ⚡ Concise, 🎯 Expert Brief and ⚖️ GC Review.
+- On supported chats, approve suggested follow-ups, review a new idea or insert a short continuation. You choose when to send.
+- Draft email replies using writing samples you select. Gmail integration is optional.
+- Choose where the rewrite happens: your local FreeLLMAPI gateway, built-in offline templates (local rewrites), or a cloud provider with your own API key: Google Gemini, OpenAI, Anthropic Claude, or OpenRouter.
 - One click puts the optimized prompt back into the chat box you started from, or copies it.
-- Works on any page without extra permissions: press Alt+O, or right-click selected text or a text field and choose "Optimize with PromptOptimizer". Alt+O can be remapped at chrome://extensions/shortcuts.
+- On supported web pages, press Alt+O, or right-click selected text or a text field and choose "Optimize with PromptOptimizer". Alt+O can be remapped at chrome://extensions/shortcuts.
 - A library of saved prompts: save any result with a name and labels, then search, filter by label, edit, and copy them from the options page.
 - Fifteen interface designs to choose from, from a dark terminal look to a cream serif one, all with accessible contrast.
 - A toolbar popup with recent history, and an options page for engines, API keys, frameworks, saved prompts, and the design.
@@ -68,10 +70,10 @@ English
 | `storage` | permissions | Stores the user's engine choice, frameworks, chosen design, recent optimization history, saved prompts and their labels, and any API keys the user enters, locally in the browser. Also remembers which extra sites the user has turned the button on for. |
 | `contextMenus` | permissions | Adds the "Optimize with PromptOptimizer" item to the right-click menu when text is selected or a text field is right-clicked. |
 | `activeTab` | permissions | When the user presses the keyboard shortcut or uses the right-click menu on a page that is not one of the listed AI sites, this temporary access lets the optimizer panel open on that one page. It is never used in the background. |
-| `scripting` | permissions | Opens the optimizer panel on the current page in the situation above, and on sites the user has turned the button on for. Only the extension's own panel is injected. |
+| `scripting` | permissions | Opens the optimizer panel on the current page in the situation above, and on sites the user has enabled, including optional Gmail drafting. Only the extension's own panel is injected. |
 | `offscreen` | permissions | Reads saved email style from extension local storage for Gmail replies. |
 | `http://127.0.0.1/*` | host permissions | FreeLLMAPI model discovery and generation on port 31415. |
-| Content script on `chatgpt.com`, `chat.openai.com`, `claude.ai`, `gemini.google.com`, `www.perplexity.ai`, `chat.deepseek.com`, `chat.mistral.ai` | content_scripts (host access) | Shows the Optimize button beside the chat box and, only when the user asks, reads the draft in that box and writes the optimized prompt back. These are the AI chat sites the extension is built for. The script ignores password and credential fields. |
+| Content script on `chatgpt.com`, `chat.openai.com`, `claude.ai`, `gemini.google.com`, `aistudio.google.com`, `www.perplexity.ai`, `perplexity.ai`, `chat.deepseek.com`, `chat.mistral.ai`, `grok.com`, `copilot.microsoft.com`, `poe.com` | content_scripts (host access) | Shows the Optimize button beside the chat box and, after approval, uses visible chat excerpts for suggested replies. Reads the draft on request and writes the optimized prompt back. These are the AI chat sites the extension is built for. The script ignores password and credential fields. |
 | `https://*/*`, `http://*/*` | optional_host_permissions | Not requested at install. Requested for one site at a time, only when the user clicks "Turn on" for that site in the popup, so the Optimize button can appear there. The user can turn it off again, which removes the permission. |
 | `https://generativelanguage.googleapis.com/*` | host_permissions | Lets the extension call the Google Gemini API directly when the user selects Gemini and supplies their own key. |
 | `https://api.openai.com/*` | host_permissions | Lets the extension call the OpenAI API directly when the user selects OpenAI and supplies their own key. |
@@ -88,7 +90,7 @@ English
 
 **Does the extension collect user data?** The developer does not receive any user data.
 
-PromptOptimizer has no developer-operated server. It stores data in the browser. Request text is sent to the selected provider or gateway, or to a configured fallback destination after the user approves the send. This may include page context when enabled.
+PromptOptimizer has no developer-operated server. It stores data in the browser. Request text is sent to the selected provider or gateway, or to a configured fallback destination after the user approves the send. This can include page context, chat excerpts during an approved conversation, email threads and style samples. The local gateway can forward data upstream. User-supplied text may contain sensitive details.
 
 | Data Type | Handled? | Transmitted Off-Device? | Purpose | Shared with Third Parties? |
 |---|---|---|---|---|
@@ -96,7 +98,7 @@ PromptOptimizer has no developer-operated server. It stores data in the browser.
 | Health info | No | No | N/A | No |
 | Financial info | No | No | N/A | No |
 | Authentication info (API keys the user enters) | Stored locally | Only to the provider the key belongs to | Authenticating the user's own requests | Only to that provider |
-| Personal communications / website content (draft, rewrite, and optional page context) | Read on a user action | When the user selects a provider or approves a configured fallback | Rewriting, refining, or clarifying a prompt | The selected or approved provider or gateway |
+| Personal communications and website content | Read on demand or during approved chat suggestions | When the user selects a provider or approves a configured fallback | Prompt rewriting, chat suggestions and email drafts | The selected or approved provider or gateway |
 | Location | No | No | N/A | No |
 | Web history | No | No | N/A | No |
 | User activity | No | No | N/A | No |
@@ -119,7 +121,7 @@ The optional Gmail reply star reads the visible conversation and text in the rep
 **Privacy Policy URL**: **TODO (you supply)** — must be a live page that matches this section before submission.
 
 ### Summary
-PromptOptimizer is local-first and has no servers, analytics, or trackers. Settings, history, and API keys are stored in browser extension storage. A selected provider or gateway receives the prompt and any additional text needed for the action, such as an edited rewrite, custom instruction, or opted-in page context. Cloud fallback is off by default. Each send to a configured fallback displays the destination and requires approval. The extension also pauses when it detects likely credentials in the outgoing text.
+PromptOptimizer is local-first and has no servers, analytics, or trackers. Settings, history, and API keys are stored in browser extension storage. A selected provider or gateway receives the prompt and any additional text needed for the action, such as an edited rewrite, custom instruction, opted-in page context, visible conversation excerpts or selected email style material. Cloud fallback is off by default. Each send to a configured fallback displays the destination and requires approval. The extension also pauses when it detects likely credentials in the outgoing text.
 
 ---
 
@@ -139,11 +141,6 @@ PromptOptimizer is local-first and has no servers, analytics, or trackers. Setti
 
 ---
 
-## Version History
+## Release history
 
-| Version | Date | Changes | Status |
-|---|---|---|---|
-| 1.4.0 | 2026-11-21 | Adds email drafting with a saved writing style and selected samples. Adds approval before provider requests for email drafts and cloud fallback, preserves completed work when history storage fails, and turns off the site widget in open tabs. | Store draft |
-| 1.2.0 | 2026-10-14 | Cloud engines return their own rewrites again: a half-built "offline-first" mode had replaced every slow answer with the offline template. Rewrites stream as they are written, with Cancel. Cut-off answers are flagged with Continue. One-tap Shorter, More formal and Add examples refinements; Ask me first; optional page context; a warning before a draft holding credentials reaches a cloud provider. Saved prompts can hold {{variables}} and are listed in the popup and the in-page panel. A failed engine falls back to any other provider with a saved key before the offline template. Gemini Nano runs in an offscreen document, since the Prompt API is unavailable to service workers. First-run setup in the popup. The engine menu shows every engine. Grok, Copilot and Poe added. | Draft |
-| 1.1.0 | 2026-10-02 | Renamed to PromptOptimizer, with the yourlegalaid logo and wordmark at the top of the popup and options page. The Optimize button now runs only on the listed AI chat sites; any other site is opt-in, one site at a time. Password and credential fields are never read. Alt+O is a remappable browser command and also works on any page; the right-click item now works on an empty text field. The default engine is Chrome's on-device model; the shared developer API key that earlier builds carried has been removed, and stored copies are cleared on update. Chrome's on-device model was rewritten against the current API. Every engine now receives the draft in the same delimited form, so models rewrite it rather than answer it. Requests time out after 45 seconds and fall back visibly. The Offline templates pick personas by whole words. Provider model defaults updated; Gemini keys moved out of the URL. Framework chips wrap instead of hiding options behind an invisible scroll; unified the action verb on "Optimize"; engine failures surface as a visible offline fallback instead of reporting success; ten interface designs to choose from, each with its own palette, type and corners; a library of saved prompts with names and labels; icon set replaces emoji; first-run guidance moved inline to the popup. | Draft |
-| 1.0.0 | 2026-09-12 | Initial Manifest V3 build with In-Page Shadow DOM widget, multi-framework optimizer, Chrome Gemini Nano support, BYOK integrations, and offline templates. Never published. | Draft |
+See [GitHub releases](https://github.com/jswizzle3737/PromptOptimizer/releases). Store submission and approval are separate from GitHub publication.

@@ -1,13 +1,11 @@
 /**
- * Build the Chrome Web Store upload: dist/promptoptimizer-<version>.zip.
- *
- *   node package.mjs
- *
- * Ships only what ship-files.json lists — research notes, design previews,
- * tests and dev scripts stay out of the package. Fails if the manifest points
- * at a file that would not be shipped.
+ * Build dist/promptoptimizer-<version>.zip from the exact files the browser
+ * fixture loads. Run with "node package.mjs" from a source checkout.
  */
-import { readFileSync, existsSync, mkdirSync, rmSync, cpSync, statSync, readdirSync } from 'node:fs';
+import {
+  readFileSync, mkdirSync, mkdtempSync, rmSync, copyFileSync, statSync,
+  lstatSync, chmodSync, utimesSync, renameSync
+} from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { spawnSync } from 'node:child_process';
@@ -15,45 +13,56 @@ import { spawnSync } from 'node:child_process';
 const root = dirname(fileURLToPath(import.meta.url));
 const { files } = JSON.parse(readFileSync(join(root, 'ship-files.json'), 'utf8'));
 const manifest = JSON.parse(readFileSync(join(root, 'manifest.json'), 'utf8'));
+if (!/^\d+\.\d+\.\d+$/.test(manifest.version)) throw Error('Invalid extension version');
 
-/* Every path the manifest (and the offscreen bridge) needs must be shipped. */
 const needed = [
-  manifest.background.service_worker,
-  manifest.action.default_popup,
-  manifest.options_ui.page,
-  'offscreen/offscreen.html',
+  'manifest.json', manifest.background.service_worker, manifest.action.default_popup,
+  manifest.options_ui.page, 'offscreen/offscreen.html', 'offscreen/offscreen.js',
   ...Object.values(manifest.icons),
   ...manifest.content_scripts.flatMap(c => [...c.js, ...(c.css || [])]),
   ...manifest.web_accessible_resources.flatMap(w => w.resources)
 ];
-const shipped = p => files.some(f => p === f || p.startsWith(`${f}/`));
-const missing = needed.filter(p => !shipped(p) || !existsSync(join(root, p)));
-if (missing.length) {
-  console.error(`Not packaged or missing on disk:\n  ${missing.join('\n  ')}`);
-  process.exit(1);
+const missing = needed.filter(p => !files.includes(p));
+if (missing.length) throw Error('Missing from ship-files.json: ' + missing.join(', '));
+if (new Set(files).size !== files.length) throw Error('Duplicate package entry');
+for (const file of files) {
+  const parts = file.split('/');
+  if (!parts.every(p => /^[a-zA-Z0-9][a-zA-Z0-9_.-]*$/.test(p))) throw Error('Invalid package path: ' + file);
+  let path = root;
+  for (const part of parts) {
+    path = join(path, part);
+    if (lstatSync(path).isSymbolicLink()) throw Error('Unexpected symlink: ' + file);
+  }
+  if (!statSync(path).isFile()) throw Error('Expected a runtime file: ' + file);
 }
 
 const dist = join(root, 'dist');
-const stage = join(dist, 'stage');
-const zip = join(dist, `promptoptimizer-${manifest.version}.zip`);
-rmSync(stage, { recursive: true, force: true });
-rmSync(zip, { force: true });
-mkdirSync(stage, { recursive: true });
-for (const f of files) cpSync(join(root, f), join(stage, f), { recursive: true });
-
-/* Windows PowerShell's Compress-Archive writes backslash paths, which the Web
-   Store rejects; the bsdtar that ships with Windows writes standard zips. */
-const result = process.platform === 'win32'
-  ? spawnSync(join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'tar.exe'),
-    ['-a', '-c', '-f', zip, ...files], { cwd: stage, stdio: 'inherit' })
-  : spawnSync('zip', ['-qr', zip, ...files], { cwd: stage, stdio: 'inherit' });
-rmSync(stage, { recursive: true, force: true });
-if (result.status !== 0) {
-  console.error('Zipping failed.');
-  process.exit(result.status || 1);
+mkdirSync(dist, { recursive: true });
+const stage = mkdtempSync(join(dist, 'stage-'));
+const name = `promptoptimizer-${manifest.version}.zip`;
+const zip = join(dist, name);
+try {
+  // Fixed timestamps, permissions and ordering make repeated Unix builds identical.
+  const epoch = new Date('2000-01-01T00:00:00Z');
+  files.sort();
+  for (const file of files) {
+    const target = join(stage, file);
+    mkdirSync(dirname(target), { recursive: true });
+    copyFileSync(join(root, file), target);
+    chmodSync(target, 0o644);
+    utimesSync(target, epoch, epoch);
+  }
+  const options = { cwd: stage, stdio: 'inherit', env: { ...process.env, TZ: 'UTC', ZIPOPT: '' } };
+  // Windows bsdtar preserves the forward slashes required by Chrome.
+  const result = process.platform === 'win32'
+    ? spawnSync(join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'tar.exe'),
+      ['-a', '-c', '-f', name, ...files], options)
+    : spawnSync('zip', ['-Xq', name, ...files], options);
+  if (result.error) throw result.error;
+  if (result.status !== 0) throw Error('Zipping failed.');
+  // Replace the previous archive only once a complete new one exists.
+  renameSync(join(stage, name), zip);
+  console.log(`${zip}\n${files.length} files, ${(statSync(zip).size / 1024).toFixed(0)} KB`);
+} finally {
+  rmSync(stage, { recursive: true, force: true });
 }
-
-const count = dir => readdirSync(dir, { withFileTypes: true })
-  .reduce((n, e) => n + (e.isDirectory() ? count(join(dir, e.name)) : 1), 0);
-const total = files.reduce((n, f) => n + (statSync(join(root, f)).isDirectory() ? count(join(root, f)) : 1), 0);
-console.log(`${zip}\n${total} files, ${(statSync(zip).size / 1024).toFixed(0)} KB`);

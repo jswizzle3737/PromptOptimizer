@@ -203,3 +203,13 @@ test('GC Review is added once without resurrecting Expert Brief or overwriting a
   const conflict = {id:'gc-review',name:'Personal review',icon:'📖',isDefault:false};
   assert.deepEqual(appendNewDefaults([...previous,conflict], ['expert-brief']).frameworks.at(-1),conflict);
 });
+
+test('corrupt framework rows cannot break selection or erase valid custom instructions', () => {
+  const custom = { id: 'custom', name: 'Review', icon: 'wand', systemPrompt: 'Keep my instructions' };
+  const broken = [null, false, {}, { id: '  ' }, { id: 7 }];
+  const result = migrateFrameworks([...broken, custom]);
+  assert.equal(result.changed, true);
+  assert.deepEqual(result.frameworks, [custom]);
+  assert.equal(migrateFrameworks(result.frameworks).changed, false);
+  assert.deepEqual(migrateFrameworks(broken), { frameworks: DEFAULT_FRAMEWORKS, changed: true });
+});

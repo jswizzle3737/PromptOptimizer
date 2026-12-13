@@ -350,3 +350,20 @@ test('malformed preferences never enable page sharing or extra rewrites', async 
   assert.equal(valid.includePageContext, true);
   assert.equal(valid.variantCount, 3);
 });
+
+test('malformed stored provider values recover without discarding valid preferences', async () => {
+  const settings = await migrateSettings({
+    preferredEngine: 'missing', preferredFramework: {}, customSystemPrompt: [],
+    geminiApiKey: 42, openaiModel: '   ', anthropicModel: {}, freellmapiModel: ' model/local ',
+    openrouterModel: 'provider/explicit', openaiApiKey: 'user-key'
+  });
+  assert.equal(settings.preferredEngine, DEFAULT_SETTINGS.preferredEngine);
+  assert.equal(settings.preferredFramework, DEFAULT_SETTINGS.preferredFramework);
+  assert.equal(settings.customSystemPrompt, '');
+  assert.equal(settings.geminiApiKey, '');
+  assert.equal(settings.openaiModel, DEFAULT_SETTINGS.openaiModel);
+  assert.equal(settings.anthropicModel, DEFAULT_SETTINGS.anthropicModel);
+  assert.equal(settings.freellmapiModel, 'model/local');
+  assert.equal(settings.openrouterModel, 'provider/explicit');
+  assert.equal(settings.openaiApiKey, 'user-key');
+});

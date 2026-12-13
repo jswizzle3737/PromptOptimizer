@@ -328,9 +328,12 @@ export function migrateFrameworks(stored) {
     return { frameworks: DEFAULT_FRAMEWORKS, changed: false };
   }
 
-  let changed = false;
-  const frameworks = stored.map(fw => {
-    if (fw && typeof fw === 'object' && fw.isDefault === true) {
+  // Readers select by id. One corrupt row must not break the entire picker.
+  const valid = stored.filter(fw => typeof fw?.id === 'string' && fw.id.trim());
+  if (!valid.length) return { frameworks: DEFAULT_FRAMEWORKS, changed: true };
+  let changed = valid.length !== stored.length;
+  const frameworks = valid.map(fw => {
+    if (fw.isDefault === true) {
       const legacy = LEGACY_DEFAULT_FRAMEWORKS.find(d => d.id === fw.id);
       const next = REFRESHED_DEFAULTS[fw.id];
       const last = fw.id === 'expert-brief' ? V1110_EXPERT_BRIEF : V1110_DEFAULTS[fw.id];
@@ -343,7 +346,7 @@ export function migrateFrameworks(stored) {
         if (Object.keys(patch).length) { fw = { ...fw, ...patch }; changed = true; }
       }
     }
-    if (fw && typeof fw === 'object' && !hasIcon(fw.icon)) {
+    if (!hasIcon(fw.icon)) {
       const mapped = LEGACY_ICON_MAP[normalizeIconKey(fw.icon)];
       // Legacy shipped defaults still migrate; deliberate custom emoji survive.
       if (isEmoji(fw.icon) && (!mapped || !DEFAULT_FRAMEWORKS.some(d => d.id === fw.id && d.icon === mapped))) return fw;
@@ -357,10 +360,6 @@ export function migrateFrameworks(stored) {
 }
 
 /**
- * Loads the user's customized frameworks from chrome.storage.local.
- * Falls back to DEFAULT_FRAMEWORKS if none saved.
- */
-/**
  * Append default frameworks added after install, each exactly once.
  * `offered` lists ids already offered; a user who deletes one keeps it deleted.
  * Returns { frameworks, offered, changed }.
@@ -372,6 +371,7 @@ export function appendNewDefaults(frameworks, offered = []) {
   return { frameworks: missing.length ? [...frameworks, ...missing] : frameworks, offered: nextOffered, changed: nextOffered.length !== seen.size || missing.length > 0 };
 }
 
+/** Load custom frameworks or initialize the built-ins on first use. */
 export async function getFrameworks() {
   const result = await chrome.storage.local.get(['promptcraft_frameworks', OFFERED_KEY]);
   const stored = result.promptcraft_frameworks;

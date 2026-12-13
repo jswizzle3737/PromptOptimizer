@@ -271,6 +271,7 @@ document.addEventListener('DOMContentLoaded', async () => {
   });
 
   /* ------------------------------------------------------------- Controls */
+  let engineRevision = 0;
   const engineSelect = createSelect({
     options: engineOptions(),
     value: settings.preferredEngine || DEFAULT_ENGINE,
@@ -279,9 +280,24 @@ document.addEventListener('DOMContentLoaded', async () => {
     /* Persisted: the engine picked here is the one the in-page panel uses on
        every other site — a per-run choice silently reverted to the default there. */
     onChange: async v => {
+      const revision = ++engineRevision;
       state.engine = v;
       refreshLocal();
-      await writeUserData('saveSettings', { preferredEngine: v });
+      // Do not leave a pasted credential visible while the destination changes.
+      el.setupKey.value = '';
+      el.setupCard.hidden = true;
+      try {
+        const saved = await writeUserData('saveSettings', { preferredEngine: v });
+        if (revision === engineRevision) await refreshSetupCard(saved);
+      } catch (error) {
+        const saved = await getSettings();
+        if (revision !== engineRevision) return;
+        state.engine = saved.preferredEngine;
+        engineSelect.setValue(state.engine, { silent: true });
+        refreshLocal();
+        await refreshSetupCard(saved);
+        toast(error.message, 'danger');
+      }
     }
   });
   state.engine = engineSelect.getValue();
@@ -1247,17 +1263,29 @@ document.addEventListener('DOMContentLoaded', async () => {
   el.setupKeyLink.textContent = 'Provider settings';
   el.setupProviderSlot.appendChild(setupProvider.element);
 
-  async function refreshSetupCard() {
-    const s = await getSettings();
-    const hasKey = Object.keys(KEY_LINKS).some(id => String(s[`${id}ApiKey`] || '').trim());
-    if (s.preferredEngine === 'offline' || hasKey || s.setupDismissed) {
+  async function refreshSetupCard(saved) {
+    const revision = engineRevision;
+    const s = saved || await getSettings();
+    if (revision !== engineRevision) return;
+    const provider = state.engine;
+    if (!Object.hasOwn(KEY_LINKS, provider) || s[provider + 'ApiKey']?.trim() || s.setupDismissed) {
+      el.setupKey.value = '';
       el.setupCard.hidden = true;
       return;
     }
-
+    if (setupProvider.getValue() !== provider) setupProvider.setValue(provider);
     el.setupCard.hidden = false;
-    el.setupText.textContent = "Use FreeLLMAPI locally or choose a cloud provider.";
+    el.setupText.textContent = 'Add your ' + ENGINE_LABELS[provider] + ' key or choose another provider.';
   }
+
+  // A key for another engine cannot satisfy this engine's setup requirement.
+  chrome.storage.onChanged.addListener((changes, area) => {
+    const change = changes.promptcraft_settings;
+    if (area !== 'local' || !change?.newValue) return;
+    const { oldValue: old = {}, newValue: next } = change;
+    const key = state.engine + 'ApiKey';
+    if (next[key] !== old[key] || next.setupDismissed !== old.setupDismissed) refreshSetupCard();
+  });
 
   el.setupSaveBtn.addEventListener('click', async () => {
     const provider = setupProvider.getValue();
@@ -1293,8 +1321,10 @@ document.addEventListener('DOMContentLoaded', async () => {
   });
 
   el.setupDismissBtn.addEventListener('click', async () => {
+    el.setupKey.value = '';
     el.setupCard.hidden = true;
-    await writeUserData('saveSettings', { setupDismissed: true });
+    try { await writeUserData('saveSettings', { setupDismissed: true }); }
+    catch (error) { await refreshSetupCard(); toast(error.message, 'danger'); }
   });
 
 
