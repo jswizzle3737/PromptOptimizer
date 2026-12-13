@@ -236,14 +236,15 @@ document.addEventListener('DOMContentLoaded', async () => {
       const ids = await discoverModels(key);
       if (revision !== generation) return;
       list(ids);
-      health.textContent = 'Connected';
-      health.title = 'FreeLLMAPI · '+ids.length+' models advertised';
-      health.dataset.state = 'ok';
+      const missing = current !== 'auto' && !ids.includes(current);
+      health.textContent = missing ? 'Unlisted' : 'Online';
+      health.title = 'Gateway reachable · '+ids.length+' models listed. Test generation in Settings → API keys & models.';
+      health.dataset.state = missing ? 'offline' : 'ok';
       check.textContent = 'Refresh';
     } catch(error) {
       if (revision !== generation) return;
       health.dataset.state = 'offline';
-      health.textContent = 'Offline';
+      health.textContent = /key/i.test(error.message) ? 'Check key' : 'Offline';
       health.title = error.message;
     } finally {
       if (revision === generation) {
@@ -252,7 +253,7 @@ document.addEventListener('DOMContentLoaded', async () => {
       }
     }
   }
-  check.onclick = () => check.textContent==='Set up' ? chrome.runtime.openOptionsPage() : refreshLocal();
+  check.onclick = () => check.textContent==='Set up' ? chrome.tabs.create({url:chrome.runtime.getURL('options/options.html#sec-keys')}) : refreshLocal();
   models.onchange = async () => {
     models.disabled = true;
     try { await writeUserData('saveSettings',{freellmapiModel:models.value}); }

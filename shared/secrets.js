@@ -53,3 +53,11 @@ export function maskSensitive(value) {
 export function privateHistoryText(text) {
   return maskSensitive(text).text.replace(/PO_[a-f0-9]{12}_\d+_END/g, '[PRIVATE]');
 }
+
+// Accept a dashboard key or a copied Authorization header. Never add two prefixes.
+export function gatewayKey(input) {
+  return String(input || '').replace(/[\u200B-\u200D\uFEFF]/g, '').trim()
+    .replace(/^["'\x60]|["'\x60]$/g,'').trim()
+    .replace(/^(?:authorization\s*:\s*)?bearer\s+/i,'').trim()
+    .replace(/^["'\x60]|["'\x60]$/g,'').trim();
+}

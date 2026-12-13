@@ -1,4 +1,4 @@
-import { verifyRoute, routeModel, LOCAL_BASE, recordUsage, tokenCount } from '../shared/local-tools.js';
+import { gatewayText, verifyRoute, routeModel, LOCAL_BASE, recordUsage, tokenCount } from '../shared/local-tools.js';
 import { maskSensitive } from '../shared/secrets.js';
 import { replyToneFor, recoverReplies, replyDirection, repliesAllowed, allowedReplySender, validateReplyContext, validateSuggestedReplies, REPLY_PORT,
   replyPromptFor, REPLY_INTENTS, REPLY_COOLDOWN, REPLY_TIMEOUT } from '../shared/suggested-replies.js';
@@ -179,7 +179,7 @@ export function createSuggestedRepliesWorker({ requireStorageIsolation, getSetti
         const response = await request(provider === 'freellmapi' ? LOCAL_BASE+'/chat/completions' : ENDPOINT, {
           method:'POST', redirect:'error', credentials:'omit', cache:'no-store', signal,
           headers:{'Authorization':'Bearer '+key, 'Content-Type':'application/json'},
-          body:JSON.stringify({model,max_tokens:m.regenerate ? 144 : 384,messages:[
+          body:JSON.stringify({model,max_tokens:provider==='freellmapi' ? (m.regenerate ? 1024 : 1536) : (m.regenerate ? 144 : 384),messages:[
             {role:'system',content:replyPromptFor(m.regenerate)+style+(!m.regenerate || m.regenerate==='advance' ? ' Focus for advance: '+replyDirection(turns).hint : '')},
             {role:'user',content:JSON.stringify({conversation})}
           ]})
@@ -207,7 +207,7 @@ export function createSuggestedRepliesWorker({ requireStorageIsolation, getSetti
             (choice?.finish_reason != null && choice.finish_reason !== 'stop')) {
           finish('PROVIDER_ERROR'); return;
         }
-        const raw = choice?.message?.content;
+        const raw = provider==='freellmapi' ? gatewayText(choice?.message?.content) : choice?.message?.content;
         const output = typeof raw === 'string' ? masks.reduce((s,m) => m.restore(s),raw) : raw;
         const replies = validateSuggestedReplies(output, turns, m.regenerate, locale) ||
           (!m.regenerate && typeof output === 'string' && !containsConfiguredCredential(output,settings) && recoverReplies(output,turns,locale));

@@ -13,9 +13,12 @@ Rewrite a draft in your browser, compare alternatives and insert the one you wan
 
 ### Connect FreeLLMAPI
 
-Start FreeLLMAPI at `http://127.0.0.1:31415` on the computer running Chrome. In Settings → API keys, paste your local key, fetch models, select a supported model, then test and save. The extension uses the OpenAI-compatible `/v1/models` and `/v1/chat/completions` endpoints. The server may forward requests upstream.
+1. Start [FreeLLMAPI](https://github.com/tashfeenahmed/freellmapi/blob/main/docs/en/clients/01-agent-clients.md) at `http://127.0.0.1:31415` on the computer running Chrome. Enable at least one upstream account and check it in the FreeLLMAPI Playground.
+2. In **Settings → API keys & models**, paste your unified key. Select **Use Auto** or fetch models and choose a chat model.
+3. Click **Test & save**. A short request to `/v1/chat/completions` must return text before the extension saves the key, model and timeout. A gateway can forward requests to a paid provider. A failed test keeps the previous setup. The general **Save changes** button saves edits without testing.
+4. Select **FreeLLMAPI** under **Engine & defaults** if needed. If task routing is enabled, test the fast and reasoning models separately under **Guidelines**. Clear either override to use the primary model and click **Save changes**.
 
-The popup shows local connectivity and models when FreeLLMAPI is selected. Choose a model from the dropdown if the server does not support `auto`. Offline templates work without a key. In **API keys & models**, the FreeLLMAPI prompt and email timeout ranges from 30 seconds to 2 minutes. The default is 45 seconds.
+**Online** in the popup means the model list loaded from `/v1/models`. If generation fails, check the selected model and the gateway logs for routing, account or quota errors. For slower models, increase the prompt and email timeout from the default 45 seconds to as much as 2 minutes. Offline templates work without a key.
 
 ## Quick tour
 
@@ -89,7 +92,7 @@ For Gmail, open the toolbar popup while Gmail is active and turn on the **Gmail 
 
 Answer first. Use short headings and bullets for longer prose. Keep the fewest words that preserve meaning and evidence. Explicit requirements for length, language, tone and output format take priority. A JSON-only request should produce JSON without prose or Markdown.
 
-The seven frameworks and task modes apply this guidance to provider and offline rewrites. Upgrades refresh untouched built-in fields and preserve edited fields and custom frameworks.
+The seven [frameworks and their sources](docs/prompt-methods.md) describe how we apply this guidance to provider and offline rewrites. Upgrades refresh untouched built-in fields and preserve edited fields and custom frameworks.
 
 | Framework | What it does |
 |---|---|

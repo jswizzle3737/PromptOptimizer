@@ -155,7 +155,7 @@
       background: var(--accent-soft);
       border-color: var(--accent);
       transform: translateY(-1px) scale(1.04);
-      box-shadow: var(--shadow-accent);
+      box-shadow: 0 0 0 3px var(--accent-soft), var(--shadow-accent);
     }
     .pc-star-btn:active { transform: translateY(0) scale(0.98); }
     .pc-star-btn:focus-visible {
@@ -379,8 +379,70 @@
       cursor: pointer;
     }
 
+    .pc-backdrop { padding:12px; backdrop-filter:blur(3px); }
+    .pc-modal { width:700px; height:min(784px,calc(100dvh - 32px)); }
+    .pc-modal__header { height:60px; padding:0 20px; gap:8px; background:linear-gradient(100deg,var(--accent-soft),transparent 65%); }
+    .pc-modal__brand,.pc-modal__title-row { min-width:0; }
+    .pc-modal__title { font-size:16px; letter-spacing:-.025em; }
+    .pc-modal__logo { width:40px; height:auto; }
+    .pc-modal__subtitle { color:var(--text-secondary); font-size:12px; }
+    .pc-modal__actions { gap:6px; }
+    .pc-modal__actions .pc-icon-btn { min-height:34px; min-width:34px; }
+    .pc-modal__tabs { padding:12px 20px 10px; }
+    #pc-tabs { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:5px; border:0; padding:0; max-height:124px; overflow:auto; background:transparent; }
+    #pc-tabs .pc-segmented__item { justify-content:flex-start; min-width:0; min-height:33px; border:1px solid transparent; padding-inline:10px; font-size:13px; color:var(--text-secondary); }
+    #pc-tabs .pc-segmented__item span:last-child { overflow:hidden; text-overflow:ellipsis; }
+    #pc-tabs .pc-segmented__item[aria-selected=true] { background:var(--accent-soft); color:var(--accent-fg); border-color:var(--accent-border); font-weight:650; }
+    #pc-tabs .pc-segmented__item:focus-visible { outline-offset:-3px; }
+    #pc-framework-note { font-size:12px; color:var(--text-secondary); line-height:1.45; padding:8px 2px 0; display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:2; overflow:hidden; overflow-wrap:anywhere; }
+    .pc-modal__body { gap:12px; padding:16px 20px; scroll-padding:12px; }
+    .pc-modal__body > * { flex-shrink:0; min-width:0; }
+    .pc-modal__body > :is(#pc-library-slot,#pc-actions-slot,#pc-advanced-slot,#pc-secret-slot,#pc-clarify-slot):empty,
+    #pc-secret-slot:not(:has(> :not([hidden]))),#pc-clarify-slot:not(:has(> :not([hidden]))),#pc-library-slot:not(:has(> :not([hidden]))) { display:none; }
+    #pc-raw-input,#pc-answer-preview,.pc-modal__outtext { font-size:14px; line-height:1.55; }
+    #pc-raw-input { min-height:86px; max-height:35vh; padding:12px; }
+    #pc-answer-slot label { display:flex; gap:8px; align-items:center; cursor:pointer; font-size:13px; color:var(--text-secondary); }
+    #pc-answer-slot input { width:16px; height:16px; accent-color:var(--accent); margin:0; }
+    #pc-answer-preview { margin-top:8px; }
+    .pc-modal__controls { display:grid; grid-template-columns:minmax(0,1fr) minmax(96px,.5fr) minmax(146px,.65fr); gap:8px; }
+    .pc-modal__controls > *,.pc-modal__controls .pc-select { min-width:0; width:100%; }
+    .pc-modal__controls .pc-select__trigger,#pc-optimize-btn { min-height:38px; }
+    .pc-modal__output { flex-shrink:0; }
+    .pc-modal__output > .pc-field__row { flex-wrap:wrap; gap:6px; }
+    #pc-quality-chip,#pc-engine-badge { white-space:normal; max-width:100%; height:auto; overflow-wrap:anywhere; line-height:1.4; }
+    .pc-modal__outbox { padding:14px; min-height:112px; }
+    .pc-modal__outbox .pc-empty { padding:10px; }
+    .pc-modal__footer { padding:12px 20px; }
+    .pc-modal__status { font-size:12px; }
+    #pc-footer-status { overflow-wrap:anywhere; max-height:52px; overflow-y:auto; }
+    .pc-modal__footer-actions .pc-btn { min-height:34px; }
+    @media(max-width:620px) {
+      .pc-modal__header,.pc-modal__tabs,.pc-modal__body,.pc-modal__footer { padding-inline:14px; }
+      .pc-modal__tabs { padding-block:8px; }
+      .pc-modal__logo,.pc-modal__subtitle { display:none; }
+      .pc-modal__title-row { align-items:flex-start; flex-direction:column; gap:2px; }
+      .pc-modal__title { font-size:14px; }
+      #pc-target-badge { font-size:10px; }
+      #pc-tabs { grid-template-columns:repeat(3,minmax(0,1fr)); }
+      #pc-tabs .pc-segmented__item { font-size:12px; padding-inline:5px; gap:4px; }
+      .pc-modal__footer { flex-wrap:wrap; gap:8px; }
+      .pc-modal__footer-actions { width:100%; }
+      .pc-modal__footer-actions .pc-btn { flex:1; padding-inline:6px; }
+      .pc-modal__controls { grid-template-columns:minmax(0,1fr) minmax(92px,.6fr); }
+      #pc-optimize-btn { grid-column:1/-1; }
+      #pc-assist-row { flex-wrap:wrap; gap:6px; }
+    }
+    @media(max-height:615px),(max-width:365px) {
+      #pc-tabs { display:flex; flex-wrap:nowrap; overflow-x:auto; }
+      #pc-tabs .pc-segmented__item { flex:0 0 auto; }
+      #pc-framework-note { -webkit-line-clamp:1; }
+      .pc-modal__header { height:48px; }
+      #pc-target-badge { display:none; }
+    }
     @media (prefers-reduced-motion: reduce) {
       .pc-modal { animation: none; }
+      .pc-star-btn { transition:none; }
+      .pc-star-btn:is(:hover,:active) { transform:none; }
       .pc-star-btn.is-busy svg,
       .pc-star-btn.is-busy .pc-spinner { animation: none; }
     }
@@ -489,7 +551,7 @@
                 <div class="pc-modal__title" id="pc-modal-title">PromptOptimizer</div>
                 <span class="pc-badge pc-badge--accent pc-badge--mono" id="pc-target-badge" hidden></span>
               </div>
-              <span class="pc-modal__subtitle">yourlegalaid</span>
+              <span class="pc-modal__subtitle">Prompt editor</span>
             </div>
           </div>
           <div class="pc-modal__actions">
@@ -506,17 +568,18 @@
 
         <div class="pc-modal__tabs">
           <div class="pc-segmented" id="pc-tabs" role="tablist" aria-label="Optimizer framework"></div>
+          <div id="pc-framework-note" aria-live="polite"></div>
         </div>
 
         <div class="pc-modal__body">
           <div id="pc-library-slot"></div>
           <div class="pc-field">
             <div class="pc-field__row">
-              <span class="pc-label">Raw prompt</span>
+              <label class="pc-label" for="pc-raw-input">Your draft</label>
               <span class="pc-meter" id="pc-char-count">0</span>
             </div>
             <textarea id="pc-raw-input" class="pc-textarea" rows="4"
-              placeholder="Type or paste the prompt you want to elevate…"></textarea>
+              placeholder="Describe the task and what a good answer should include…"></textarea>
           </div>
 
           <div class="pc-assist-row" id="pc-assist-row">
@@ -531,7 +594,7 @@
             </button>
           </div>
           <div id="pc-answer-slot" hidden>
-            <label><input type="checkbox" id="pc-answer-toggle"> Include visible excerpt of last answer once</label>
+            <label><input type="checkbox" id="pc-answer-toggle"> Include the last answer excerpt once</label>
             <textarea id="pc-answer-preview" class="pc-textarea" rows="3" readonly hidden aria-label="Last answer excerpt to share"></textarea>
           </div>
           <div id="pc-secret-slot"></div>
@@ -567,8 +630,8 @@
             <div class="pc-modal__outbox">
               <div class="pc-empty" id="pc-placeholder">
                 <span class="pc-empty__icon" data-icon="wand" data-icon-size="16"></span>
-                <span class="pc-empty__title">No output yet</span>
-                <span class="pc-empty__desc">Choose a framework, then press Optimize.</span>
+                <span class="pc-empty__title">Your rewrite will appear here</span>
+                <span class="pc-empty__desc">Press Ctrl + Enter to optimize. Review before inserting.</span>
               </div>
               <div class="pc-loading-state" id="pc-loading-state" hidden role="status" aria-live="polite">
                 <span class="pc-spinner"></span>
@@ -705,6 +768,13 @@
 
     let activeFramework = 'smart-expand';
     let latest = '';
+    function setLatest(text) {
+      latest = text;
+      syncOutputButtons();
+    }
+    function syncOutputButtons() {
+      insertBtn.disabled = copyBtn.disabled = saveBtn.disabled = busy || !latest?.trim();
+    }
     let busy = false;
     let quickRun = null;
     let quickRunSeq = 0;
@@ -1075,7 +1145,7 @@
         } catch {}
       }
 
-      if (settings.autoFramework) frameworks = [{id:'auto', name:'Auto', icon:'🧭', tagline:'Choose a framework for this draft'}, ...frameworks];
+      if (settings.autoFramework) frameworks = [{id:'auto', name:'Auto', icon:'🧭', tagline:'Automatically match the framework to your draft.'}, ...frameworks];
       if (!frameworks.some(f => f.id === activeFramework)) {
         activeFramework = settings.preferredFramework || frameworks[0]?.id || 'smart-expand';
       }
@@ -1084,6 +1154,7 @@
       }
 
       tabsContainer.innerHTML = '';
+      $('#pc-framework-note').textContent = '';
       frameworks.forEach(fw => {
         const selected = fw.id === activeFramework;
         const tab = document.createElement('button');
@@ -1091,6 +1162,8 @@
         tab.className = 'pc-segmented__item';
         tab.setAttribute('role', 'tab');
         tab.dataset.framework = fw.id;
+        tab.dataset.note = fw.tagline || fw.name;
+        if (selected) $('#pc-framework-note').textContent = tab.dataset.note;
         tab.setAttribute('aria-selected', String(selected));
         tab.setAttribute('tabindex', selected ? '0' : '-1');
         tab.title = [ds?.icons?.isEmoji(fw.icon) ? fw.icon : '', fw.name, fw.tagline].filter(Boolean).join(' ');
@@ -1111,6 +1184,8 @@
         t.setAttribute('tabindex', selected ? '0' : '-1');
       });
       activeFramework = id;
+      $('#pc-framework-note').textContent = target.dataset.note;
+      if (target.offsetParent) target.scrollIntoView({block:'nearest',inline:'nearest'});
       if (focus) target.focus();
       if (!busy && latest && lastFramework && activeFramework !== lastFramework) {
         setStatus(`Switched to ${target.lastElementChild.textContent.trim()} — click Optimize to rewrite`, 'neutral');
@@ -1312,6 +1387,7 @@
     function updateCharCount() {
       charCount.textContent = String(rawInput.value.length);
     }
+    syncOutputButtons();
     let draftRevision = 0;
     function draftChanged() {
       draftRevision++;
@@ -1319,7 +1395,8 @@
       if (!busy && !latest && !lastData) return;
       (currentRun || clarifyRun)?.cancel();
       stopWaitTimer();
-      latest = lastOriginal = lastEngine = lastFramework = '';
+      setLatest('');
+      lastOriginal = lastEngine = lastFramework = '';
       lastData = null;
       currentVariants = [];
       undoStack?.clear();
@@ -1346,6 +1423,7 @@
         : `${ICON('wand', 14)}<span>Optimize</span>`;
       optimizeBtn.title = next && canCancel ? 'Stop this request' : 'Optimize prompt (Ctrl+Enter)';
       askBtn.disabled = next;
+      syncOutputButtons();
       editableCtrl?.setEditable(Boolean(latest && !next));
       resultActions?.update({ ...actionState(), busy: next });
     }
@@ -1433,7 +1511,7 @@
     function restoreSnapshot(snap, { statusText = 'Reverted change' } = {}) {
       if (!snap) return;
       lastData = snap.data || null;
-      latest = snap.text || '';
+      setLatest(snap.text || '');
       lastOriginal = snap.original || '';
       lastEngine = snap.engine || '';
       lastFramework = snap.framework || activeFramework;
@@ -1482,7 +1560,7 @@
         element: resultText,
         onSnapshot: () => pushUndoSnapshot(),
         onEdit: editedText => {
-          latest = editedText;
+          setLatest(editedText);
           if (lastData) lastData = { ...lastData, optimized: editedText };
           if (ds?.scorer) {
             const rule = ds.scorer.scorePrompt(editedText, {
@@ -1516,7 +1594,7 @@
         btn.addEventListener('click', () => {
           if (variant.text === latest) return;
           pushUndoSnapshot();
-          latest = variant.text;
+          setLatest(variant.text);
           if (lastData) lastData = { ...lastData, optimized: latest };
           resultText.textContent = latest;
           renderVariantChips();
@@ -1561,7 +1639,7 @@
     function applyResult(data, original) {
       stopWaitTimer();
       lastData = data;
-      latest = data.optimized;
+      setLatest(data.optimized);
       lastOriginal = original;
       lastEngine = data.engine || '';
       lastFramework = data.framework || activeFramework;
@@ -2304,7 +2382,7 @@
           pushUndoSnapshot();
           stopWaitTimer();
           lastData = null;
-          latest = text;
+          setLatest(text);
           lastOriginal = entry.original || '';
           lastEngine = entry.engine || '';
           lastFramework = entry.framework || '';
@@ -2384,7 +2462,12 @@
         toast('Nothing to copy yet', 'danger');
         return;
       }
-      await navigator.clipboard.writeText(latest);
+      try {
+        await navigator.clipboard.writeText(latest);
+      } catch {
+        toast('Clipboard blocked. Select the rewrite and copy it manually.', 'danger');
+        return;
+      }
       copyBtn.innerHTML = `${ICON('check', 13)}<span>Copied</span>`;
       toast('Copied to clipboard', 'success');
       setTimeout(() => {
@@ -2392,7 +2475,7 @@
       }, 1800);
     });
 
-    insertBtn.addEventListener('click', () => {
+    insertBtn.addEventListener('click', async () => {
       if (!latest) {
         toast('Nothing to insert yet', 'danger');
         return;
@@ -2412,8 +2495,12 @@
           closeModal({ insertedTarget: target });
         }, 350);
       } else {
-        navigator.clipboard.writeText(latest);
-        toast('Could not insert — copied instead', 'danger');
+        try {
+          await navigator.clipboard.writeText(latest);
+          toast('Could not insert. Rewrite copied.', 'neutral');
+        } catch {
+          toast('Select the rewrite and copy it manually.', 'danger');
+        }
       }
     });
 

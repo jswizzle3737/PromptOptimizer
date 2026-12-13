@@ -803,3 +803,39 @@ body {
   .pc-appbar:has(#discard-edits:not([hidden])) .pc-brand { display: none; }
   .pc-appbar__actions { margin-left: auto; }
 }
+
+/* Local gateway setup */
+#gateway-card { border-color:var(--accent-border); background:linear-gradient(110deg,var(--accent-soft),transparent 60%),var(--bg-surface); }
+#gateway-card .pc-keyrow { gap:16px; }
+.gateway-head,.gateway-actions { display:flex; gap:12px; align-items:center; flex-wrap:wrap; }
+.gateway-head > div { min-width:0; flex:1 1 180px; }
+.gateway-head h3 { margin:0; font-size:18px; letter-spacing:-.025em; }
+#freellmapi-base-url { display:block; padding:0; margin:4px 0 0; border:0; color:var(--text-secondary); background:none; width:100%; font:12px var(--font-mono); }
+.gateway-mark { display:grid; place-items:center; width:42px; height:42px; border-radius:12px; background:var(--accent-soft); color:var(--accent-fg); border:1px solid var(--accent-border); }
+.gateway-actions { align-self:end; justify-content:flex-end; gap:20px; }
+#gateway-card .pc-btn,#gateway-card .pc-input,#gateway-card .pc-select__trigger { min-height:38px; }
+#gateway-card .pc-input-group { align-items:stretch; }
+.gateway-feedback { display:grid; gap:4px; padding:13px 16px; border-radius:10px; background:var(--bg-canvas); border:1px solid var(--border-default); overflow-wrap:anywhere; }
+.gateway-feedback strong { font-size:14px; line-height:1.5; }
+.gateway-feedback span:empty { display:none; }
+#gateway-card[data-state=error] :is(#gateway-message,#gateway-badge) { color:var(--danger-fg); }
+#gateway-card[data-state=ok] :is(#gateway-message,#gateway-badge) { color:var(--success-fg); }
+#gateway-card[data-state=pending] #gateway-badge { color:var(--accent-fg); }
+#workflow-controls, #reply-preferences { display:grid; gap:14px; }
+#workflow-controls h3,#reply-preferences h3 { font-size:16px; margin:0; }
+#workflow-controls p,#reply-preferences p { margin:0; }
+#workflow-controls label:not(.pc-field) { display:flex; align-items:center; gap:8px; cursor:pointer; }
+#workflow-controls input[type=checkbox] { accent-color:var(--accent); width:18px; height:18px; }
+#reply-preferences > .pc-grid-2 + p, #workflow-controls h3:not(:first-child) { border-top:1px solid var(--border-default); padding-top:16px; }
+.pc-section:focus:not(:focus-visible) { outline:0; }
+@media(max-width:670px) {
+  #gateway-card .pc-grid-2, #reply-preferences .pc-grid-2, #workflow-controls .pc-grid-2 { grid-template-columns:minmax(0,1fr); }
+  .gateway-actions { justify-content:space-between; }
+  #gateway-test { flex:1; }
+  .gateway-head .pc-badge { font-size:11px; }
+  .gateway-head .gateway-mark { display:none; }
+}
+.route-checks { display:flex; flex-wrap:wrap; gap:10px; }
+.route-checks button { min-height:36px; flex:1 1 180px; }
+#route-result { overflow-wrap:anywhere; font-size:14px; line-height:1.5; }
+#route-result:empty { display:none; }
