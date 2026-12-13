@@ -1141,6 +1141,7 @@
       await renderFrameworkTabs({ frameworks: stored.promptcraft_frameworks, settings });
       if (!isModalOpen) return;
 
+      const priorDraft = rawInput.value;
       if (initialText) {
         rawInput.value = initialText;
       } else if (isFieldLike(active) && !isEligibleField(active)) {
@@ -1159,6 +1160,7 @@
         }
       }
 
+      if (priorDraft !== rawInput.value) draftChanged();
       updateCharCount();
       rawInput.focus();
       if (autoRun && rawInput.value.trim()) runOptimization();
@@ -1262,7 +1264,29 @@
     function updateCharCount() {
       charCount.textContent = String(rawInput.value.length);
     }
-    rawInput.addEventListener('input', updateCharCount);
+    let draftRevision = 0;
+    function draftChanged() {
+      draftRevision++;
+      updateCharCount();
+      if (!busy && !latest && !lastData) return;
+      (currentRun || clarifyRun)?.cancel();
+      stopWaitTimer();
+      latest = lastOriginal = lastEngine = lastFramework = '';
+      lastData = null;
+      currentVariants = [];
+      undoStack?.clear();
+      editableCtrl?.setEditable(false);
+      resultText.textContent = '';
+      resultText.hidden = degradedNotice.hidden = engineBadge.hidden = qualityChip.hidden =
+        variantChips.hidden = techChips.hidden = true;
+      placeholder.hidden = false;
+      saveSheet?.close();
+      clarifySheet?.close();
+      secretNotice?.hide();
+      resultActions?.update({ visible:false });
+      setStatus('Draft changed. Optimize again.', 'neutral');
+    }
+    rawInput.addEventListener('input', draftChanged);
 
     /* While a request runs, Optimize becomes Cancel (streaming builds only). */
     function setBusy(next) {
@@ -1570,6 +1594,7 @@
     async function runRequest(payload, { base = '' } = {}) {
       if (busy) return;
       const isOptimize = !payload.action || payload.action === 'optimize';
+      const revision = draftRevision;
       const preRunSnapshot = currentSnapshot();
       setBusy(true);
       saveSheet?.close(); // the result it was about is being replaced
@@ -1644,7 +1669,7 @@
           data = await sendOnce(full);
         }
 
-        if (!isModalOpen) return;
+        if (!isModalOpen || revision !== draftRevision) return;
         if (!data) {
           stopWaitTimer();
           if (preRunSnapshot) {
@@ -1660,6 +1685,7 @@
         if (payload.kind === 'custom') resultActions?.clearCustomInput?.();
         applyResult(data, isOptimize ? payload.text : lastOriginal);
       } catch (err) {
+        if (revision !== draftRevision) return;
         stopWaitTimer();
         if (isOptimize) {
           degradedNotice.hidden = true;
@@ -2172,8 +2198,10 @@
         setBusy(true);
         setStatus('Thinking of questions…', 'neutral');
         try {
+          const revision = draftRevision;
           clarifyRun = ds.runClient.startRun({ action: 'clarify', text, engine }, { onApproval: reviewSend });
           const res = await clarifyRun.promise;
+          if (revision !== draftRevision) return;
           if (!isModalOpen) return;
           if (!res) { setStatus('Cancelled', 'neutral'); return; }
           clarifySheet.open(res.questions, res.engine === 'offline' ? 'Questions suggested on this device.' : '');

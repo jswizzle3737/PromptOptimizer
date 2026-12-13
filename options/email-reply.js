@@ -210,6 +210,12 @@ byId('reply-form').addEventListener('submit', async event => {
   }
 });
 
+for (const field of [email, notes]) field.addEventListener('input', () => {
+  if (!result.value) return;
+  result.value = '';
+  copy.disabled = true;
+  status(replyStatus, 'Message changed. Draft a new reply.');
+});
 cancel.addEventListener('click', () => currentRun?.cancel());
 result.addEventListener('input', () => { copy.disabled = !result.value.trim(); });
 copy.addEventListener('click', async () => {

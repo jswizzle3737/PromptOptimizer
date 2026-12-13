@@ -1883,6 +1883,9 @@ async function runTests() {
             }
           };
 
+          if (userMsg.includes('HIDDEN_PREHEADER') || userMsg.includes('WRONG_THREAD')) {
+            res.writeHead(400); res.end(); return;
+          }
           if (sys.startsWith('Write three possible next messages')) {
             replyRequests.push({
               authorized: req.headers.authorization === 'Bearer fixture-only' && JSON.parse(body).model === 'reply-fixture',
@@ -3808,7 +3811,7 @@ async function runTests() {
       const originalGmailDraft = '<div>Ask for an agenda.<br>Keep it concise.' +
         '<div class="gmail_signature">Alex</div></div><div class="gmail_quote">Quoted text</div>';
       const fixture = '<main role="main"><div class="adn"><span class="gD">Pat</span>' +
-        '<div class="a3s">Can we meet Thursday?</div></div><div contenteditable="true" role="textbox" g_editable="true">' +
+        '<div class="a3s">Can we meet Thursday?<span style="display:none">HIDDEN_PREHEADER</span></div></div><div contenteditable="true" role="textbox" g_editable="true">' +
         originalGmailDraft + '</div></main>';
       gmail.onEvent(event => {
         if (event.method === 'Fetch.requestPaused') {
@@ -4043,7 +4046,17 @@ async function runTests() {
         editor.dispatchEvent(new InputEvent('input',{bubbles:true}));
       })()`});
       if (!await readGmail('ui.querySelector(".gmail-reply__button")?.textContent.includes("Draft reply") && ui.querySelector(".gmail-reply")?.dataset.theme === "light"')) throw new Error('Popped-out reply or light theme not detected.');
+      // A detached Re: subject alone cannot authenticate the background pane.
       const beforePopout = emailRequests;
+      await clickGmail('.gmail-reply__button');
+      if (!await readGmail('ui.querySelector(".gmail-reply__status")?.textContent.includes("Cannot verify") && !ui.querySelector(".pc-secret-notice:not([hidden])")')) throw Error('Unverified pop-out was allowed');
+      await gmail.send('Runtime.evaluate',{expression:`(() => {
+        document.querySelector('[role="dialog"]').dataset.threadId='thread-A';
+        document.querySelector('[role="main"]').dataset.threadId='thread-B';
+      })()`});
+      await clickGmail('.gmail-reply__button');
+      if (!await readGmail('ui.querySelector(".gmail-reply__status")?.textContent.includes("Cannot verify") && !ui.querySelector(".pc-secret-notice:not([hidden])")')) throw Error('Mismatched thread was allowed');
+      await gmail.send('Runtime.evaluate',{expression:`document.querySelector('[role="main"]').dataset.threadId='thread-A'`});
       await clickGmail('.gmail-reply__button');
       await gmailButton('.pc-secret-notice:not([hidden]) [data-act="send"]');
       if (emailRequests !== beforePopout) throw new Error('Popped-out reply dispatched before approval.');

@@ -30,7 +30,20 @@
     return node.getClientRects().length > 0 && getComputedStyle(node).visibility === 'visible';
   }
 
-  const hasThread = root => Boolean(root) && [...root.querySelectorAll(messageSelector)].some(isVisible);
+  // A Re: subject is not proof that a detached editor belongs to the pane
+  // behind it. Accept only a local conversation or one matching stable id.
+  function boundThread(dialog) {
+    if (dialog.querySelector(messageSelector)) return dialog;
+    for (const attr of ['data-thread-id', 'data-legacy-thread-id']) {
+      const id = dialog.getAttribute(attr);
+      if (!id) continue;
+      const matches = [...document.querySelectorAll('[role="main"],[role="main"] [' + attr + ']')]
+        .filter(node => node.getAttribute(attr) === id && !node.closest('[role="dialog"]') &&
+          isVisible(node) && node.querySelector(messageSelector));
+      if (matches.length === 1) return matches[0];
+    }
+    return null;
+  }
   const REPLY_SUBJECT = /^\s*(re|fwd?|aw|sv|vs|tr)\s*:/i;
 
   /**
@@ -44,9 +57,9 @@
       const pane = editor.closest('[role="main"]');
       return pane ? { kind: 'reply', box: pane, threadRoot: pane, subject: null } : null;
     }
-    const main = document.querySelector('[role="main"]');
+    const main = boundThread(dialog);
     const subject = dialog.querySelector(subjectSelector);
-    if (subject && isVisible(subject) && !(REPLY_SUBJECT.test(subject.value) && hasThread(main))) {
+    if (subject && isVisible(subject) && !REPLY_SUBJECT.test(subject.value)) {
       return { kind: 'compose', box: dialog, threadRoot: null, subject };
     }
     return { kind: 'reply', box: dialog, threadRoot: main, subject };
@@ -80,20 +93,44 @@
     return fragment.textContent.replace(/\n{3,}/g, '\n\n').trim();
   }
 
+  function visibleMessageText(message) {
+    const skip = '.gmail_quote, .gmail_signature, [data-smartmail="gmail_signature"], blockquote, [hidden], [aria-hidden="true"], [inert], script, style, template, noscript, svg, img';
+    const lines = [];
+    function visit(node) {
+      if (node.nodeType === Node.TEXT_NODE) {
+        lines.push(node.data);
+        return;
+      }
+      if (!(node instanceof Element) || node.matches(skip)) return;
+      const style = getComputedStyle(node);
+      if (style.display !== 'contents' && !node.checkVisibility({checkOpacity:true,checkVisibilityCSS:true})) return;
+      if (style.display === 'contents' && (style.visibility !== 'visible' || style.opacity === '0')) return;
+      const rect = node.getBoundingClientRect();
+      if ((rect.height === 0 && /hidden|clip/.test(style.overflowY)) ||
+          (rect.width === 0 && /hidden|clip/.test(style.overflowX)) || style.fontSize === '0px') return;
+      if (node.tagName === 'BR') lines.push('\n');
+      for (const child of node.childNodes) visit(child);
+      if (/^(P|DIV|LI|TR)$/.test(node.tagName)) lines.push('\n');
+    }
+    visit(message);
+    return lines.join('').replace(/\n{3,}/g, '\n\n').trim();
+  }
+
   /** The last few visible messages, newest kept first when trimming to `limit`. */
   function extractThread(root, limit) {
     if (!root) return '';
-    const messages = [...root.querySelectorAll(messageSelector)].filter(isVisible).slice(-4);
+    const messages = [...root.querySelectorAll(messageSelector)].filter(node =>
+      isVisible(node) && !node.closest('[aria-hidden="true"],[hidden],[inert]') &&
+      node.closest('[role="dialog"]') === root.closest('[role="dialog"]')).slice(-4);
     let available = limit;
     const excerpts = [];
     for (const message of messages.reverse()) {
-      const copy = message.cloneNode(true);
-      copy.querySelectorAll('.gmail_quote, blockquote, [hidden], [aria-hidden="true"]').forEach(node => node.remove());
-      const text = plainText(copy);
+      const text = visibleMessageText(message);
       if (!text || available <= 0) continue;
       // Sender name and sent date let the model place "Friday" or "tomorrow".
       const header = message.closest('.adn');
-      const sender = header?.querySelector('.gD')?.textContent.trim();
+      const name = header?.querySelector('.gD');
+      const sender = name && visibleMessageText(name);
       const sent = header?.querySelector('.g3')?.getAttribute('title')?.trim();
       const lines = [sender && 'From: ' + sender, sent && 'Sent: ' + sent].filter(Boolean);
       const excerpt = [...lines, text].join('\n').slice(0, available);
@@ -333,6 +370,10 @@
       if (job) { cancel('Drafting cancelled.'); return; }
       const now = contextOf(editor);
       if (!now) return;
+      if (now.kind === 'reply' && !now.threadRoot && ['reply','summary'].includes(task)) {
+        status.textContent = 'Cannot verify this thread. Open the conversation and reply inline.';
+        return;
+      }
       const snapshot = editor.innerHTML;
       const route = location.href;
       const changesBox = task !== 'summary';
