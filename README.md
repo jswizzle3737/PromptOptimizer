@@ -204,7 +204,7 @@ Every theme is handcrafted with custom tokens, tailored typography, and **100% W
 
 ### Install in Chrome 140 or later
 
-1. [Download the packaged extension](https://github.com/jswizzle3737/PromptOptimizer/releases/download/v1.9.0/promptoptimizer-1.9.0.zip) and extract it into a permanent folder.
+1. [Download the packaged extension](https://raw.githubusercontent.com/jswizzle3737/PromptOptimizer/02a8fd16c717124239034bcb3bc55707ec136199/promptoptimizer-1.9.0.zip) and extract it into a permanent folder.
 2. Open `chrome://extensions` and enable **Developer mode**.
 3. Choose **Load unpacked** and select the extracted folder containing `manifest.json`. Pin PromptOptimizer to the toolbar.
 4. To update an unpacked installation, replace the files in the same folder and click **Reload**. Refresh open chat tabs. Removing the extension erases local settings.
