@@ -72,7 +72,7 @@ test('an empty contract yields no score rather than a fake 100', () => {
 /* --------------------------------------------- framework contracts */
 
 test('contractTraitIds maps framework techniques to rubric traits', () => {
-  assert.deepEqual(contractTraitIds('smart-expand'), ['role', 'constraints', 'format']);
+  assert.deepEqual(contractTraitIds('smart-expand'), ['constraints', 'verification', 'format']);
   assert.deepEqual(contractTraitIds('concise'), ['format'], 'brevity has no text test and is dropped');
   assert.equal(contractTraitIds('not-a-framework'), null, 'custom frameworks get the full rubric');
 });

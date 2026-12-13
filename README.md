@@ -73,44 +73,25 @@ PromptOptimizer delivers a consistent, distraction-free optimization experience 
 
 ## 🎯 Before & After Comparison
 
-See the difference between an unoptimized prompt and a PromptOptimizer rewrite tuned specifically for **Claude** using the **Smart Expand** framework:
+**Draft**
 
-### 🔴 Before (Lazy Draft)
-```text
-write an executive summary for our legal tech startup pitch
-```
+> Write an executive summary for our legal tech startup pitch using the notes below.
 
-### 🟢 After (PromptOptimizer with Technique Chips)
-> **Chips Applied:** `[Persona: Legal Tech Strategist]` `[XML Contract: <context> & <deliverables>]` `[Target: Claude 3.5]` `[Verification: Risk & Market Moat Check]`
+**Example rewrite**
 
-```xml
-<role>
-You are an elite legal technology venture strategist and corporate attorney specializing in legal AI workflows, workflow automation, and enterprise B2B SaaS fundraising.
-</role>
+> Write a brief executive summary for the pitch using only the supplied notes.
+>
+> - Lead with the problem and proposed solution.
+> - Group supporting facts under short headings. Use one bullet per key point.
+> - Omit unsupported claims and flag essential missing figures.
 
-<context>
-We are pitching our legal tech startup to early-stage venture investors. The platform resolves high-volume contract review bottlenecks, automated regulatory compliance checks, and secure document intelligence.
-</context>
+### Default response style
 
-<instructions>
-Draft a compelling, high-conviction 1-page Executive Summary structured with:
-1. Executive Problem Statement (the cost and risk of legacy manual legal workflows)
-2. Proprietary Solution & Competitive Moat (security perimeters, fine-tuned legal LLM precision)
-3. Market Opportunity & TAM/SAM calculation
-4. Traction & Milestones achieved to date
-5. Unit Economics & 18-month Capital Deployment Roadmap
-</instructions>
+Answer first. Use short headings and bullets for longer prose. Keep the fewest words that preserve meaning and evidence. Explicit requirements for length, language, tone and output format take priority. A JSON-only request should produce JSON without prose or Markdown.
 
-<output_contract>
-- Tone: Crisp, data-driven, authoritative, investor-grade.
-- Formatting: Clean Markdown headers, bulleted KPI highlights, bold metric anchors.
-- Constraints: No generic marketing filler; ground all claims in defensible unit metrics.
-</output_contract>
+The five frameworks and task modes apply this guidance to provider and offline rewrites. Upgrades refresh untouched built-in fields and preserve edited fields and custom frameworks.
 
-<verification>
-Ensure every claim addresses key investor risks (data custody, accuracy thresholds, regulatory compliance, enterprise switching friction).
-</verification>
-```
+The defaults draw on [OpenAI's prompt engineering guide](https://developers.openai.com/api/docs/guides/prompt-engineering), [OpenAI's reasoning guidance](https://developers.openai.com/api/docs/guides/reasoning-best-practices), [Anthropic's prompting best practices](https://platform.claude.com/docs/en/build-with-claude/prompt-engineering/claude-prompting-best-practices), [Google's Gemini prompting strategies](https://ai.google.dev/gemini-api/docs/prompting-strategies) and [Nielsen Norman Group's research on scanning](https://www.nngroup.com/articles/how-users-read-on-the-web/).
 
 ---
 
@@ -123,13 +104,7 @@ Ensure every claim addresses key investor risks (data custody, accuracy threshol
 - **Framework-Aware Insertion**: The **Insert** action emulates native keyboard and input events required by complex web editors (ProseMirror, Lexical, Draft.js, and React).
 
 ### 2. 🎯 Model-Specific Target Tuning
-Every frontier AI model reasons differently. PromptOptimizer automatically shapes the output format to match your current platform:
-- **Anthropic Claude**: Prefers structured XML boundaries (`<role>`, `<context>`, `<rules>`) and step-by-step reasoning constraints.
-- **OpenAI (GPT-4o)**: Generates markdown-first directives with clear output schemas and negative constraints.
-- **Google Gemini**: Adds analytical framing, data grounding, and research-grade clarity.
-- **DeepSeek (V3/R1)**: Employs goal+verification proofs, test assertions, and step-by-step logic.
-- **Grok**: Implements strict truth-verification and facts-vs-speculation demarcations.
-- **Perplexity**: Enforces cited sources, temporal recency markers, and reference indexing.
+Choose a target or let the extension use the active site. Guidance adapts to the task, such as separating long reference material with XML tags for Claude or requesting dated citations for time-sensitive searches on Perplexity. Your explicit output requirements take priority.
 
 ### 3. 🛡️ Secret & Credential Leak Guard
 PromptOptimizer guards your sensitive credentials before drafts ever touch a remote network. Built-in regex patterns detect:
@@ -204,7 +179,7 @@ Every theme is handcrafted with custom tokens, tailored typography, and **100% W
 
 ### Install in Chrome 140 or later
 
-1. [Download the packaged extension](https://raw.githubusercontent.com/jswizzle3737/PromptOptimizer/02a8fd16c717124239034bcb3bc55707ec136199/promptoptimizer-1.9.0.zip) and extract it into a permanent folder.
+1. Use the **Download PromptOptimizer** link at the top of the [latest release](https://github.com/jswizzle3737/PromptOptimizer/releases/latest) and extract it into a permanent folder.
 2. Open `chrome://extensions` and enable **Developer mode**.
 3. Choose **Load unpacked** and select the extracted folder containing `manifest.json`. Pin PromptOptimizer to the toolbar.
 4. To update an unpacked installation, replace the files in the same folder and click **Reload**. Refresh open chat tabs. Removing the extension erases local settings.

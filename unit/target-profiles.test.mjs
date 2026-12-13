@@ -149,7 +149,7 @@ test('buildSystemPrompt keeps the raw-prompt rule, preservation rule, and techni
   const out = buildSystemPrompt('You rewrite prompts.');
   assert.match(out, /You rewrite prompts\./);
   assert.match(out, /<raw_prompt>/);
-  assert.match(out, /quality techniques/i);
+  assert.match(out, /examples only to resolve ambiguity/i);
   assert.match(out, /citing sources/i);
   assert.match(out, /@file.*@mention.*\/command/i);
   assert.match(out, /Match the language/i);
@@ -193,8 +193,8 @@ test('optimizePrompt returns techniques and target for a Claude host', async () 
   assert.deepEqual(r.target, { id: 'claude', name: 'Claude' });
   assert.ok(Array.isArray(r.techniques) && r.techniques.length > 0);
   assert.ok(r.techniques.some(c => c.label === 'Tuned for Claude'));
-  // offline-produced output may honestly claim the heuristic persona signal
-  assert.ok(r.techniques.some(c => /persona detected/i.test(c.label)));
+  // Smart Expand no longer adds a role or claims one was inferred.
+  assert.ok(!r.techniques.some(c => /persona detected/i.test(c.label)));
   assert.match(r.optimized, /\*\*Target model note:\*\*/);
 });
 

@@ -1,6 +1,6 @@
 import { STATS, discoverModels, safeModel } from '../shared/local-tools.js';
 import {
-  getSettings, getHistory, getSites, takePendingPrompt, PROVIDER_DEFAULTS
+  getSettings, getHistory, getSites, takePendingPrompt, PROVIDER_DEFAULTS, isFreeOpenRouterModel
 } from '../shared/storage.js';
 import { getFrameworks } from '../shared/frameworks.js';
 import { createSelect, escapeHtml } from '../shared/select.js';
@@ -1222,7 +1222,12 @@ document.addEventListener('DOMContentLoaded', async () => {
     options: engineOptions().filter(o => KEY_LINKS[o.value]).map(o => ({ ...o, desc: o.value === 'openrouter' ? 'Free models' : '' })),
     value: 'freellmapi',
     label: 'Provider',
-    onChange: v => { el.setupKeyLink.href = KEY_LINKS[v]; el.setupKeyLink.textContent = v === 'freellmapi' ? 'Provider settings' : 'Get a key'; }
+    onChange: v => {
+      // A pasted credential must never travel with a provider change.
+      el.setupKey.value = '';
+      el.setupKeyLink.href = KEY_LINKS[v];
+      el.setupKeyLink.textContent = v === 'freellmapi' ? 'Provider settings' : 'Get a key';
+    }
   });
   el.setupKeyLink.href = KEY_LINKS.freellmapi;
   el.setupKeyLink.textContent = 'Provider settings';
@@ -1251,7 +1256,13 @@ document.addEventListener('DOMContentLoaded', async () => {
     el.setupSaveBtn.disabled = true;
     el.setupSaveBtn.textContent = 'Testing…';
     try {
-      await verifyProvider(provider, { apiKey: key, model: PROVIDER_DEFAULTS[provider]?.model });
+      const config = await getSettings();
+      const model = config[provider + 'Model'] || PROVIDER_DEFAULTS[provider]?.model;
+      if (provider === 'openrouter' && !isFreeOpenRouterModel(model) &&
+          !confirm('This OpenRouter model may incur charges. Send the test request?')) return;
+      if (provider !== setupProvider.getValue() || key !== el.setupKey.value.trim()) return;
+      await verifyProvider(provider, { apiKey: key, model });
+      if (provider !== setupProvider.getValue() || key !== el.setupKey.value.trim()) return;
       await writeUserData('saveSettings', { [`${provider}ApiKey`]: key, preferredEngine: provider });
       state.engine = provider;
       refreshLocal();

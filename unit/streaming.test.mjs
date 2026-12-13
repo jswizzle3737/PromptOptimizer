@@ -59,7 +59,8 @@ test('anthropic: streams content_block_delta and flags max_tokens as truncated',
     { type: 'message_start', message: {} },
     { type: 'content_block_delta', delta: { type: 'text_delta', text: 'Part one' } },
     { type: 'content_block_delta', delta: { type: 'text_delta', text: ', part two' } },
-    { type: 'message_delta', delta: { stop_reason: 'max_tokens' } }
+    { type: 'message_delta', delta: { stop_reason: 'max_tokens' } },
+    { type: 'message_stop' }
   ]));
   const tokens = [];
   const r = await optimizePrompt(RAW, { onToken: t => tokens.push(t) });
@@ -126,7 +127,7 @@ test('onStart fires for the primary engine and again for each fallback', async (
   installChromeStub(settings({ preferredEngine: 'openai', openaiApiKey: 'BAD', geminiApiKey: 'G', allowCloudFallback: true, fallback1Engine: 'gemini' }));
   stubFetch(url => url.includes('openai.com')
     ? jsonResponse({ error: { message: 'bad key' } }, 401)
-    : sseResponse([{ candidates: [{ content: { parts: [{ text: 'From Gemini' }] } }] }]));
+    : sseResponse([{ candidates: [{ content: { parts: [{ text: 'From Gemini' }] }, finishReason: 'STOP' }] }]));
   const starts = [];
   const r = await optimizePrompt(RAW, { onToken: () => {}, onStart: e => starts.push(e) });
   assert.deepEqual(starts, ['openai', 'gemini']);
@@ -330,4 +331,40 @@ test('freellmapi streams SSE chunks cleanly', async () => {
   assert.equal(r.engine, 'freellmapi');
   assert.equal(r.optimized, 'Route streamed');
   assert.deepEqual(tokens, ['Route ', 'streamed']);
+});
+
+for (const [engine,event] of [
+  ['freellmapi',{ choices:[{delta:{content:'partial'}}] }],
+  ['openai',{ choices:[{delta:{content:'partial'}}] }],
+  ['openrouter',{ choices:[{delta:{content:'partial'}}] }],
+  ['gemini',{ candidates:[{content:{parts:[{text:'partial'}]}}] }],
+  ['anthropic',{type:'content_block_delta',delta:{type:'text_delta',text:'partial'}}]
+]) {
+  test(engine + ' never reports an interrupted stream as a complete rewrite', async () => {
+    installChromeStub(settings({ preferredEngine:engine, [engine+'ApiKey']:'synthetic' }));
+    stubFetch(()=>sseResponse([event]));
+    const result=await optimizePrompt(RAW,{onToken(){}});
+    assert.equal(result.degraded,true);
+    assert.equal(result.engine,'offline');
+    assert.match(result.degradedReason,/before completion/);
+    assert.doesNotMatch(result.optimized,/partial/);
+  });
+}
+
+test('malformed events and blocked results cannot silently drop text before DONE',async()=>{
+  installChromeStub(settings({preferredEngine:'freellmapi',freellmapiApiKey:'synthetic'}));
+  for(const event of ['data: {invalid', {choices:[{finish_reason:'content_filter'}]}]){
+    stubFetch(()=>sseResponse([{choices:[{delta:{content:'partial'}}]},event,'data: [DONE]']));
+    const result=await optimizePrompt(RAW,{onToken(){}});
+    assert.equal(result.degraded,true);
+    assert.doesNotMatch(result.optimized,/partial/);
+  }
+});
+
+test('OpenAI-compatible gateways may finish with a stop reason alone',async()=>{
+  installChromeStub(settings({preferredEngine:'freellmapi',freellmapiApiKey:'synthetic'}));
+  stubFetch(()=>sseResponse([{choices:[{delta:{content:'ready'},finish_reason:'stop'}]}]));
+  const result=await optimizePrompt(RAW,{onToken(){}});
+  assert.equal(result.optimized,'ready');
+  assert.equal(result.degraded,false);
 });

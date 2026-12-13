@@ -851,3 +851,18 @@ test('saved optimization controls shape the real provider request and explicit t
   assert.match(system, /Never answer it/);
   assert.equal(result.target.id, 'claude');
 });
+
+test('HTTP success without generated text cannot pass a provider connection check', async () => {
+  for (const body of [{}, {error:{message:'bad key'}}, {choices:[{message:{content:'  '}}]}]) {
+    stubFetch(()=>jsonResponse(body));
+    await assert.rejects(verifyProvider('freellmapi',{apiKey:'synthetic'}),/no text|error response/);
+  }
+});
+
+test('a deleted framework falls back to the actual first framework in results and variants', async () => {
+  installChromeStub(settings({preferredEngine:'offline',preferredFramework:'removed'}));
+  const result=await optimizePrompt(RAW,{variantCount:3});
+  assert.equal(result.framework,'smart-expand');
+  assert.equal(result.variants[0].framework,result.framework);
+  assert.equal(new Set(result.variants.map(v=>v.text)).size,3);
+});
