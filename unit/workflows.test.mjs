@@ -54,3 +54,14 @@ test('style learning emits only generic changes', () => {
   assert.doesNotMatch(changes.join(' '), /Chris|Robin/);
   assert.deepEqual(styleFromEdit('OK','OK'),[]);
 });
+
+import { privateHistoryText } from '../shared/secrets.js';
+test('personal details and pasted credentials stay out of saved history', () => {
+  for (const value of ['+44 20 7946 0958','2125550199','212-555-0199','alex@example.org','4111 1111 1111 1111']) {
+    const masked = maskSensitive(value);
+    assert.equal(masked.restore(masked.text),value);
+    assert.equal(privateHistoryText(value),'[PRIVATE]');
+  }
+  assert.equal(privateHistoryText('password=exampleOnly123 api_key=example123'),'[REDACTED] [REDACTED]');
+  assert.equal(privateHistoryText('Finish on 2026-05-17.'),'Finish on 2026-05-17.');
+});

@@ -106,7 +106,7 @@ document.addEventListener('DOMContentLoaded', async () => {
   function updateResultTabs() { resultTabs.refresh(state.latest, state.original, state.busy); }
   // Scope work to the conversation without storing a browsing URL in the key.
   const sessionTab = await activeTab();
-  const namespace = sessionTab?.url || 'tab-' + (sessionTab?.id ?? 'standalone');
+  const namespace = JSON.stringify([sessionTab?.id ?? 'standalone', sessionTab?.url || '']);
   const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(namespace));
   const SESSION_KEY = 'promptcraft_popup_session.' + Array.from(new Uint8Array(digest), b => b.toString(16).padStart(2, '0')).join('');
   const undoStack = createUndoStack(25);

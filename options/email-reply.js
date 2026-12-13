@@ -180,7 +180,7 @@ watchTheme(theme => applyTheme(document.documentElement, theme));
 // Browser-session only. Never auto-apply a recovered profile or send its text.
 const recoveryPrefix = 'promptoptimizer.emailWorkspace.v1';
 const workspaceTab = await chrome.tabs?.getCurrent?.();
-const recoveryKey = recoveryPrefix + '.' + (workspaceTab?.id ?? 'standalone');
+let recoveryKey = recoveryPrefix + '.' + (workspaceTab?.id ?? 'standalone');
 const drafts = byId('workspace-drafts');
 let recoveries = {};
 const recovery = byId('recovery');
@@ -216,6 +216,9 @@ function saveRecovery() {
   const data = { name: currentName, time: Date.now(), email:email.value, notes:notes.value, draft:result.value, stale,
     profile:dirty ? JSON.parse(styleSnapshot()) : null };
   const hasWork = data.email || data.notes || data.draft || dirty;
+  // Never replace an unreviewed backup when switching profiles or starting new work.
+  if (savedWork && !hasWork) return;
+  if (savedWork && recoveries[recoveryKey]) recoveryKey += '.' + crypto.randomUUID();
   const storage = chrome.storage.session;
   if (!storage) return;
   const update = hasWork ? storage.set({ [recoveryKey]:data }) : storage.remove(recoveryKey);
@@ -240,19 +243,24 @@ if (styleLoaded) {
 }
 byId('restore-work').onclick = () => {
   if (!savedWork || currentRun) return;
-  email.value = savedWork.email;
-  notes.value = savedWork.notes;
-  result.value = savedWork.draft;
-  stale = Boolean(savedWork.stale);
-  if (profiles.has(savedWork.name)) loadProfile(savedWork.name);
-  if (savedWork.profile) {
-    const data = normalizeEmailStyle(savedWork.profile);
+  if (drafts.value.startsWith(recoveryKey + '.')) recoveryKey = drafts.value;
+  const restored = savedWork;
+  savedWork = null;
+  if (drafts.value !== recoveryKey && recoveries[recoveryKey]) recoveryKey += '.' + crypto.randomUUID();
+  email.value = restored.email;
+  notes.value = restored.notes;
+  result.value = restored.draft;
+  stale = Boolean(restored.stale);
+  if (profiles.has(restored.name)) loadProfile(restored.name);
+  if (restored.profile) {
+    const data = normalizeEmailStyle(restored.profile);
     style.value = data.instructions;
     samples = data.samples;
     renderSamples();
     status(styleStatus, 'Restored unsaved changes. Save to apply them in Gmail.');
   }
   recovery.hidden = true;
+  saveRecovery();
   updateDraft();
   status(replyStatus, stale ? 'Earlier draft. Review changes before copying.' : 'Session restored.');
 };

@@ -17,7 +17,7 @@ import { detectSecrets } from '../shared/secrets.js';
 import { validateReplyContext, allowedReplySender } from '../shared/suggested-replies.js';
 import { createSuggestedRepliesWorker } from './suggested-replies.js';
 import {
-  addHistoryEntry, removeHistoryEntry, clearHistory, saveSettings, getSettings, getSites, optimizationPatch, setPendingPrompt, SITES_KEY, migrateTheme, isFreeOpenRouterModel
+  protectHistory, addHistoryEntry, removeHistoryEntry, clearHistory, saveSettings, getSettings, getSites, optimizationPatch, setPendingPrompt, SITES_KEY, migrateTheme, isFreeOpenRouterModel
 } from '../shared/storage.js';
 import { saveToLibrary, updateLibraryEntry, deleteLibraryEntry, getLibrary, collectLabels } from '../shared/library.js';
 import { getFrameworks, saveFrameworks, upsertFramework, deleteFramework, resetFrameworksToDefault } from '../shared/frameworks.js';
@@ -102,6 +102,7 @@ const activeSiteRuns = new Map();
 
 chrome.runtime.onInstalled.addListener(async () => {
   if (!(await storageIsolationReady)) return;
+  try { await writeUserData(protectHistory); } catch { console.warn('Could not protect older history entries.'); }
   // removeAll first: reloading an unpacked extension re-fires onInstalled and a
   // second create() with the same id fails with "duplicate id".
   await chrome.contextMenus.removeAll();

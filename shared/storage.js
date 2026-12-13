@@ -8,6 +8,7 @@
  * constant alone will never reach an existing install.
  */
 
+import { privateHistoryText } from './secrets.js';
 import { hasIcon } from './icons.js';
 import { isEngine } from './engines.js';
 import { isMode, DEFAULT_MODE } from './modes.js';
@@ -321,6 +322,19 @@ function serializeHistoryWrite(fn) {
   return run;
 }
 
+export async function protectHistory() {
+  return serializeHistoryWrite(async () => {
+    const old = await getHistory();
+    const clean = old.map(item => {
+      if (!item || typeof item !== 'object') return item;
+      const copy = { ...item };
+      for (const key of ['original','optimized']) if (typeof copy[key] === 'string') copy[key] = privateHistoryText(copy[key]);
+      return copy;
+    });
+    if (JSON.stringify(clean) !== JSON.stringify(old)) await chrome.storage.local.set({promptcraft_history:clean});
+  });
+}
+
 export async function addHistoryEntry(entry) {
   return serializeHistoryWrite(async () => {
     // Independent reads — fetch together so they overlap instead of serialising.
@@ -332,8 +346,8 @@ export async function addHistoryEntry(entry) {
       id: 'hist_' + Date.now() + '_' + Math.random().toString(36).substring(2, 7),
       timestamp: Date.now(),
       // Cap stored text: storage.local is 10 MB shared with settings and library.
-      original: String(entry.original ?? '').slice(0, HISTORY_TEXT_LIMIT),
-      optimized: String(entry.optimized ?? '').slice(0, HISTORY_TEXT_LIMIT),
+      original: privateHistoryText(entry.original).slice(0, HISTORY_TEXT_LIMIT),
+      optimized: privateHistoryText(entry.optimized).slice(0, HISTORY_TEXT_LIMIT),
       engine: entry.engine,
       framework: entry.framework,
       degraded: Boolean(entry.degraded)
