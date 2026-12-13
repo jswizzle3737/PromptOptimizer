@@ -145,8 +145,8 @@ export async function saveToLibrary({ title, text, original = '', labels, framew
     text: body,
     original: String(original ?? '').trim().slice(0, LIMITS.text),
     labels: normalizeLabels(labels),
-    framework: String(framework ?? ''),
-    engine: String(engine ?? ''),
+    framework: String(framework ?? '').slice(0, 64),
+    engine: String(engine ?? '').slice(0, 64),
     createdAt: now,
     updatedAt: now
   };

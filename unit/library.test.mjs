@@ -195,3 +195,9 @@ test('filterLibrary with no criteria returns everything unchanged', () => {
   assert.equal(filterLibrary(SAMPLE, {}).length, 3);
   assert.equal(filterLibrary(SAMPLE).length, 3);
 });
+
+test('saveToLibrary caps framework and engine ids', async () => {
+  const entry = await saveToLibrary({ text: 'Saved prompt', framework: 'f'.repeat(500), engine: 'e'.repeat(500) });
+  assert.equal(entry.framework.length, 64);
+  assert.equal(entry.engine.length, 64);
+});

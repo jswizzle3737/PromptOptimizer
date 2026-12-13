@@ -241,6 +241,17 @@ test('clampMaxHistory bounds integers to [5, 100]', () => {
 
 /* ----------------------------------------------------------- history CRUD */
 
+test('history caps stored text and still de-duplicates long drafts', async () => {
+  installChromeStub({ promptcraft_settings: { schemaVersion: 5 } });
+  const long = 'x'.repeat(50000);
+  await addHistoryEntry({ original: long, optimized: long, engine: 'offline', framework: 'rtf' });
+  await addHistoryEntry({ original: long, optimized: 'short', engine: 'offline', framework: 'rtf' });
+  const list = await getHistory();
+  assert.equal(list.length, 1, 'same long draft replaces the earlier entry');
+  assert.equal(list[0].original.length, 20000);
+  assert.equal(list[0].optimized, 'short');
+});
+
 test('addHistoryEntry deduplicates (original, framework), enforces clamped max, and serializes writes', async () => {
   installChromeStub({ promptcraft_settings: { schemaVersion: 5, maxHistoryItems: 5 } });
 

@@ -23,6 +23,7 @@ export { THEMES, DEFAULT_THEME, migrateTheme, LEGACY_THEME_IDS, hasIcon };
 export const SCHEMA_VERSION = 6;
 
 export const MAX_HISTORY_MIN = 5;
+export const HISTORY_TEXT_LIMIT = 20000;
 export const MAX_HISTORY_MAX = 100;
 
 export function clampMaxHistory(value, fallback = 20) {
@@ -317,8 +318,9 @@ export async function addHistoryEntry(entry) {
     const newEntry = {
       id: 'hist_' + Date.now() + '_' + Math.random().toString(36).substring(2, 7),
       timestamp: Date.now(),
-      original: entry.original,
-      optimized: entry.optimized,
+      // Cap stored text: storage.local is 10 MB shared with settings and library.
+      original: String(entry.original ?? '').slice(0, HISTORY_TEXT_LIMIT),
+      optimized: String(entry.optimized ?? '').slice(0, HISTORY_TEXT_LIMIT),
       engine: entry.engine,
       framework: entry.framework,
       degraded: Boolean(entry.degraded)
@@ -326,7 +328,7 @@ export async function addHistoryEntry(entry) {
 
     const updated = [
       newEntry,
-      ...history.filter(h => !(h.original === entry.original && h.framework === entry.framework))
+      ...history.filter(h => !(h.original === newEntry.original && h.framework === entry.framework))
     ].slice(0, max);
     await chrome.storage.local.set({ promptcraft_history: updated });
     return newEntry;
