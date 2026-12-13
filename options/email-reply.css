@@ -84,3 +84,13 @@
 #recovery, #partial-review { padding:14px; margin-bottom:14px; border:1px solid var(--accent-border); border-radius:12px; background:var(--bg-raised); }
 .email-partial-text { white-space:pre-wrap; overflow-wrap:anywhere; max-height:210px; overflow:auto; }
 .email-partial-actions { display:flex; flex-wrap:wrap; gap:8px; margin-top:12px; }
+.email-feedback { display:grid; gap:10px; }
+.email-feedback:has(#reply-status:empty):has(#partial-review[hidden]):not(:has(.pc-secret-notice:not([hidden]))) { display:none; }
+.email-feedback .reply-status { margin:0; font-weight:600; }
+.email-reading { padding:14px 16px; background:var(--bg-raised); border-inline-start:4px solid var(--accent-fg); border-radius:8px; }
+#before-text, #thread-summary { max-height:240px; overflow:auto; white-space:pre-wrap; overflow-wrap:anywhere; margin-block:10px; line-height:1.6; }
+#reply-result[aria-invalid="true"] { border:2px solid var(--danger-fg); }
+#edit-actions { gap:6px; }
+#revision-controls .pc-field { min-width:0; }
+.reply-flow > *, .reply-panel > * { min-width:0; }
+.reply-panel .pc-btn:disabled { cursor:default; }

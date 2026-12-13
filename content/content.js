@@ -115,6 +115,13 @@
     .pc-sr-status { position:absolute; clip-path:inset(50%); width:1px; height:1px; overflow:hidden; }
     .pc-sr-consent[hidden] { display:none !important; }
     .pc-sr-consent { position:fixed; top:50%; left:50%; transform:translate(-50%,-50%); width:min(420px,calc(100vw - 32px)); max-height:calc(100vh - 32px); overflow:auto; padding:18px; pointer-events:auto; z-index:2147483647; background:var(--bg-raised,Canvas); color:var(--text-primary,CanvasText); border:1px solid var(--accent-border,GrayText); border-radius:14px; box-shadow:var(--shadow-3,0 12px 40px #0005); font:inherit; line-height:1.5; }
+    .pc-sr-preview { display:grid; gap:8px; }
+    .pc-sr-preview .pc-sr-chip[data-direction], .pc-sr-preview .pc-sr-continue {
+      width:100%; max-width:none; min-width:0; height:auto; padding:9px 12px;
+      white-space:normal; overflow-wrap:anywhere; text-align:left; font-size:14px; line-height:1.5;
+    }
+    .pc-sr-preview .pc-sr-chip:hover { border-color:var(--accent-fg); background:var(--accent-soft); }
+    .pc-sr-preview .pc-sr-chip[data-direction]::before { margin-bottom:3px; font-size:12px; }
     .pc-sr-consent strong { font-size:var(--text-sm,14px); }
     .pc-sr-consent p { margin:10px 0 14px; font-size:var(--text-sm,14px); overflow-wrap:anywhere; }
     .pc-sr-consent-actions { display:flex; justify-content:flex-end; gap:8px; }
@@ -1197,7 +1204,7 @@
       }
       returnFocusTo = null;
       if (!siteAvailable) host.remove();
-      if (widgetEnabled && siteAvailable) {
+      if ((widgetEnabled || repliesEnabled) && siteAvailable) {
         if (currentTargetElement?.isConnected && isEligibleField(currentTargetElement)) {
           positionStarBtn(currentTargetElement);
         } else {
@@ -2697,7 +2704,7 @@
         if (currentTargetElement !== target || !target.isConnected || getElementValue(target).trim()) return false;
         return writeQuickText(target,text,{onlyIfEmpty:true}) && textsMatchSemantically(getElementValue(target),text);
       },
-      canUse: () => repliesEnabled && siteAvailable && widgetEnabled && !isModalOpen && !isQuickBusy(),
+      canUse: () => repliesEnabled && siteAvailable && !isModalOpen && !isQuickBusy(),
       notify: message => toast(message, 'neutral')
     });
 
@@ -2776,7 +2783,7 @@
       // Nothing shows while focus sits in a field we must not serve (a password
       // box, say) — including when a delayed re-scan fires with it focused.
       const active = getDeepActiveElement();
-      if (!siteAvailable || !widgetEnabled || !targetEl.isConnected || !isEligibleField(targetEl) || (isFieldLike(active) && !isEligibleField(active))) {
+      if (!siteAvailable || (!widgetEnabled && !repliesEnabled) || !targetEl.isConnected || !isEligibleField(targetEl) || (isFieldLike(active) && !isEligibleField(active))) {
         hideFloatingControls();
         return;
       }
@@ -2873,6 +2880,7 @@
         { left: fallbackLeft, top: fallbackTop };
 
       if (repliesEnabled) replies?.position(targetEl, visRect, {left:chosen.left,top:chosen.top,right:chosen.left+starSize,bottom:chosen.top+starSize}, controlRects);
+      if (!widgetEnabled) return;
       if (
         lastStarRender &&
         lastStarRender.target === targetEl &&
@@ -2988,7 +2996,7 @@
           autoDetectAndPosition();
           return;
         }
-        if (widgetEnabled && !isModalOpen) {
+        if ((widgetEnabled || repliesEnabled) && !isModalOpen) {
           const active = getDeepActiveElement();
           const activeInsideCurrent = active === currentTargetElement ||
             (active instanceof Node && currentTargetElement.contains(active));
@@ -3011,7 +3019,7 @@
       if (enabled) {
         ensureHost();
         pageObserver.observe(document.documentElement, { childList: true, subtree: true });
-        if (widgetEnabled) autoDetectAndPosition();
+        if (widgetEnabled || repliesEnabled) autoDetectAndPosition();
       } else {
         pageObserver.disconnect();
         observeTarget(null, null);
@@ -3117,21 +3125,19 @@
       }
       if (next?.variantCount != null) setVariantCount(next.variantCount);
       if (typeof next?.includePageContext === 'boolean') contextToggle.checked = next.includePageContext;
-      if (next && showReplies(next) !== repliesEnabled) {
+      if (next && (showReplies(next) !== repliesEnabled ||
+          (next.enableFloatingWidget !== false) !== widgetEnabled)) {
         repliesEnabled = showReplies(next);
-        if (!repliesEnabled) replies?.hide();
-        else if (siteAvailable && widgetEnabled) autoDetectAndPosition();
-      }
-      if (next && (next.enableFloatingWidget !== false) !== widgetEnabled) {
         widgetEnabled = next.enableFloatingWidget !== false;
-        if (widgetEnabled) {
-          autoDetectAndPosition();
-        } else {
+        if (!repliesEnabled) replies?.hide();
+        if (!widgetEnabled) {
           cancelQuickRun({ preserveRevert: false });
           resetQuickState();
-          observeTarget(null, null);
-          hideFloatingControls();
+          lastStarRender = null;
+          starBtn.style.display = 'none';
         }
+        if (siteAvailable && (widgetEnabled || repliesEnabled)) autoDetectAndPosition();
+        else { observeTarget(null, null); hideFloatingControls(); }
       }
     });
 
@@ -3155,7 +3161,7 @@
       refreshPlatformIdentity();
       if (builtInSite || (stored.promptcraft_sites || []).includes(origin)) setSiteAvailable(true);
       await renderFrameworkTabs({ frameworks: stored.promptcraft_frameworks, settings });
-      if (siteAvailable && widgetEnabled) {
+      if (siteAvailable && (widgetEnabled || repliesEnabled)) {
         setTimeout(autoDetectAndPosition, 800);
         setTimeout(autoDetectAndPosition, 2000);
       }

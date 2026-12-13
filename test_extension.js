@@ -198,7 +198,7 @@ function prepareTestExtension() {
 async function testReplyIntegration({ optionsClient, saveSiteSettings, requests, expected }) {
   await saveSiteSettings({
     preferredEngine: 'freellmapi', freellmapiApiKey: 'fixture-only', freellmapiModel: 'reply-fixture',
-    replyProvider: 'freellmapi', replyExample: '', enableFloatingWidget: true, suggestedRepliesEnabled: true,
+    replyProvider: 'freellmapi', replyExample: '', enableFloatingWidget: false, suggestedRepliesEnabled: true,
     repliesChatGPT: true, repliesGemini: true, repliesClaude: true
   });
   const hosts = [
@@ -269,6 +269,12 @@ async function testReplyIntegration({ optionsClient, saveSiteSettings, requests,
       await chat.send('Page.navigate',{url});
       await chat.send('Page.bringToFront');
       await waitFor('location.href === ' + JSON.stringify(url) + ' && document.hasFocus()', 'active conversation');
+      if (host === 'chatgpt.com') {
+        await click('.pc-sr-local');
+        await waitFor("document.querySelector('textarea').value === 'Continue.'", 'local continuation');
+        if (requests.length !== before) throw Error('Local continuation used the provider');
+        await evaluate("(() => { const e=document.querySelector('textarea');e.value='';e.dispatchEvent(new Event('input',{bubbles:true})); })()");
+      }
       await click(toggle);
       await waitFor(shadow + "?.querySelector('#pc-sr-consent-description')?.textContent.includes('FreeLLMAPI')", 'recipient disclosure');
       if (requests.length !== before) throw Error('Reply request before approval');
@@ -279,6 +285,12 @@ async function testReplyIntegration({ optionsClient, saveSiteSettings, requests,
         {role:'user',text:'Synthetic release request.'}, {role:'assistant',text:'Synthetic release answer.'}
       ])) throw Error('Incorrect authentication or visible conversation in ' + host);
       if (host === 'chatgpt.com') {
+        await click('.pc-sr-view');
+        await waitFor(shadow + "?.querySelector('.pc-sr-preview:not([hidden])')?.textContent.includes('Prepare the release checklist.')", 'full reply preview');
+        for (const [key,code] of [['ArrowDown',40],['Escape',27]]) {
+          for (const type of ['keyDown','keyUp']) await chat.send('Input.dispatchKeyEvent',{type,key,code:key,windowsVirtualKeyCode:code});
+          if (key==='ArrowDown') await waitFor(shadow + "?.activeElement?.dataset.direction === 'Senior review'", 'reply keyboard navigation');
+        }
         await click('.pc-sr-refresh');
         await waitFor(shadow + "?.querySelector('.pc-sr-status')?.textContent.includes('Cooldown')", 'refresh cooldown');
         await waitFor(shadow + "?.querySelectorAll('.pc-sr-items [data-direction]').length === 3", 'preserved originals');
@@ -1919,6 +1931,12 @@ async function runTests() {
               return;
             }
             respondJson('Key points\n- Meet Thursday\nAsked of you\n- Confirm\nDates and deadlines\n- Thursday');
+            return;
+          }
+          if (userMsg.includes('__PARTIAL_REPLY__')) {
+            if (userMsg.includes('<partial_draft>')) return respondJson('the agenda.');
+            res.writeHead(200, { 'Content-Type':'application/json' });
+            res.end(JSON.stringify({choices:[{finish_reason:'length',message:{content:'Please send'}}]}));
             return;
           }
           if (userMsg.includes('<incoming_email>')) {
@@ -3803,6 +3821,23 @@ async function runTests() {
         throw new Error('Email drafting did not produce an editable, copyable reply: ' + JSON.stringify(emailDraft));
       }
       console.log('✓ Email replies uploaded and restored a writing profile, shared only the selected sample, and generated an editable draft');
+      const staleGuard = await evaluateReply(`(() => {
+        const field = document.getElementById('incoming-email');
+        field.value = 'A different message';
+        field.dispatchEvent(new Event('input', {bubbles:true}));
+        return document.getElementById('copy-reply').disabled;
+      })()`);
+      if (!staleGuard) throw Error('Copy remained enabled after the incoming message changed.');
+      await replyClient.send('Page.reload');
+      await sleep(700);
+      const recovered = await evaluateReply(`(() => {
+        document.getElementById('restore-work').click();
+        const ok = document.getElementById('incoming-email').value === 'A different message' &&
+          document.getElementById('copy-reply').disabled;
+        document.getElementById('clear-work').click();
+        return ok && !document.getElementById('reply-result').value;
+      })()`);
+      if (!recovered) throw Error('Could not restore or clear session-only work');
       replyClient.close();
 
       const gmailTab = await (await cdpFetch('/json/new', { method: 'PUT' })).json();
@@ -3949,7 +3984,7 @@ async function runTests() {
         expression: `(async () => {
           const ui = document.querySelector('[data-promptoptimizer-gmail]').shadowRoot;
           for (let i = 0; i < 50; i++) {
-            const panel = ui.querySelector('.gmail-reply__panel');
+            const panel = ui.querySelector('.gmail-reply__panel:not(.gmail-reply__partial)');
             if (panel && !panel.hidden) return panel.textContent.includes('Meet Thursday') &&
               document.querySelector('[g_editable]').innerHTML === ${JSON.stringify(originalGmailDraft)};
             await new Promise(resolve => setTimeout(resolve, 80));
@@ -3998,6 +4033,15 @@ async function runTests() {
       await clickGmail('.pc-secret-notice:not([hidden]) [data-act="send"]');
       await checkBody('Please send the agenda.');
       console.log('✓ Gmail Revise requires consent and preserves protected blocks');
+      await setGmailDraft(originalGmailDraft.replace('Keep it concise.', '__PARTIAL_REPLY__'));
+      await clickGmail('.gmail-reply__button');
+      await clickGmail('.pc-secret-notice:not([hidden]) [data-act="send"]');
+      if (!await readGmail('ui.querySelector(".gmail-reply__partial:not([hidden])")?.textContent.includes("Please send") && editor.innerText.includes("__PARTIAL_REPLY__")'))
+        throw Error('Partial draft overwrote the original');
+      await clickGmail('.email-partial-actions button:first-child');
+      await clickGmail('.pc-secret-notice:not([hidden]) [data-act="send"]');
+      await checkBody('Please send the agenda.');
+      console.log('✓ Gmail partial response held for review and continued with fresh approval');
 
       // Replace the inline editor with a synthetic Compose dialog, retaining the
       // thread behind it so accidental context inclusion is detectable.

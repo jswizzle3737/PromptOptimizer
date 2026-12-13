@@ -192,14 +192,14 @@ document.addEventListener('DOMContentLoaded', async () => {
     isDirty = Object.entries(getFormState()).some(([key, value]) => savedSnapshot[key] !== value);
     $('discard-edits').hidden = !isDirty;
     $('widget-note').hidden = el.widgetToggle.checked ||
-      !(extraControls.suggestedRepliesEnabled.checked || el.quickRepairToggle.checked);
+      !el.quickRepairToggle.checked;
     const engine = engineSelect.getValue();
     const hasKey = $(engine + '-api-key')?.value.trim();
     $('provider-summary').textContent = engine === 'offline' ? 'Offline · No key required' :
       (ENGINE_LABELS[engine] || engine) + (hasKey ? ' · Key entered' : ' · Key needed');
     const count = ['repliesChatGPT','repliesGemini','repliesClaude'].filter(key => extraControls[key].checked).length;
     $('replies-summary').textContent = !extraControls.suggestedRepliesEnabled.checked ? 'Off' :
-      !el.widgetToggle.checked ? 'Paused' : !count ? 'No sites selected' :
+      !count ? 'No sites selected' :
       extraControls.replyTone.value + ' · ' + count + (count === 1 ? ' site' : ' sites');
     el.saveStatus.classList.toggle('is-dirty', isDirty);
     el.saveStatusDot.classList.toggle('pc-status-dot--warning', isDirty);

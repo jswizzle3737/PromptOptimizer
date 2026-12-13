@@ -76,7 +76,7 @@ chrome.storage.onChanged.addListener(async (changes, area) => {
     const {oldValue = {}, newValue = {}} = changes.promptcraft_settings;
     if (['openrouterApiKey', 'openrouterModel', 'freellmapiApiKey', 'freellmapiModel',
       'replyProvider', 'replyTimeout', 'replyTone', 'replyLength', 'replyExample', 'repliesChatGPT',
-      'repliesClaude', 'repliesGemini', 'suggestedRepliesEnabled', 'enableFloatingWidget'].some(key => oldValue[key] !== newValue[key])) suggestedReplies.invalidate();
+      'repliesClaude', 'repliesGemini', 'suggestedRepliesEnabled'].some(key => oldValue[key] !== newValue[key])) suggestedReplies.invalidate();
   }
   const relayed = {};
   for (const key of ['promptcraft_settings', 'promptcraft_frameworks', SITES_KEY]) {

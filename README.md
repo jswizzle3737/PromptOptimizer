@@ -25,7 +25,7 @@ Open the toolbar popup or press **Alt+O** on a supported page. Enter a draft, se
 
 ### Quick controls
 
-- **Replies** shows the chat control on supported sites when **Floating button** is on. Choose **Build next** for a concrete next step, **Senior review** for a targeted test or evidence check, or **New idea** for a different approach. **Continue** inserts a short local follow-up without another provider request. Hover over a suggestion to read its full text. Settings → Suggested replies lets you choose ChatGPT, Gemini or Claude, set length and tone, add examples and select FreeLLMAPI or OpenRouter. The model comes from the selected provider’s settings.
+- **Replies** works independently of **Floating button** on supported sites. Choose **Build next** for a concrete next step, **Senior review** for a targeted test or evidence check, or **New idea** for a different approach. **Continue** inserts a short local follow-up without another provider request. Select **Preview** to read full replies. Use arrow keys to move, Enter to insert or Escape to close. Continue also works before approval and during outages. Settings → Suggested replies lets you choose ChatGPT, Gemini or Claude, set length and tone, add examples and select FreeLLMAPI or OpenRouter. The model comes from the selected provider’s settings. The reply timeout defaults to 30 seconds and can be set to 15, 30, 60 or 90 seconds.
 - Click **Replies** in a chat and review the disclosure. After approval, visible excerpts and your optional writing example go to the selected provider. Suggestions never send themselves. Drag the button, press Escape to collapse, or use ↻ beside a suggestion to replace only that choice. A 15-second cooldown limits repeated requests.
 - **Quick repair** controls the automatic first step of the floating optimizer. **Fix grammar** in the popup checks a draft separately. Save prompts with a **Favorite** label to find them in Favorites.
 - Usage statistics and JSON preference backups are in Settings under Usage & backup. Backups exclude credentials, provider destinations, samples and chat text. Export prompts and frameworks separately.
@@ -46,7 +46,11 @@ Choose from 15 designs in **Appearance**. These screenshots use the Ink design a
 
 Open **Email replies** from the toolbar popup or Settings. Upload up to five UTF-8 text or Markdown samples and save them with your writing instructions. Paste an incoming email, add any points to include, and review and copy the draft. The workspace saves your writing style locally. If you use an AI provider or gateway, you approve sharing the email and the selected style material before it is sent.
 
-For Gmail, open the toolbar popup while Gmail is active and turn on the **Gmail reply star**. Open an email, click Gmail’s **Reply**, then click **✦ Draft reply** beside the reply box. PromptOptimizer reads the visible conversation and uses your saved writing style. It treats text already in the reply box as notes and inserts the draft when it is ready. You review the result and send it through Gmail.
+- **Summarize** uses the incoming thread alone. **Polish**, **Shorten**, **More formal**, **Friendlier** and **Revise** work on a draft you paste or generate. Compare with the previous version or undo up to ten rewrites.
+- The email workspace keeps the most recent unsaved work in extension session storage, including unsaved style edits. Use **Restore** or **Discard** when reopening it. **Clear email** removes the message, notes and draft. A saved writing style remains available in Gmail.
+- If the model stops early, inspect the partial draft separately. Continue with fresh approval, retry, discard or explicitly accept the partial draft.
+
+For Gmail, open the toolbar popup while Gmail is active and turn on the **Gmail reply star**. Open an email, click Gmail’s **Reply**, then click **✦ Draft reply** beside the reply box. PromptOptimizer reads the visible conversation and uses your saved writing style. It treats text already in the reply box as notes and inserts the draft when it is ready. You review the result and send it through Gmail. When the extension cannot verify a detached reply’s thread, open the original conversation and reply inline.
 
 ## Frameworks
 

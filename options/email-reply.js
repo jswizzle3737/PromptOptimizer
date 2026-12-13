@@ -172,7 +172,25 @@ const recovery = byId('recovery');
 const clearWork = byId('clear-work');
 const hint = byId('recovery-status');
 function styleSnapshot() { return JSON.stringify({ instructions:style.value.trim(), samples }); }
-let previousDraft = '';
+const undo = byId('undo-draft');
+const compare = byId('compare-draft');
+const comparison = byId('comparison');
+const change = byId('change-request');
+const summary = byId('summary-panel');
+const summaryText = byId('thread-summary');
+const summarize = byId('summarize-email');
+const revise = byId('apply-change');
+const editButtons = [...document.querySelectorAll('#edit-actions [data-edit]')];
+const versions = [];
+function hideComparison() {
+  comparison.hidden = true;
+  compare.setAttribute('aria-expanded','false');
+  compare.textContent = 'Compare';
+  byId('before-text').textContent = '';
+}
+function clearVersions() { versions.length = 0; hideComparison(); }
+function clearSummary() { summary.hidden = true; summaryText.textContent = ''; }
+function canEdit() { return !currentRun && styleLoaded && !stale && Boolean(result.value.trim()); }
 let savedWork = null;
 let operation = null;
 let editVersion = 0;
@@ -232,10 +250,30 @@ function secondary(label) {
 }
 function updateDraft() {
   copy.disabled = Boolean(currentRun) || stale || !result.value.trim();
+  summarize.disabled = !styleLoaded || Boolean(currentRun) || !email.value.trim();
+  for (const control of editButtons) control.disabled = !canEdit();
+  revise.disabled = !canEdit() || !change.value.trim();
+  change.disabled = Boolean(currentRun);
+  compare.disabled = undo.disabled = Boolean(currentRun) || !versions.length;
+  result.setAttribute('aria-invalid',String(stale));
 }
 function accept(response) {
-  previousDraft = result.value;
+  hideComparison();
+  if (operation?.input.task === 'summary') {
+    summaryText.textContent = response.draft;
+    summary.hidden = false;
+    summaryText.focus();
+    status(replyStatus, response.truncated ? 'Summary incomplete.' : 'Summary ready. Draft unchanged.');
+    return;
+  }
+  if (result.value.trim() && !stale) {
+    versions.push(result.value);
+    if (versions.length > 10) versions.shift();
+  } else clearVersions();
+  if (operation?.input.change) change.value = '';
   result.value = response.draft;
+  result.focus({ preventScroll:true });
+  result.scrollIntoView({block:'nearest'});
   stale = false;
   updateDraft();
   saveRecovery();
@@ -255,7 +293,8 @@ function invalidate() {
 }
 for (const field of [email, notes]) field.addEventListener('input', () => {
   invalidate();
-  previousDraft = '';
+  clearVersions();
+  if (field === email) clearSummary();
   stale = Boolean(result.value.trim());
   if (stale) status(replyStatus, 'Message changed. This is the earlier draft. Edit it or draft again.');
   updateDraft();
@@ -270,7 +309,9 @@ result.addEventListener('input', () => {
 });
 clearWork.onclick = () => {
   invalidate();
-  email.value = notes.value = result.value = previousDraft = '';
+  email.value = notes.value = result.value = change.value = '';
+  clearVersions();
+  clearSummary();
   stale = false;
   status(replyStatus, 'Email cleared.');
   updateDraft();
@@ -296,6 +337,7 @@ byId('reply-form').addEventListener('submit', event => {
 });
 async function run(input, partial = null) {
   if (currentRun || files.disabled || !styleLoaded) return;
+  if (input.task !== 'summary') hideComparison();
   review.clear();
   const version = editVersion;
   operation = { input, version };
@@ -314,7 +356,7 @@ async function run(input, partial = null) {
     const response = await currentRun.promise;
     if (version !== editVersion) return;
     if (!response) { status(replyStatus, 'Cancelled. Original kept.'); return; }
-    if (response.truncated) {
+    if (response.truncated && input.task !== 'summary') {
       review.show(response);
       status(replyStatus, 'Incomplete response. Original kept.');
     } else accept(response);
@@ -326,6 +368,51 @@ async function run(input, partial = null) {
     setBusy(false);
   }
 }
+function rewrite(revision) {
+  if (!canEdit()) return;
+  const input = emailInput();
+  delete input.notes;
+  input.draft = result.value;
+  input.task = revision === 'polish' ? 'polish' : 'revise';
+  if (revision === 'custom') input.change = change.value.trim();
+  else if (input.task === 'revise') input.revision = revision;
+  run(input);
+}
+summarize.onclick = () => run({ action:'draft-email', task:'summary', email:email.value, engine:engine.value });
+byId('close-summary').onclick = clearSummary;
+for (const button of editButtons) button.onclick = () => rewrite(button.dataset.edit);
+revise.onclick = () => rewrite('custom');
+change.oninput = updateDraft;
+change.onkeydown = event => {
+  if (event.key === 'Enter' && !event.isComposing) { event.preventDefault(); revise.click(); }
+};
+compare.onclick = () => {
+  if (!comparison.hidden) { hideComparison(); return; }
+  byId('before-text').textContent = versions.at(-1);
+  comparison.hidden = false;
+  compare.textContent = 'Hide comparison';
+  compare.setAttribute('aria-expanded','true');
+  comparison.scrollIntoView({block:'nearest'});
+};
+undo.onclick = () => {
+  if (currentRun || !versions.length) return;
+  invalidate();
+  hideComparison();
+  result.value = versions.pop();
+  stale = false;
+  updateDraft();
+  saveRecovery();
+  status(replyStatus, 'Earlier draft restored.');
+};
+for (const field of [engine, style, files, list, change]) {
+  field.addEventListener('input', () => {
+    if (!byId('partial-review').hidden) {
+      invalidate();
+      status(replyStatus, 'Inputs changed. Request a new version.');
+    }
+  });
+}
+updateDraft();
 cancel.addEventListener('click', () => currentRun?.cancel());
 copy.addEventListener('click', async () => {
   if (stale || currentRun || !result.value.trim()) return;

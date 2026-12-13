@@ -186,8 +186,12 @@ document.addEventListener('DOMContentLoaded', async () => {
       control.disabled = true;
       try {
         await writeUserData('saveSettings', { [key]: enabled });
-        if (enabled && key === 'suggestedRepliesEnabled') toast(switches.enableFloatingWidget.checked ?
-          'Replies on. Approve generation in each chat.' : 'Enable the floating button to see Replies.');
+        if (key === 'suggestedRepliesEnabled') {
+          const saved = await getSettings();
+          const anySite = saved.repliesChatGPT || saved.repliesClaude || saved.repliesGemini;
+          toast(!enabled ? 'Replies off.' : !anySite ? 'Replies paused. Choose sites in Settings.' :
+            'Replies on. Continue is local. Approve suggestions in each chat.');
+        }
       } catch (error) {
         control.checked = !enabled;
         toast(error.message,'danger');

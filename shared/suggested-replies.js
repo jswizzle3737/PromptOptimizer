@@ -8,7 +8,7 @@ export const REPLY_HOSTS = Object.freeze(['chatgpt.com', 'chat.openai.com', 'gem
 export function repliesAllowed(settings, hostname) {
   const flag = { 'chatgpt.com':'repliesChatGPT', 'chat.openai.com':'repliesChatGPT',
     'claude.ai':'repliesClaude', 'gemini.google.com':'repliesGemini' }[hostname];
-  return !!flag && settings[flag] !== false && settings.suggestedRepliesEnabled !== false && settings.enableFloatingWidget !== false;
+  return !!flag && settings[flag] !== false && settings.suggestedRepliesEnabled !== false;
 }
 export const REPLY_INTENTS = Object.freeze(['advance', 'verify', 'alternative']);
 // Intent keys stay stable for validation and stored batches; labels describe them.

@@ -1,8 +1,8 @@
 # Suggested replies
 
-Turn on **Floating button** and **Replies** in the popup. Choose ChatGPT, Gemini or Claude in Settings. Generation requires per-conversation approval. The selected FreeLLMAPI or OpenRouter model can receive up to six visible turns within a 4,000-byte context budget and an optional writing example. A local gateway may route requests upstream.
+Turn on **Replies** in the popup. It works independently of the floating optimizer. Choose ChatGPT, Gemini or Claude in Settings. Generation requires per-conversation approval. The selected FreeLLMAPI or OpenRouter model can receive up to six visible turns within a 4,000-byte context budget and an optional writing example. A local gateway may route requests upstream.
 
-Each generated batch contains **Build next** (`advance`), **Senior review** (`verify`) and **New idea** (`alternative`). **Continue** inserts a short local follow-up without another generation. Each action fills an empty draft for review. The user sends it manually.
+Each generated batch contains **Build next** (`advance`), **Senior review** (`verify`) and **New idea** (`alternative`). **Continue** inserts a short local follow-up locally even before approval, during cooldown or without a provider. Preview shows full suggestions with arrow-key navigation. Each action fills an empty draft for review. The user sends it manually.
 
 ## Implementation and test coverage
 
