@@ -439,6 +439,11 @@
       .pc-modal__header { height:48px; }
       #pc-target-badge { display:none; }
     }
+    @media(max-height:615px) {
+      .pc-modal__body { padding-block:10px; gap:8px; }
+      #pc-raw-input { min-height:66px; height:72px; padding:8px 10px; }
+      #pc-framework-note { display:none; }
+    }
     @media (prefers-reduced-motion: reduce) {
       .pc-modal { animation: none; }
       .pc-star-btn { transition:none; }

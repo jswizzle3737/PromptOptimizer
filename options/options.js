@@ -569,12 +569,17 @@ document.addEventListener('DOMContentLoaded', async () => {
         hintEl.textContent = 'Skipped while cloud fallback is off.';
         continue;
       }
+      const effModel = rawModel || providerDefaultModel(eng);
+      if (eng === 'freellmapi' && !gatewayKey(el.localGatewayApiKey.value)) {
+        const model = safeModel(effModel) ? ' (' + effModel + ')' : '';
+        hintEl.textContent = 'FreeLLMAPI' + model + ' will be skipped until you save a unified key.';
+        continue;
+      }
       if (API_KEY_FIELDS[eng] && !API_KEY_FIELDS[eng].value.trim()) {
         hintEl.textContent = `No ${ENGINE_LABELS[eng] || eng} API key entered below yet — skipped until a key is saved.`;
         continue;
       }
 
-      const effModel = rawModel || providerDefaultModel(eng);
       const effPrimaryModel = providerDefaultModel(primary);
       if (eng === primary && effModel === effPrimaryModel) {
         hintEl.textContent = `Matches Default engine (${ENGINE_LABELS[eng] || eng} · ${effModel}) — enter a different Model ID override to retry another model on this provider.`;
