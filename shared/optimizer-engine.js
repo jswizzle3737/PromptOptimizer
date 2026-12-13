@@ -1,6 +1,6 @@
 import { maskSensitive } from './secrets.js';
-import { recordUsage, tokenCount } from './local-tools.js';
-import { getFrameworks, generateOfflineOptimization, analyzePromptSignals } from './frameworks.js';
+import { routeModel, recordUsage, tokenCount } from './local-tools.js';
+import { chooseFramework, getFrameworks, generateOfflineOptimization, analyzePromptSignals } from './frameworks.js';
 import { getOfflineClarifyQuestions, parseQuestions } from './clarify.js';
 import { buildEmailDraftTask, splitSubject } from './email-draft.js';
 
@@ -858,8 +858,11 @@ export async function optimizePrompt(rawPrompt, options = {}) {
 
   // Settings and frameworks are independent reads (different storage keys); fetch
   // them together so they overlap rather than costing two serial round-trips.
-  const [settings, frameworks] = await Promise.all([getSettings(), getFrameworks()]);
-  const requestedFramework = options.frameworkId || settings.preferredFramework || 'smart-expand';
+  const [saved, frameworks] = await Promise.all([getSettings(), getFrameworks()]);
+  const settings = routeModel(saved, options.engine || saved.preferredEngine, 'reasoning');
+  const auto = options.frameworkId === 'auto' || (!options.frameworkId && settings.autoFramework);
+  const requestedFramework = auto ? chooseFramework(trimmed, frameworks, settings.preferredFramework)
+    : options.frameworkId || settings.preferredFramework || 'smart-expand';
   const frameworkConfig = frameworks.find(f => f.id === requestedFramework) || frameworks[0];
   const frameworkId = frameworkConfig.id;
   const engine = options.engine || settings.preferredEngine || DEFAULT_ENGINE;
@@ -883,6 +886,11 @@ export async function optimizePrompt(rawPrompt, options = {}) {
   });
   const effectiveMode = resolveMode(settings.modeId, trimmed);
   const engineTechniques = buildExplanationChips({ frameworkId, targetProfile });
+  if (auto) {
+    const chip = { label: 'Framework · ' + frameworkConfig.name, detail: 'Chosen from your draft. Pick a framework tab to override.' };
+    engineTechniques.push(chip);
+    offlineTechniques.push(chip);
+  }
   if (settings.modeId === 'auto') {
     const chip = { label: 'Auto: ' + getMode(effectiveMode).name, detail: 'Detected from draft text; manual selection remains available.' };
     engineTechniques.push(chip);
@@ -986,7 +994,8 @@ async function runWithFallback(engine, settings, run, io = {}) {
 
 export async function draftEmailReply(input, io = {}) {
   const task = buildEmailDraftTask(input);
-  const settings = await getSettings();
+  const saved = await getSettings();
+  const settings = routeModel(saved, input.engine || (saved.preferredEngine === 'offline' ? DEFAULT_ENGINE : saved.preferredEngine), 'reasoning');
   const engine = input.engine || (settings.preferredEngine === 'offline' ? DEFAULT_ENGINE : settings.preferredEngine);
   if (engine === 'offline') throw new Error('Choose an AI engine to draft a personalized reply.');
   const { value, engine: usedEngine, model, fallbackReason } = await runWithFallback(
@@ -1120,7 +1129,8 @@ export async function refinePrompt(rawPrompt, options = {}) {
   if (!isContinue && !isCustom && !REFINEMENTS[kind]) throw new Error(`Unknown refinement "${kind}".`);
   if (isCustom && !customInstruction) throw new Error('Enter a refinement instruction first.');
 
-  const settings = await getSettings();
+  const saved = await getSettings();
+  const settings = routeModel(saved, options.engine || saved.preferredEngine, 'reasoning');
   const engine = options.engine || settings.preferredEngine || DEFAULT_ENGINE;
   if (engine === 'offline') {
     throw new Error('Refining needs an AI engine. Add an API key in Options.');
@@ -1200,7 +1210,8 @@ const CLARIFY_SYSTEM =
 export async function clarifyPrompt(rawPrompt, options = {}) {
   const draft = String(rawPrompt || '').trim();
   if (!draft) throw new Error('Please enter or select a prompt to optimize.');
-  const settings = await getSettings();
+  const saved = await getSettings();
+  const settings = routeModel(saved, options.engine || saved.preferredEngine, 'reasoning');
   const engine = options.engine || settings.preferredEngine || DEFAULT_ENGINE;
   if (engine === 'offline') {
     return { questions: getOfflineClarifyQuestions(draft), engine: 'offline', requestedEngine: 'offline' };
@@ -1262,7 +1273,8 @@ export async function repairPrompt(rawPrompt, options = {}) {
   const orig = String(rawPrompt ?? '').trim();
   if (!orig) throw new Error('Please enter or select a prompt to optimize.');
 
-  const settings = await getSettings();
+  const saved = await getSettings();
+  const settings = routeModel(saved, options.engine || saved.preferredEngine, 'fast');
   const engine = options.engine || settings.preferredEngine || DEFAULT_ENGINE;
   const requestedModel = resolveEngineModel(engine, settings);
 

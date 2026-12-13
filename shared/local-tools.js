@@ -71,3 +71,11 @@ export function portableSettings(settings) {
     Array.isArray(type) ? type.includes(settings[key]) : typeof settings[key] === type
   ).map(([key]) => [key,settings[key]]));
 }
+
+// Only replace a primary gateway model. The approved provider, URL, keys and
+// explicit fallback slots stay untouched.
+export function routeModel(settings, engine, speed) {
+  const id = speed === 'fast' ? settings.fastModel : settings.reasoningModel;
+  if (engine !== 'freellmapi' || settings.routeModels !== true || !safeModel(id, settings)) return settings;
+  return { ...settings, freellmapiModel: id };
+}

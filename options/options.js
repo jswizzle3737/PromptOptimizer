@@ -1,4 +1,4 @@
-import { STATS, discoverModels, portableSettings } from '../shared/local-tools.js';
+import { safeModel, STATS, discoverModels, portableSettings } from '../shared/local-tools.js';
 import { detectSecrets } from '../shared/secrets.js';
 import {
   getSettings, OPENROUTER_FREE_MODELS, OPENROUTER_MODEL_PRESETS, PROVIDER_DEFAULTS,
@@ -101,7 +101,7 @@ document.addEventListener('DOMContentLoaded', async () => {
 
   const settings = await getSettings();
   const extraControls = Object.fromEntries(Array.from(document.querySelectorAll(
-    '#reply-preferences input, #reply-preferences select, #reply-preferences textarea, #freellmapiTimeout, #variantCount, #includePageContext, #suggestedRepliesEnabled, #recordHistory'
+    '#workflow-controls input, #reply-preferences input, #reply-preferences select, #reply-preferences textarea, #freellmapiTimeout, #variantCount, #includePageContext, #suggestedRepliesEnabled, #recordHistory'
   ), c => [c.id, c]));
   for (const [name,c] of Object.entries(extraControls)) {
     if (c.type==='checkbox') c.checked=settings[name];
@@ -1685,6 +1685,9 @@ document.addEventListener('DOMContentLoaded', async () => {
     $('discard-edits').disabled = true;
     el.saveBtn.innerHTML = '<span class="pc-spinner"></span><span>Saving…</span>';
     try {
+      for (const id of [submitted.fastModel, submitted.reasoningModel]) {
+        if (id && !safeModel(id, submitted)) throw Error('Use valid model IDs without spaces or credentials.');
+      }
       if (patch.replyExample && (detectSecrets(patch.replyExample).length || Object.entries(submitted).some(
         ([name,value])=>name.endsWith('ApiKey') && value && patch.replyExample.includes(value))))
         throw Error('Remove credentials from the reply examples.');

@@ -141,6 +141,7 @@ export const RETIRED_OPENROUTER_KEY_HASHES = new Set([
 export const DEFAULT_SETTINGS = {
   schemaVersion: SCHEMA_VERSION,
   preferredEngine: 'freellmapi',
+  autoFramework: false, routeModels: false, fastModel: '', reasoningModel: '',
   preferredFramework: 'smart-expand',
   enableFloatingWidget: true,
   suggestedRepliesEnabled: true,
@@ -199,7 +200,7 @@ async function sha256Hex(text) {
 export async function migrateSettings(stored, retiredKeyHashes = RETIRED_OPENROUTER_KEY_HASHES) {
   const merged = { ...DEFAULT_SETTINGS, ...(stored || {}) };
   if (!isEngine(merged.preferredEngine)) merged.preferredEngine = DEFAULT_SETTINGS.preferredEngine;
-  for (const name of ['preferredFramework', 'customSystemPrompt']) {
+  for (const name of ['preferredFramework', 'customSystemPrompt', 'fastModel', 'reasoningModel']) {
     if (typeof merged[name] !== 'string') merged[name] = DEFAULT_SETTINGS[name];
   }
   for (const provider of Object.keys(PROVIDER_DEFAULTS)) {
@@ -263,6 +264,8 @@ export async function migrateSettings(stored, retiredKeyHashes = RETIRED_OPENROU
   merged.allowCloudFallback = merged.allowCloudFallback === true &&
     (stored?.schemaVersion === SCHEMA_VERSION || hasNamedCloudFallback);
 
+  merged.routeModels = merged.routeModels === true;
+  merged.autoFramework = merged.autoFramework === true;
   merged.suggestedRepliesEnabled = merged.suggestedRepliesEnabled !== false;
   for (const flag of ['repliesChatGPT','repliesGemini','repliesClaude']) merged[flag] = merged[flag] !== false;
   for (const [name, choices] of Object.entries({

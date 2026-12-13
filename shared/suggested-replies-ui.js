@@ -1,5 +1,5 @@
 export { repliesAllowed } from './suggested-replies.js';
-import { REPLY_PORT, REPLY_HOSTS, REPLY_INTENT_LABELS, continuationText, byteLength, validateReplyContext, validateSuggestedReplies } from './suggested-replies.js';
+import { replyDirection, REPLY_PORT, REPLY_HOSTS, REPLY_INTENT_LABELS, continuationText, byteLength, validateReplyContext, validateSuggestedReplies } from './suggested-replies.js';
 
 // Live-host selectors are candidates; fail closed on ambiguous roots/editors.
 const ADAPTERS = {
@@ -386,7 +386,7 @@ export function mountSuggestedReplies({root,readDraft,insert,canUse,notify}, {
         try{port.postMessage({type:'generate',id,route,turns:batch.context,regenerate:reply.intent});}
         catch{close('Connection unavailable.');}
       });
-      const label=REPLY_INTENT_LABELS[reply.intent]||reply.intent;
+      const label=reply.intent==='advance' ? replyDirection(batch.context).label : REPLY_INTENT_LABELS[reply.intent]||reply.intent;
       choice.dataset.direction=label;
       choice.title=label+': '+reply.text;
       choice.setAttribute('aria-label',choice.title);

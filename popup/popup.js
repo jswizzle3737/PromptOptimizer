@@ -373,8 +373,9 @@ document.addEventListener('DOMContentLoaded', async () => {
 
   /* ----------------------------------------------------------- Frameworks */
   const frameworks = await getFrameworks();
+  if (settings.autoFramework) frameworks.unshift({id:'auto', name:'Auto', icon:'🧭', tagline:'Choose a framework for this draft'});
   const valid = id => frameworks.some(f => f.id === id);
-  state.framework = valid(settings.preferredFramework)
+  state.framework = settings.autoFramework ? 'auto' : valid(settings.preferredFramework)
     ? settings.preferredFramework
     : (frameworks[0]?.id || 'smart-expand');
 

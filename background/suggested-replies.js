@@ -1,6 +1,6 @@
-import { LOCAL_BASE, recordUsage, tokenCount } from '../shared/local-tools.js';
+import { routeModel, LOCAL_BASE, recordUsage, tokenCount } from '../shared/local-tools.js';
 import { maskSensitive } from '../shared/secrets.js';
-import { repliesAllowed, allowedReplySender, validateReplyContext, validateSuggestedReplies, REPLY_PORT,
+import { replyDirection, repliesAllowed, allowedReplySender, validateReplyContext, validateSuggestedReplies, REPLY_PORT,
   REPLY_PROMPT, REPLY_COOLDOWN, REPLY_TIMEOUT } from '../shared/suggested-replies.js';
 
 import { detectSecrets } from '../shared/secrets.js';
@@ -8,7 +8,7 @@ import { detectSecrets } from '../shared/secrets.js';
 const ENDPOINT = 'https://openrouter.ai/api/v1/chat/completions';
 function replyConfig(settings, url) {
   const provider = settings.replyProvider === 'openrouter' ? 'openrouter' : 'freellmapi';
-  const model = String(settings[provider+'Model'] || '').trim();
+  const model = String(routeModel(settings,provider,'fast')[provider+'Model'] || '').trim();
   const key = String(settings[provider+'ApiKey'] || '').trim();
   const example = String(settings.replyExample || '').trim().slice(0,600);
   const enabled = repliesAllowed(settings, new URL(url).hostname);
@@ -175,7 +175,7 @@ export function createSuggestedRepliesWorker({ requireStorageIsolation, getSetti
           method:'POST', redirect:'error', credentials:'omit', cache:'no-store', signal,
           headers:{'Authorization':'Bearer '+key, 'Content-Type':'application/json'},
           body:JSON.stringify({model,max_tokens:384,messages:[
-            {role:'system',content:REPLY_PROMPT+style},
+            {role:'system',content:REPLY_PROMPT+style+' Focus for advance: '+replyDirection(turns).hint},
             {role:'user',content:JSON.stringify({conversation})}
           ]})
         });

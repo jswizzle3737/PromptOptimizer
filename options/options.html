@@ -422,6 +422,17 @@
             <span class="pc-field__hint">Applied to provider rewrites. Keep secrets out of your instructions.</span>
           </div>
         </div>
+        <div class="pc-card" id="workflow-controls">
+          <h3>Automatic choices</h3>
+          <label><input type="checkbox" id="autoFramework"> Start with Auto in the framework picker</label>
+          <p class="pc-field__hint">Match a framework to your draft locally. Choose any other tab to override it.</p>
+          <label><input type="checkbox" id="routeModels"> Route tasks within FreeLLMAPI</label>
+          <p class="pc-field__hint">Use model IDs available on your gateway. Empty fields keep the usual model. A gateway may forward requests to paid services.</p>
+          <div class="pc-grid-2">
+            <label class="pc-field">Fast · repairs and suggestions<input class="pc-input" id="fastModel" maxlength="200" placeholder="Default model"></label>
+            <label class="pc-field">Reasoning · rewrites and email<input class="pc-input" id="reasoningModel" maxlength="200" placeholder="Default model"></label>
+          </div>
+        </div>
       </section>
 
       <section class="pc-section" id="sec-replies">

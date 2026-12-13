@@ -1036,6 +1036,7 @@
         } catch {}
       }
 
+      if (settings.autoFramework) frameworks = [{id:'auto', name:'Auto', icon:'🧭', tagline:'Choose a framework for this draft'}, ...frameworks];
       if (!frameworks.some(f => f.id === activeFramework)) {
         activeFramework = settings.preferredFramework || frameworks[0]?.id || 'smart-expand';
       }
@@ -1937,7 +1938,7 @@
         const preEngine = settings.preferredEngine || DEFAULT_ENGINE;
         quickEngineCached = preEngine;
         quickRepairCached = settings.quickRepairEnabled !== false;
-        const preFramework = settings.preferredFramework && frameworks.some(f => f.id === settings.preferredFramework)
+        const preFramework = settings.autoFramework ? 'auto' : settings.preferredFramework && frameworks.some(f => f.id === settings.preferredFramework)
           ? settings.preferredFramework
           : (frameworks[0]?.id || 'smart-expand');
 
@@ -3157,7 +3158,8 @@
       setVariantCount(settings.variantCount);
       applyAdvanced(settings);
       contextToggle.checked = Boolean(settings.includePageContext);
-      if (settings.preferredFramework) activeFramework = settings.preferredFramework;
+      if (settings.autoFramework) activeFramework = 'auto';
+      else if (settings.preferredFramework) activeFramework = settings.preferredFramework;
       refreshPlatformIdentity();
       if (builtInSite || (stored.promptcraft_sites || []).includes(origin)) setSiteAvailable(true);
       await renderFrameworkTabs({ frameworks: stored.promptcraft_frameworks, settings });
