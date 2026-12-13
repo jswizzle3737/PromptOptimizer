@@ -84,7 +84,7 @@ export function createSuggestedRepliesWorker({ requireStorageIsolation, getSetti
           if (closed || !(await current(port)) || closed) { close(); return; }
           const settings = await getSettings();
           if (closed) return;
-          if (!settings.openrouterApiKey || settings.enableFloatingWidget === false) {
+          if (!settings.openrouterApiKey || settings.suggestedRepliesEnabled === false || settings.enableFloatingWidget === false) {
             post({ type: 'unavailable', code: 'NO_KEY' }); return;
           }
           const candidate = String(settings.openrouterModel || '').trim();
@@ -126,7 +126,7 @@ export function createSuggestedRepliesWorker({ requireStorageIsolation, getSetti
         if (!(await stillCurrent())) return;
         const settings = await getSettings();
         const key = String(settings.openrouterApiKey || '').trim();
-        if (!key || settings.enableFloatingWidget === false || String(settings.openrouterModel || '').trim() !== model) {
+        if (!key || settings.suggestedRepliesEnabled === false || settings.enableFloatingWidget === false || String(settings.openrouterModel || '').trim() !== model) {
           finish('SETTINGS_CHANGED'); return;
         }
         if (containsConfiguredCredential(turns.map(t => t.text).join('\n'),settings)) { finish('UNSAFE_OR_EMPTY'); return; }

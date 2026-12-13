@@ -79,7 +79,7 @@ const TEMP_ROOT = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'prompto
 const TEMP_USER_DATA = path.join(TEMP_ROOT, 'profile');
 
 let debugPort = Number(process.env.PROMPTOPTIMIZER_CDP_PORT || 0);
-let fixturePort = Number(process.env.PROMPTOPTIMIZER_FIXTURE_PORT || 0);
+let fixturePort = Number(process.env.PROMPTOPTIMIZER_FIXTURE_PORT || 31415);
 const fixtureUrl = (host, route) => `http://${host}:${fixturePort}${route}`;
 
 /* Chromium's DevTools endpoint does not reliably bind IPv4 on Windows — it
@@ -182,6 +182,11 @@ function prepareTestExtension() {
   }
   manifest.host_permissions = [...(manifest.host_permissions || []), 'http://127.0.0.1/*', 'http://localhost/*', 'https://mail.google.com/*'];
   fs.writeFileSync(manifestPath, JSON.stringify(manifest, null, 2));
+  // Only the temporary copy points at the test server when a custom port is requested.
+  if (fixturePort !== 31415) {
+    const storage = path.join(dest, 'shared/storage.js');
+    fs.writeFileSync(storage, fs.readFileSync(storage, 'utf8').replace('http://127.0.0.1:31415/v1', fixtureUrl('127.0.0.1', '/v1')));
+  }
   return dest;
 }
 
@@ -202,7 +207,6 @@ async function runTests() {
     '--no-first-run',
     '--no-default-browser-check',
     '--headless=new',
-    '--disable-features=OptimizationGuideOnDeviceModel',
     ...(process.platform === 'linux' ? ['--no-sandbox', '--disable-dev-shm-usage', '--disable-gpu'] : []),
     'about:blank'
   ];
@@ -417,7 +421,7 @@ async function runTests() {
       throw new Error('Onboarding did not dismiss to the main view.');
     }
 
-    // Verify Default Selected Engine is Chrome Nano (custom listbox)
+    // Verify Default Selected Engine is FreeLLMAPI (custom listbox)
     // The popup builds its controls asynchronously, after settings resolve. Poll
     // for the listbox instead of assuming it exists the moment readyState is
     // "complete" — reading once here is a race that passes or fails on timing.
@@ -431,8 +435,8 @@ async function runTests() {
       await sleep(150);
     }
     console.log(`✓ Default Selected Engine in Popup: "${defaultEngine}"`);
-    if (defaultEngine !== 'nano') {
-      throw new Error(`Expected default engine to be "nano", got "${defaultEngine}"`);
+    if (defaultEngine !== 'freellmapi') {
+      throw new Error(`Expected default engine to be "freellmapi", got "${defaultEngine}"`);
     }
 
     // A fresh install must hold no credential of any kind.
@@ -443,14 +447,14 @@ async function runTests() {
           chrome.storage.local.get('promptcraft_settings', res => {
             const settings = res.promptcraft_settings || {};
             resolve({
-              anyKey: ['openrouter', 'gemini', 'openai', 'anthropic', 'omniroute']
+              anyKey: ['openrouter', 'gemini', 'openai', 'anthropic', 'freellmapi']
                 .some(p => Boolean(settings[p + 'ApiKey'])),
               engine: settings.preferredEngine,
               schemaVersion: settings.schemaVersion,
               fallback1Engine: settings.fallback1Engine,
               fallback2Engine: settings.fallback2Engine,
               allowCloudFallback: settings.allowCloudFallback,
-              omnirouteEnabled: settings.omnirouteEnabled
+              suggestedRepliesEnabled: settings.suggestedRepliesEnabled
             });
           });
         })
@@ -462,19 +466,35 @@ async function runTests() {
       throw new Error('A fresh install must not ship with any API key.');
     }
     if (
-      orKeyCheck.result.value.engine !== 'nano' ||
+      orKeyCheck.result.value.engine !== 'freellmapi' ||
       orKeyCheck.result.value.schemaVersion !== 6 ||
       orKeyCheck.result.value.fallback1Engine !== '' ||
       orKeyCheck.result.value.fallback2Engine !== '' ||
       orKeyCheck.result.value.allowCloudFallback !== false ||
-      orKeyCheck.result.value.omnirouteEnabled !== false
+      orKeyCheck.result.value.suggestedRepliesEnabled !== true
     ) {
       throw new Error(`Unexpected fresh-install settings: ${JSON.stringify(orKeyCheck.result.value)}`);
     }
 
-    // Optimize with the default engine. Chrome Nano may or may not exist in this
+    const toggled = await popupClient.send('Runtime.evaluate', {
+      awaitPromise: true, returnByValue: true,
+      expression: `(async () => {
+        const toggle = document.getElementById('replies-toggle');
+        if (!toggle.checked || toggle.disabled) return false;
+        for (const enabled of [false, true]) {
+          toggle.click();
+          for (let n = 0; toggle.disabled && n < 100; n++) await new Promise(r => setTimeout(r, 20));
+          const { promptcraft_settings: saved } = await chrome.storage.local.get('promptcraft_settings');
+          if (toggle.checked !== enabled || saved.suggestedRepliesEnabled !== enabled) return false;
+        }
+        return true;
+      })()`
+    });
+    if (!toggled.result.value) throw new Error('Suggested Replies switch did not persist both states');
+
+    // Optimize with the default engine. FreeLLMAPI may or may not exist in this
     // browser; either outcome is valid, but a fallback must be labelled as one.
-    console.log('→ Testing optimization with the default Chrome Nano engine...');
+    console.log('→ Testing optimization with the default FreeLLMAPI engine...');
     console.log('  Typing test prompt: "write a python script to parse csv files"');
     await popupClient.send('Runtime.evaluate', {
       expression: `
@@ -513,7 +533,7 @@ async function runTests() {
 
     // Principle: a degraded result is never presented as a success.
     if (resultBadge === 'Offline' && !degradedShown) {
-      throw new Error('Nano fell back to the offline template without showing the degraded notice.');
+      throw new Error('FreeLLMAPI fell back to the offline template without showing the degraded notice.');
     }
     console.log(`✓ Degraded notice consistent with engine badge (badge=${resultBadge}, notice=${degradedShown})`);
 
@@ -571,11 +591,11 @@ async function runTests() {
       await popupClient.send('Emulation.setDeviceMetricsOverride', { width: 440, height, deviceScaleFactor: 1, mobile: false });
       await sleep(250);
       const v = (await popupClient.send('Runtime.evaluate', { expression: engineMenuVisibility('document', '#engine-slot'), awaitPromise: true, returnByValue: true })).result.value;
-      if (v.error || v.visible.length !== v.total || v.total !== 7 || !v.visible.includes('omniroute')) {
-        throw new Error(`Popup engine picker at ${height}px hides engines or missing omniroute: ${JSON.stringify(v)}`);
+      if (v.error || v.visible.length !== v.total || v.total !== 6 || !v.visible.includes('freellmapi')) {
+        throw new Error(`Popup engine picker at ${height}px hides engines or missing freellmapi: ${JSON.stringify(v)}`);
       }
     }
-    console.log('✓ Popup engine picker shows all 7 engines including omniroute');
+    console.log('✓ Popup engine picker shows all 6 engines including freellmapi');
     await popupClient.send('Emulation.clearDeviceMetricsOverride');
 
     // Test Framework switching in Popup (Switch to RTF without auto-running, then roving arrows, then Optimize)
@@ -747,7 +767,7 @@ async function runTests() {
         const $ = id => document.getElementById(id);
         const out = {};
 
-        // 1. No Nano in this browser and no key: the setup card says so.
+        // 1. No FreeLLMAPI in this browser and no key: the setup card says so.
         out.setupVisible = !(await until(() => !$('setup-card').hidden) === null);
         out.setupText = $('setup-text').textContent.slice(0, 60);
 
@@ -791,7 +811,7 @@ async function runTests() {
         await chrome.runtime.sendMessage({ type: 'WRITE_USER_DATA', operation: 'saveSettings', payload: { openaiApiKey: '' } });
         engineSlot.querySelector('.pc-select__trigger').click();
         await wait(200);
-        engineSlot.querySelector('.pc-select__option[data-value="nano"]').click();
+        engineSlot.querySelector('.pc-select__option[data-value="freellmapi"]').click();
         await wait(300);
 
         // 5. A saved template asks for its blank, then fills it in.
@@ -815,7 +835,7 @@ async function runTests() {
     });
     const assist = assistRes.result.value || assistRes.result;
     console.log('  assist:', JSON.stringify(assist));
-    if (!assist.setupVisible) throw new Error('Setup card should show when Nano is missing and no key is saved: ' + JSON.stringify(assist));
+    if (!assist.setupVisible) throw new Error('Setup card should show when FreeLLMAPI is missing and no key is saved: ' + JSON.stringify(assist));
     if (!assist.refineHiddenOnFallback) throw new Error('Refine actions must not be offered on an offline fallback');
     if (!/where.*dates.*budget/i.test(assist.questions.join(' '))) throw new Error('Ask me first should identify missing trip details: ' + JSON.stringify(assist.questions));
     if (!/Details:\n- .*Lisbon, Portugal/.test(assist.draftAfterAnswers)) {
@@ -1088,29 +1108,20 @@ async function runTests() {
     }
     if (lkOptions.appName !== 'PromptOptimizer') throw new Error('Options: app name is "' + lkOptions.appName + '"');
 
-    // Console shell: nav, sections, theme picker, Nano check button & zero page errors
+    // Console shell: nav, sections, theme picker, FreeLLMAPI check button & zero page errors
     const shellCheck = await optionsClient.send('Runtime.evaluate', {
       awaitPromise: true,
       expression: `(async () => {
-        const checkBtn = document.getElementById('nano-check-btn');
-        const statusBefore = document.getElementById('nano-status-text')?.textContent || '';
-        const checkVisible = Boolean(checkBtn && !checkBtn.hidden);
-        checkBtn?.click();
-        await new Promise(r => setTimeout(r, 150));
-        const statusAfter = document.getElementById('nano-status-text')?.textContent || '';
         return {
           sections: document.querySelectorAll('.pc-section').length,
           navItems: document.querySelectorAll('.pc-nav__item').length,
           themePicker: Boolean(document.querySelector('#theme-picker-slot .pc-select')),
           engineSelect: Boolean(document.querySelector('#preferred-engine-slot .pc-select')),
           frameworkCards: document.querySelectorAll('.pc-framework').length,
-          omniSection: Boolean(document.getElementById('omniroute-base-url') && document.getElementById('omniroute-enabled') && document.getElementById('omniroute-model')),
+          localGatewaySection: Boolean(document.getElementById('freellmapi-base-url') && document.getElementById('freellmapi-api-key') && document.getElementById('freellmapi-model')),
           openrouterFilter: Boolean(document.getElementById('openrouter-all-models-toggle') && document.getElementById('openrouter-model-filter')),
           fallbackRows: Boolean(document.getElementById('fallback-1-row') && document.getElementById('fallback-2-row')),
           historyNav: Boolean(document.getElementById('history-nav-link')),
-          nanoCheckVisible: checkVisible,
-          nanoStatusBefore: statusBefore,
-          nanoStatusAfter: statusAfter
         };
       })()`,
       returnByValue: true
@@ -1123,12 +1134,10 @@ async function runTests() {
       shellCheck.result.value.sections !== 7 ||
       shellCheck.result.value.navItems !== 7 ||
       !shellCheck.result.value.themePicker ||
-      !shellCheck.result.value.omniSection ||
+      !shellCheck.result.value.localGatewaySection ||
       !shellCheck.result.value.openrouterFilter ||
       !shellCheck.result.value.fallbackRows ||
-      !shellCheck.result.value.historyNav ||
-      !shellCheck.result.value.nanoCheckVisible ||
-      !/Unavailable|Disabled by browser flag/i.test(shellCheck.result.value.nanoStatusAfter)
+      !shellCheck.result.value.historyNav
     ) {
       throw new Error('Options console did not render all expected v5 sections/controls: ' + JSON.stringify(shellCheck.result.value));
     }
@@ -1146,25 +1155,25 @@ async function runTests() {
         $('custom-system-prompt').value = 'Always enforce clean architecture and unit tests.';
         $('custom-system-prompt').dispatchEvent(new Event('input', { bubbles: true }));
 
-        // Strict local Nano toggle + maxHistory clamping
+        // Strict local FreeLLMAPI toggle + maxHistory clamping
         $('allow-cloud-fallback').checked = false;
         $('allow-cloud-fallback').dispatchEvent(new Event('change', { bubbles: true }));
         $('max-history').value = '250';
         $('max-history').dispatchEvent(new Event('change', { bubbles: true }));
         const clampedHistoryInput = $('max-history').value;
 
-        // Provider preset bidirectional sync (Gemini & OmniRoute)
-        const omniPreset = document.querySelector('#omniroute-model-slot .pc-select');
-        omniPreset.querySelector('.pc-select__trigger').click();
+        // Provider preset bidirectional sync (Gemini & FreeLLMAPI)
+        const localGatewayPreset = document.querySelector('#freellmapi-model-slot .pc-select');
+        localGatewayPreset.querySelector('.pc-select__trigger').click();
         await wait(60);
-        omniPreset.querySelector('.pc-select__option[data-value="auto/coding:free"]')?.click();
+        localGatewayPreset.querySelector('.pc-select__option[data-value="auto"]')?.click();
         await wait(60);
-        const omniPresetSyncedInput = $('omniroute-model').value;
-        $('omniroute-model').value = 'custom-route-test';
-        $('omniroute-model').dispatchEvent(new Event('input', { bubbles: true }));
-        const omniCustomPresetVal = omniPreset.dataset.value;
-        $('omniroute-model').value = 'auto';
-        $('omniroute-model').dispatchEvent(new Event('input', { bubbles: true }));
+        const localGatewayPresetSyncedInput = $('freellmapi-model').value;
+        $('freellmapi-model').value = 'custom-route-test';
+        $('freellmapi-model').dispatchEvent(new Event('input', { bubbles: true }));
+        const localGatewayCustomPresetVal = localGatewayPreset.dataset.value;
+        $('freellmapi-model').value = 'auto';
+        $('freellmapi-model').dispatchEvent(new Event('input', { bubbles: true }));
 
         const gemPreset = document.querySelector('#gemini-model-slot .pc-select');
         gemPreset.querySelector('.pc-select__trigger').click();
@@ -1202,8 +1211,8 @@ async function runTests() {
         return {
           initialClean,
           clampedHistoryInput,
-          omniPresetSyncedInput,
-          omniCustomPresetVal,
+          localGatewayPresetSyncedInput,
+          localGatewayCustomPresetVal,
           orFilteredCount,
           dirtyShown,
           savedCleanAfterCtrlS,
@@ -1218,8 +1227,8 @@ async function runTests() {
     if (
       !sf.initialClean ||
       sf.clampedHistoryInput !== '100' ||
-      sf.omniPresetSyncedInput !== 'auto/coding:free' ||
-      sf.omniCustomPresetVal !== '__custom__' ||
+      sf.localGatewayPresetSyncedInput !== 'auto' ||
+      sf.localGatewayCustomPresetVal !== '__custom__' ||
       sf.orFilteredCount !== 1 ||
       !sf.dirtyShown ||
       !sf.savedCleanAfterCtrlS ||
@@ -1255,9 +1264,6 @@ async function runTests() {
         const fb2Trigger = () => document.querySelector('#fallback-2-preset-slot .pc-select__trigger');
         const initialDisabled = fb1Input.disabled && fb2Input.disabled && fb1Trigger().disabled && fb2Trigger().disabled;
 
-        await pick('#fallback-1-engine-slot', 'nano');
-        const nanoDisabled = fb1Input.disabled && fb1Trigger().disabled;
-        const nanoHint = $('fallback-1-hint').textContent;
 
         await pick('#fallback-1-engine-slot', 'offline');
         const offlineDisabled = fb1Input.disabled && fb1Trigger().disabled;
@@ -1268,14 +1274,14 @@ async function runTests() {
         await pick('#fallback-1-preset-slot', 'gpt-4.1');
         const fb1PresetVal = fb1Input.value;
 
-        await pick('#fallback-2-engine-slot', 'omniroute');
-        const omniEnabled = !fb2Input.disabled && !fb2Trigger().disabled;
-        fb2Input.value = 'custom-omni-route:free';
+        await pick('#fallback-2-engine-slot', 'freellmapi');
+        const localGatewayEnabled = !fb2Input.disabled && !fb2Trigger().disabled;
+        fb2Input.value = 'custom-localGateway-route:free';
         fb2Input.dispatchEvent(new Event('input', { bubbles: true }));
-        const omniCustomPreset = document.querySelector('#fallback-2-preset-slot .pc-select').dataset.value;
-        const omniHint = $('fallback-2-hint').textContent;
+        const localGatewayCustomPreset = document.querySelector('#fallback-2-preset-slot .pc-select').dataset.value;
+        const localGatewayHint = $('fallback-2-hint').textContent;
 
-        // Save OpenAI preset + OpenRouter custom override so save needs no OmniRoute permission dialog in headless Chromium
+        // Save OpenAI preset + OpenRouter custom override so save needs no FreeLLMAPI permission dialog in headless Chromium
         await pick('#fallback-2-engine-slot', 'openrouter');
         fb2Input.value = 'meta-llama/custom-fallback-test';
         fb2Input.dispatchEvent(new Event('input', { bubbles: true }));
@@ -1286,15 +1292,13 @@ async function runTests() {
         const stored = await new Promise(r => chrome.storage.local.get('promptcraft_settings', x => r(x.promptcraft_settings)));
         return {
           initialDisabled,
-          nanoDisabled,
-          nanoHint,
           offlineDisabled,
           offlineFb2Hint,
           openaiEnabled,
           fb1PresetVal,
-          omniEnabled,
-          omniCustomPreset,
-          omniHint,
+          localGatewayEnabled,
+          localGatewayCustomPreset,
+          localGatewayHint,
           orCustomPreset,
           stored
         };
@@ -1303,15 +1307,13 @@ async function runTests() {
     const fbf = fbFlowRes.result.value;
     if (
       !fbf.initialDisabled ||
-      !fbf.nanoDisabled ||
-      !/Matches Default engine \(Chrome Nano\)/.test(fbf.nanoHint) ||
       !fbf.offlineDisabled ||
       !/Skipped because Fallback 1 stops/.test(fbf.offlineFb2Hint) ||
       !fbf.openaiEnabled ||
       fbf.fb1PresetVal !== 'gpt-4.1' ||
-      !fbf.omniEnabled ||
-      fbf.omniCustomPreset !== '__custom__' ||
-      !/OmniRoute \(custom-omni-route:free\)/.test(fbf.omniHint) ||
+      !fbf.localGatewayEnabled ||
+      fbf.localGatewayCustomPreset !== '__custom__' ||
+      !/FreeLLMAPI \(custom-localGateway-route:free\)/.test(fbf.localGatewayHint) ||
       fbf.orCustomPreset !== '__custom__' ||
       fbf.stored.fallback1Engine !== 'openai' ||
       fbf.stored.fallback1Model !== 'gpt-4.1' ||
@@ -2241,8 +2243,8 @@ async function runTests() {
         await pageClient.send('Emulation.setDeviceMetricsOverride', { width: 1280, height, deviceScaleFactor: 1, mobile: false });
         await sleep(250);
         const v = (await evalInIsolated(engineMenuVisibility("document.getElementById('promptcraft-root-host').shadowRoot", '#pc-engine-slot'), true)).result.value;
-        if (v.error || v.visible.length !== v.total || v.total !== 7 || !v.visible.includes('omniroute')) {
-          throw new Error(`In-page engine picker at ${height}px hides engines or missing omniroute: ${JSON.stringify(v)}`);
+        if (v.error || v.visible.length !== v.total || v.total !== 6 || !v.visible.includes('freellmapi')) {
+          throw new Error(`In-page engine picker at ${height}px hides engines or missing freellmapi: ${JSON.stringify(v)}`);
         }
       }
       await pageClient.send('Emulation.setDeviceMetricsOverride', { width: 1280, height: 900, deviceScaleFactor: 1, mobile: false });
@@ -2790,9 +2792,9 @@ async function runTests() {
         await __fixtureStorageSet({
           promptcraft_settings: {
             ...baseSettings,
-            preferredEngine: 'omniroute',
-            omnirouteEnabled: true,
-            omnirouteBaseUrl: '${fixtureUrl('127.0.0.1', '/v1')}',
+            preferredEngine: 'freellmapi',
+            freellmapiApiKey: 'fixture-only',
+            freellmapiBaseUrl: '${fixtureUrl('127.0.0.1', '/v1')}',
             preferredFramework: 'rtf',
             quickRepairEnabled: true,
             enableFloatingWidget: true
@@ -2933,9 +2935,9 @@ async function runTests() {
         await __fixtureStorageSet({
           promptcraft_settings: {
             ...baseSettings,
-            preferredEngine: 'omniroute',
-            omnirouteEnabled: true,
-            omnirouteBaseUrl: '${fixtureUrl('127.0.0.1', '/v1')}',
+            preferredEngine: 'freellmapi',
+            freellmapiApiKey: 'fixture-only',
+            freellmapiBaseUrl: '${fixtureUrl('127.0.0.1', '/v1')}',
             preferredFramework: 'rtf',
             quickRepairEnabled: true,
             enableFloatingWidget: true
@@ -3019,7 +3021,7 @@ async function runTests() {
 
         // 5. Mid-flight composer edit snapshot guard aborts Step 2 overwrite
         await __fixtureStorageSet({
-          promptcraft_settings: { ...baseSettings, preferredEngine: 'omniroute', omnirouteEnabled: true, omnirouteBaseUrl: '${fixtureUrl('127.0.0.1', '/v1')}', quickRepairEnabled: false, enableFloatingWidget: true }
+          promptcraft_settings: { ...baseSettings, preferredEngine: 'freellmapi', freellmapiApiKey: 'fixture-only', freellmapiBaseUrl: '${fixtureUrl('127.0.0.1', '/v1')}', quickRepairEnabled: false, enableFloatingWidget: true }
         });
         await wait(120);
         ta.value = '__SLOW_EDIT__ base prompt';
@@ -3033,7 +3035,7 @@ async function runTests() {
 
         // 6. > 8000 char refusal + Clear-composer auto-reset
         await __fixtureStorageSet({
-          promptcraft_settings: { ...baseSettings, preferredEngine: 'omniroute', omnirouteEnabled: true, omnirouteBaseUrl: '${fixtureUrl('127.0.0.1', '/v1')}', quickRepairEnabled: true, enableFloatingWidget: true }
+          promptcraft_settings: { ...baseSettings, preferredEngine: 'freellmapi', freellmapiApiKey: 'fixture-only', freellmapiBaseUrl: '${fixtureUrl('127.0.0.1', '/v1')}', quickRepairEnabled: true, enableFloatingWidget: true }
         });
         await wait(120);
         ta.value = 'a'.repeat(8001);
@@ -3391,10 +3393,10 @@ async function runTests() {
         if (!saved.result.value?.success) throw new Error('Could not set up the site fixture.');
       };
       await saveSiteSettings({
-        preferredEngine: 'nano',
-        omnirouteBaseUrl: fixtureUrl('127.0.0.1', '/v1'),
+        preferredEngine: 'anthropic', freellmapiApiKey: 'fixture-only',
+        freellmapiBaseUrl: fixtureUrl('127.0.0.1', '/v1'),
         allowCloudFallback: true,
-        fallback1Engine: 'omniroute',
+        fallback1Engine: 'freellmapi',
         quickRepairEnabled: false,
         enableFloatingWidget: true
       });
@@ -3456,7 +3458,7 @@ async function runTests() {
       }
       console.log('✓ Quick rewrite displayed the fallback destination and waited for a trusted click');
 
-      await saveSiteSettings({ preferredEngine: 'omniroute', quickRepairEnabled: true });
+      await saveSiteSettings({ preferredEngine: 'freellmapi', quickRepairEnabled: true });
       await otherClient.send('Runtime.evaluate', {
         expression: `(() => {
           const field = document.getElementById('prompt-textarea');
@@ -3571,7 +3573,7 @@ async function runTests() {
             samples.length !== 2 || !samples[0].checked || samples[1].checked) return null;
         document.getElementById('incoming-email').value = 'Can we meet Thursday?';
         document.getElementById('reply-notes').value = 'Ask for an agenda.';
-        document.getElementById('reply-engine').value = 'omniroute';
+        document.getElementById('reply-engine').value = 'freellmapi';
         document.getElementById('draft-reply').click();
         for (let i = 0; i < 30; i++) {
           const notice = document.querySelector('#reply-approval .pc-secret-notice:not([hidden])');

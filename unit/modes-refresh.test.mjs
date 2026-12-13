@@ -12,7 +12,7 @@ test('OpenRouter DeepSeek preset is explicit; no credential, provider or fallbac
   assert.ok(OPENROUTER_MODEL_PRESETS.some(m => m.id === paid && /may incur charges/i.test(m.name)));
   assert.ok(!OPENROUTER_FREE_MODELS.some(m => m.id === paid));
   assert.equal(DEFAULT_SETTINGS.openrouterApiKey, '');
-  assert.equal(DEFAULT_SETTINGS.preferredEngine, 'nano');
+  assert.equal(DEFAULT_SETTINGS.preferredEngine, 'freellmapi');
   assert.equal(DEFAULT_SETTINGS.allowCloudFallback, false);
   const existing = await migrateSettings({ schemaVersion: 6, preferredEngine: 'openrouter', openrouterModel: 'openrouter/free', openrouterApiKey: 'fixture-only', modeId: 'coding' }, new Set());
   assert.equal(existing.openrouterModel, 'openrouter/free');

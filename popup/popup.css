@@ -27,6 +27,14 @@ body {
   border-bottom: 1px solid var(--border-subtle);
 }
 
+.pc-replies-toggle {
+  flex-shrink: 0;
+  justify-content: space-between;
+  padding: var(--space-2) var(--space-4);
+  border-bottom: 1px solid var(--border-subtle);
+  background: var(--bg-surface);
+}
+
 .pc-brand {
   display: flex;
   align-items: center;

@@ -6,6 +6,7 @@
  */
 
 const PATTERNS = [
+  ['a FreeLLMAPI key', /\bfreellmapi-[A-Za-z0-9_-]{20,}/i],
   ['an AI provider API key (OpenAI, Anthropic, OpenRouter)', /\bsk-(?:ant-|proj-|or-v1-)?[A-Za-z0-9_-]{20,}/],
   ['an AWS access key', /\b(?:AKIA|ASIA)[0-9A-Z]{16}\b/],
   ['a GitHub token', /\b(?:gh[pousr]_[A-Za-z0-9]{36,}|github_pat_[A-Za-z0-9_]{40,})\b/],

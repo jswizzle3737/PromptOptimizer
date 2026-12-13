@@ -17,28 +17,26 @@ beforeEach(async () => {
   RETIRED_HASHES = new Set([await sha256Hex(RETIRED)]);
 });
 
-test('defaults ship with no credential and Chrome Nano selected', () => {
+test('defaults ship with no credential and FreeLLMAPI selected', () => {
   assert.equal(DEFAULT_SETTINGS.openrouterApiKey, '');
-  assert.equal(DEFAULT_SETTINGS.omnirouteApiKey, '');
-  assert.equal(DEFAULT_SETTINGS.omnirouteEnabled, false);
-  assert.equal(DEFAULT_SETTINGS.omnirouteBaseUrl, 'http://localhost:20128/v1');
-  assert.equal(DEFAULT_SETTINGS.omnirouteModel, 'auto');
+  assert.equal(DEFAULT_SETTINGS.freellmapiApiKey, '');
+  assert.equal(DEFAULT_SETTINGS.freellmapiBaseUrl, 'http://127.0.0.1:31415/v1');
+  assert.equal(DEFAULT_SETTINGS.freellmapiModel, 'auto');
   assert.equal(DEFAULT_SETTINGS.allowCloudFallback, false);
   assert.equal(DEFAULT_SETTINGS.fallback1Engine, '');
   assert.equal(DEFAULT_SETTINGS.fallback1Model, '');
   assert.equal(DEFAULT_SETTINGS.fallback2Engine, '');
   assert.equal(DEFAULT_SETTINGS.fallback2Model, '');
   assert.equal(DEFAULT_SETTINGS.quickRepairEnabled, true);
-  assert.equal(DEFAULT_SETTINGS.preferredEngine, 'nano');
+  assert.equal(DEFAULT_SETTINGS.preferredEngine, 'freellmapi');
   assert.equal(SCHEMA_VERSION, 6);
 });
 
 test('a fresh install resolves to the new defaults', async () => {
   const s = await migrateSettings(undefined, RETIRED_HASHES);
   assert.equal(s.openrouterApiKey, '');
-  assert.equal(s.preferredEngine, 'nano');
+  assert.equal(s.preferredEngine, 'freellmapi');
   assert.equal(s.allowCloudFallback, false);
-  assert.equal(s.omnirouteEnabled, false);
   assert.equal(s.quickRepairEnabled, true);
   assert.equal(s.fallback1Engine, '');
   assert.equal(s.fallback1Model, '');
@@ -58,7 +56,7 @@ test('the retired embedded key is blanked and the engine moves off OpenRouter', 
     RETIRED_HASHES
   );
   assert.equal(s.openrouterApiKey, '');
-  assert.equal(s.preferredEngine, 'nano');
+  assert.equal(s.preferredEngine, 'freellmapi');
 });
 
 test('a retired key under another engine is blanked but the engine is kept', async () => {
@@ -162,47 +160,43 @@ test('escapeHtml neutralises single quotes as well as the double-quote set', () 
 
 /* ----------------------------------------------------------- v4/v5 migrations */
 
-test('v3 to v6 migration normalizes omniroute, allowCloudFallback, and maxHistoryItems', async () => {
+test('v3 to v6 migration normalizes freellmapi, allowCloudFallback, and maxHistoryItems', async () => {
   const strict = await migrateSettings({
     schemaVersion: 3,
     allowCloudFallback: false,
-    omnirouteApiKey: 'or-local-key',
-    omnirouteBaseUrl: 'http://localhost:20128/',
+    freellmapiApiKey: 'or-local-key',
+    freellmapiBaseUrl: 'http://127.0.0.1:31415/',
     maxHistoryItems: 500
   }, RETIRED_HASHES);
   assert.equal(strict.schemaVersion, SCHEMA_VERSION);
   assert.equal(strict.allowCloudFallback, false);
-  assert.equal(strict.omnirouteEnabled, true, 'key enables omniroute automatically');
-  assert.equal(strict.omnirouteBaseUrl, 'http://localhost:20128/v1');
+  assert.equal(strict.freellmapiBaseUrl, 'http://127.0.0.1:31415/v1');
   assert.equal(strict.maxHistoryItems, MAX_HISTORY_MAX);
 
   const selected = await migrateSettings({
     schemaVersion: 3,
-    preferredEngine: 'omniroute',
-    omnirouteBaseUrl: 'ftp://invalid',
+    preferredEngine: 'freellmapi',
+    freellmapiBaseUrl: 'ftp://invalid',
     maxHistoryItems: 1
   }, RETIRED_HASHES);
-  assert.equal(selected.omnirouteEnabled, true, 'preferredEngine omniroute enables gateway');
-  assert.equal(selected.omnirouteBaseUrl, PROVIDER_DEFAULTS.omniroute.baseUrl);
+  assert.equal(selected.freellmapiBaseUrl, PROVIDER_DEFAULTS.freellmapi.baseUrl);
   assert.equal(selected.maxHistoryItems, MAX_HISTORY_MIN);
   assert.equal(selected.allowCloudFallback, false);
 });
 
-test('v4 to v6 migration normalizes ordered fallback slots without forcing omnirouteEnabled', async () => {
+test('v4 to v6 migration normalizes ordered fallback slots', async () => {
   const normalized = await migrateSettings({
     schemaVersion: 4,
     fallback1Engine: ' openai ',
     fallback1Model: ' gpt-4.1 ',
-    fallback2Engine: 'omniroute',
+    fallback2Engine: 'freellmapi',
     fallback2Model: 'auto/coding:free',
-    omnirouteEnabled: false
   }, RETIRED_HASHES);
   assert.equal(normalized.schemaVersion, SCHEMA_VERSION);
   assert.equal(normalized.fallback1Engine, 'openai');
   assert.equal(normalized.fallback1Model, 'gpt-4.1');
-  assert.equal(normalized.fallback2Engine, 'omniroute');
+  assert.equal(normalized.fallback2Engine, 'freellmapi');
   assert.equal(normalized.fallback2Model, 'auto/coding:free');
-  assert.equal(normalized.omnirouteEnabled, false, 'fallback omniroute slot must not force general auto-fallback on');
 
   const sanitized = await migrateSettings({
     schemaVersion: 4,
@@ -221,17 +215,17 @@ test('v4 to v6 migration normalizes ordered fallback slots without forcing omnir
     fallback1Engine: 'nano',
     fallback1Model: 'unused-nano-model'
   }, RETIRED_HASHES);
-  assert.equal(nanoSlot.fallback1Engine, 'nano');
+  assert.equal(nanoSlot.fallback1Engine, '');
   assert.equal(nanoSlot.fallback1Model, '');
 });
 
 test('normalizeBaseUrl strips slashes, adds /v1 only when path is empty, and rejects non-HTTP(S)', () => {
-  assert.equal(normalizeBaseUrl('http://localhost:20128'), 'http://localhost:20128/v1');
-  assert.equal(normalizeBaseUrl('http://localhost:20128/'), 'http://localhost:20128/v1');
+  assert.equal(normalizeBaseUrl('http://127.0.0.1:31415'), 'http://127.0.0.1:31415/v1');
+  assert.equal(normalizeBaseUrl('http://127.0.0.1:31415/'), 'http://127.0.0.1:31415/v1');
   assert.equal(normalizeBaseUrl('https://gw.example.com/custom///'), 'https://gw.example.com/custom');
   assert.equal(normalizeBaseUrl('https://gw.example.com/api/v2'), 'https://gw.example.com/api/v2');
   assert.equal(normalizeBaseUrl(''), '');
-  assert.equal(normalizeBaseUrl('ftp://localhost:20128'), '');
+  assert.equal(normalizeBaseUrl('ftp://127.0.0.1:31415'), '');
   assert.equal(normalizeBaseUrl('javascript:alert(1)'), '');
   assert.equal(normalizeBaseUrl('not-a-url'), '');
 });
@@ -306,4 +300,20 @@ test('December model audit removes obsolete presets without rewriting saved choi
   const chosen = { geminiModel: 'gemini-2.5-pro', anthropicModel: 'claude-haiku-4-5', openaiModel: 'o4-mini', fallback1Engine: 'anthropic', fallback1Model: 'claude-sonnet-4-5' };
   const saved = await migrateSettings({ schemaVersion: SCHEMA_VERSION, ...chosen }, RETIRED_HASHES);
   for (const key of Object.keys(chosen)) assert.equal(saved[key], chosen[key]);
+});
+
+test('retired engines reset without transferring credentials or enabling new fallback destinations', async () => {
+  for (const preferredEngine of ['nano', 'omniroute']) {
+    const result = await migrateSettings({
+      preferredEngine, omnirouteApiKey: 'old-token', omnirouteBaseUrl: 'https://example.org',
+      fallback1Engine: 'omniroute', fallback1Model: 'legacy', suggestedRepliesEnabled: false
+    });
+    assert.equal(result.preferredEngine, 'freellmapi');
+    assert.equal(result.freellmapiApiKey, '');
+    assert.equal(result.freellmapiBaseUrl, 'http://127.0.0.1:31415/v1');
+    assert.equal(result.fallback1Engine, '');
+    assert.equal(result.fallback1Model, '');
+    assert.equal(result.suggestedRepliesEnabled, false);
+    assert.ok(!JSON.stringify(result).includes('old-token'));
+  }
 });

@@ -1,10 +1,9 @@
 import {
   getSettings, OPENROUTER_FREE_MODELS, OPENROUTER_MODEL_PRESETS, PROVIDER_DEFAULTS,
-  PROVIDER_MODEL_PRESETS, clampMaxHistory, normalizeBaseUrl,
+  PROVIDER_MODEL_PRESETS, clampMaxHistory,
   getHistory, isFreeOpenRouterModel
 } from '../shared/storage.js';
-import { checkBuiltInPromptApiStatus, verifyProvider } from '../shared/optimizer-engine.js';
-import { NANO_SESSION_OPTIONS } from '../shared/nano.js';
+import { verifyProvider } from '../shared/optimizer-engine.js';
 import { engineOptions, DEFAULT_ENGINE, ENGINE_LABELS } from '../shared/engines.js';
 import { writeUserData } from '../shared/run-client.js';
 import { createAdvancedControls } from '../shared/pco-controls.js';
@@ -53,12 +52,11 @@ document.addEventListener('DOMContentLoaded', async () => {
     orModelInput: $('openrouter-model'),
     orApiKey: $('openrouter-api-key'),
     fetchModelsBtn: $('fetch-openrouter-free-models-btn'),
-    omniEnabled: $('omniroute-enabled'),
-    omniBaseUrl: $('omniroute-base-url'),
-    omniApiKey: $('omniroute-api-key'),
-    omniModelSlot: $('omniroute-model-slot'),
-    omniModelInput: $('omniroute-model'),
-    fetchOmniModelsBtn: $('fetch-omniroute-models-btn'),
+    localGatewayBaseUrl: $('freellmapi-base-url'),
+    localGatewayApiKey: $('freellmapi-api-key'),
+    localGatewayModelSlot: $('freellmapi-model-slot'),
+    localGatewayModelInput: $('freellmapi-model'),
+    fetchLocalModelsBtn: $('fetch-freellmapi-models-btn'),
     geminiApiKey: $('gemini-api-key'),
     geminiModelSlot: $('gemini-model-slot'),
     geminiModel: $('gemini-model'),
@@ -70,12 +68,6 @@ document.addEventListener('DOMContentLoaded', async () => {
     anthropicModel: $('anthropic-model'),
     saveBtn: $('save-btn'),
     toast: $('toast'),
-    nanoText: $('nano-status-text'),
-    nanoActions: $('nano-actions'),
-    nanoCheckBtn: $('nano-check-btn'),
-    nanoDownloadBtn: $('nano-download-btn'),
-    nanoHelp: $('nano-instructions'),
-    nanoBanner: $('nano-status-banner'),
     frameworksList: $('frameworks-list'),
     exportFrameworksBtn: $('export-frameworks-btn'),
     importFrameworksBtn: $('import-frameworks-btn'),
@@ -140,10 +132,9 @@ document.addEventListener('DOMContentLoaded', async () => {
       anthropicModel: el.anthropicModel,
       openrouterApiKey: el.orApiKey,
       openrouterModel: el.orModelInput,
-      omnirouteEnabled: el.omniEnabled,
-      omnirouteBaseUrl: el.omniBaseUrl,
-      omnirouteApiKey: el.omniApiKey,
-      omnirouteModel: el.omniModelInput,
+      freellmapiBaseUrl: el.localGatewayBaseUrl,
+      freellmapiApiKey: el.localGatewayApiKey,
+      freellmapiModel: el.localGatewayModelInput,
       customSystemPrompt: el.customPrompt,
       enableFloatingWidget: el.widgetToggle,
       quickRepairEnabled: el.quickRepairToggle,
@@ -207,7 +198,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     openai: el.openaiModel,
     anthropic: el.anthropicModel,
     openrouter: el.orModelInput,
-    omniroute: el.omniModelInput
+    freellmapi: el.localGatewayModelInput
   };
   const API_KEY_FIELDS = {
     gemini: el.geminiApiKey,
@@ -220,7 +211,7 @@ document.addEventListener('DOMContentLoaded', async () => {
   let orShowAll = false;
   let orFilterQuery = '';
   let orModels = OPENROUTER_MODEL_PRESETS.filter(m => m.id === settings.openrouterModel || m.id === 'openrouter/free');
-  let omniModels = PROVIDER_MODEL_PRESETS.omniroute.slice();
+  let localGatewayModels = PROVIDER_MODEL_PRESETS.freellmapi.slice();
 
   function refreshFallbackSlots() {
     fallback1.syncControls();
@@ -340,12 +331,12 @@ document.addEventListener('DOMContentLoaded', async () => {
       }
       return orShowAll ? OPENROUTER_MODEL_PRESETS : OPENROUTER_FREE_MODELS;
     }
-    if (eng === 'omniroute') return omniModels;
+    if (eng === 'freellmapi') return localGatewayModels;
     return PROVIDER_MODEL_PRESETS[eng] || [];
   }
 
   function buildFallbackPresetOptions(eng, models) {
-    const iconName = eng === 'omniroute' || eng === 'openrouter' ? 'branch' : 'cloud';
+    const iconName = eng === 'freellmapi' || eng === 'openrouter' ? 'branch' : 'cloud';
     const configuredDefault = providerDefaultModel(eng);
     return [
       {
@@ -398,7 +389,7 @@ document.addEventListener('DOMContentLoaded', async () => {
 
     function syncPresetFromInput() {
       const eng = engineSelectSlot.getValue();
-      if (!eng || eng === 'nano' || eng === 'offline') return;
+      if (!eng || eng === 'offline') return;
       const typed = modelInput.value.trim();
       if (!typed) {
         if (presetSelect.getValue() !== DEFAULT_FALLBACK_MODEL) {
@@ -413,7 +404,7 @@ document.addEventListener('DOMContentLoaded', async () => {
 
     function syncControls() {
       const eng = engineSelectSlot.getValue();
-      const hasModel = Boolean(eng && eng !== 'nano' && eng !== 'offline');
+      const hasModel = Boolean(eng && eng !== 'offline');
       const trigger = presetSelect.element.querySelector('.pc-select__trigger');
 
       if (!hasModel) {
@@ -425,7 +416,7 @@ document.addEventListener('DOMContentLoaded', async () => {
             value: DEFAULT_FALLBACK_MODEL,
             label: 'No model selection',
             desc: 'Not used for this option',
-            icon: eng === 'nano' ? 'cpu' : eng === 'offline' ? 'shield' : 'wand'
+            icon: eng === 'offline' ? 'shield' : 'wand'
           }
         ]);
         presetSelect.setValue(DEFAULT_FALLBACK_MODEL, { silent: true });
@@ -476,18 +467,12 @@ document.addEventListener('DOMContentLoaded', async () => {
         hintEl.textContent = 'Stops the fallback chain here and returns the offline template immediately.';
         continue;
       }
-      if (!allowCloud && eng !== 'nano') {
+      if (!allowCloud) {
         hintEl.textContent = 'Skipped while cloud fallback is off.';
         continue;
       }
       if (API_KEY_FIELDS[eng] && !API_KEY_FIELDS[eng].value.trim()) {
         hintEl.textContent = `No ${ENGINE_LABELS[eng] || eng} API key entered below yet — skipped until a key is saved.`;
-        continue;
-      }
-      if (eng === 'nano') {
-        hintEl.textContent = primary === 'nano'
-          ? 'Matches Default engine (Chrome Nano) and is skipped unless Default engine changes.'
-          : 'Runs on-device Chrome built-in Nano if it is available in this browser.';
         continue;
       }
 
@@ -497,15 +482,15 @@ document.addEventListener('DOMContentLoaded', async () => {
         hintEl.textContent = `Matches Default engine (${ENGINE_LABELS[eng] || eng} · ${effModel}) — enter a different Model ID override to retry another model on this provider.`;
         continue;
       }
-      if (idx === 2 && fb1Eng && fb1Eng !== 'nano' && fb1Eng !== 'offline') {
+      if (idx === 2 && fb1Eng && fb1Eng !== 'offline') {
         const effFb1Model = fb1Raw || providerDefaultModel(fb1Eng);
         if (eng === fb1Eng && effModel === effFb1Model) {
           hintEl.textContent = `Matches Fallback 1 (${ENGINE_LABELS[fb1Eng] || fb1Eng} · ${effFb1Model}) and will be skipped as a duplicate.`;
           continue;
         }
       }
-      if (eng === 'omniroute') {
-        hintEl.textContent = `Routes via OmniRoute (${effModel}) after you approve the destination.`;
+      if (eng === 'freellmapi') {
+        hintEl.textContent = `Routes via FreeLLMAPI (${effModel}) after you approve the destination.`;
         continue;
       }
       hintEl.textContent = `Runs ${ENGINE_LABELS[eng] || eng} (${effModel}) after you approve the destination.`;
@@ -573,11 +558,11 @@ document.addEventListener('DOMContentLoaded', async () => {
     };
   }
 
-  const omniPreset = createPresetBinding({
-    presets: PROVIDER_MODEL_PRESETS.omniroute,
-    input: el.omniModelInput,
-    slot: el.omniModelSlot,
-    label: 'OmniRoute preset',
+  const localGatewayPreset = createPresetBinding({
+    presets: PROVIDER_MODEL_PRESETS.freellmapi,
+    input: el.localGatewayModelInput,
+    slot: el.localGatewayModelSlot,
+    label: 'FreeLLMAPI preset',
     iconName: 'branch'
   });
 
@@ -702,51 +687,35 @@ document.addEventListener('DOMContentLoaded', async () => {
 
   el.fetchModelsBtn.addEventListener('click', fetchOpenRouterCatalog);
 
-  /* --------------------------------------------------- OmniRoute helpers */
-  async function ensureOriginPermission(rawUrl) {
-    const normalized = normalizeBaseUrl(rawUrl);
-    if (!normalized) {
-      throw new Error('Enter a valid http:// or https:// OmniRoute Base URL.');
-    }
-    const originPattern = `${new URL(normalized).origin}/*`;
-    if (chrome.permissions?.request) {
-      const granted = await chrome.permissions.request({ origins: [originPattern] });
-      if (!granted) {
-        throw new Error(`Permission for ${new URL(normalized).origin} was denied.`);
-      }
-    }
-    return normalized;
-  }
+  /* --------------------------------------------------- FreeLLMAPI helpers */
 
-  el.fetchOmniModelsBtn.addEventListener('click', async () => {
-    const btn = el.fetchOmniModelsBtn;
+  el.fetchLocalModelsBtn.addEventListener('click', async () => {
+    const btn = el.fetchLocalModelsBtn;
     try {
-      const baseUrl = await ensureOriginPermission(el.omniBaseUrl.value);
-      el.omniBaseUrl.value = baseUrl;
+      const baseUrl = PROVIDER_DEFAULTS.freellmapi.baseUrl;
+      el.localGatewayBaseUrl.value = baseUrl;
       btn.disabled = true;
       btn.innerHTML = `<span class="pc-spinner"></span> Fetching…`;
 
-      const key = el.omniApiKey.value.trim();
-      const headers = key ? { Authorization: `Bearer ${key}` } : {};
-      const res = await fetch(`${baseUrl}/models`, { headers, signal: AbortSignal.timeout(12000) });
+      const key = el.localGatewayApiKey.value.trim();
+      if (!key) throw new Error('Enter your FreeLLMAPI key first.');
+      const headers = { Authorization: `Bearer ${key}` };
+      const res = await fetch(`${baseUrl}/models`, { headers, redirect: 'error', signal: AbortSignal.timeout(12000) });
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const data = await res.json();
-      const seen = new Set(PROVIDER_MODEL_PRESETS.omniroute.map(m => m.id));
+      const seen = new Set(PROVIDER_MODEL_PRESETS.freellmapi.map(m => m.id));
       const discovered = (data.data || [])
         .map(m => ({ id: String(m.id || '').trim(), name: String(m.name || m.id || '').trim() }))
         .filter(m => m.id && !seen.has(m.id));
 
       if (!discovered.length) {
-        omniModels = PROVIDER_MODEL_PRESETS.omniroute.slice();
-        omniPreset.setModels(omniModels);
-        toast('Gateway answered; using default auto routes', 'neutral');
+        localGatewayModels = PROVIDER_MODEL_PRESETS.freellmapi.slice();
+        localGatewayPreset.setModels(localGatewayModels);
+        toast('No additional models found. Enter a model ID manually.', 'neutral');
       } else {
-        omniModels = [...PROVIDER_MODEL_PRESETS.omniroute, ...discovered];
-        omniPreset.setModels(omniModels);
-        toast(`Loaded ${discovered.length} OmniRoute route${discovered.length === 1 ? '' : 's'}`);
-      }
-      if (!el.omniEnabled.checked) {
-        el.omniEnabled.checked = true;
+        localGatewayModels = [...PROVIDER_MODEL_PRESETS.freellmapi, ...discovered];
+        localGatewayPreset.setModels(localGatewayModels);
+        toast(`Loaded ${discovered.length} FreeLLMAPI model${discovered.length === 1 ? '' : 's'}`);
       }
       refreshFallbackSlots();
       syncDirtyState();
@@ -754,7 +723,7 @@ document.addEventListener('DOMContentLoaded', async () => {
       toast(`Fetch failed: ${err.message}`, 'danger');
     } finally {
       btn.disabled = false;
-      btn.innerHTML = `${icon('refresh', { size: 12 })} Fetch live routes`;
+      btn.innerHTML = `${icon('refresh', { size: 12 })} Fetch models`;
     }
   });
 
@@ -773,10 +742,9 @@ document.addEventListener('DOMContentLoaded', async () => {
   el.anthropicApiKey.value = settings.anthropicApiKey || '';
   el.orApiKey.value = settings.openrouterApiKey || '';
 
-  el.omniEnabled.checked = Boolean(settings.omnirouteEnabled);
-  el.omniBaseUrl.placeholder = PROVIDER_DEFAULTS.omniroute.baseUrl;
-  el.omniBaseUrl.value = settings.omnirouteBaseUrl || PROVIDER_DEFAULTS.omniroute.baseUrl;
-  el.omniApiKey.value = settings.omnirouteApiKey || '';
+  el.localGatewayBaseUrl.placeholder = PROVIDER_DEFAULTS.freellmapi.baseUrl;
+  el.localGatewayBaseUrl.value = settings.freellmapiBaseUrl || PROVIDER_DEFAULTS.freellmapi.baseUrl;
+  el.localGatewayApiKey.value = settings.freellmapiApiKey || '';
 
   el.customPrompt.value = settings.customSystemPrompt || '';
   el.widgetToggle.checked = settings.enableFloatingWidget !== false;
@@ -786,7 +754,7 @@ document.addEventListener('DOMContentLoaded', async () => {
   geminiPreset.syncFromInput();
   openaiPreset.syncFromInput();
   anthropicPreset.syncFromInput();
-  omniPreset.syncFromInput();
+  localGatewayPreset.syncFromInput();
   refreshOpenRouterOptions();
 
   el.fallback1Model.value = settings.fallback1Model || '';
@@ -806,7 +774,7 @@ document.addEventListener('DOMContentLoaded', async () => {
 
   const fallbackSensitiveInputs = [
     el.orApiKey, el.orModelInput,
-    el.omniBaseUrl, el.omniApiKey, el.omniModelInput,
+    el.localGatewayBaseUrl, el.localGatewayApiKey, el.localGatewayModelInput,
     el.geminiApiKey, el.geminiModel,
     el.openaiApiKey, el.openaiModel,
     el.anthropicApiKey, el.anthropicModel
@@ -818,7 +786,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     el.customPrompt, el.maxHistory
   ];
   watchedTextInputs.forEach(input => input.addEventListener('input', syncDirtyState));
-  [el.allowCloudFallback, el.omniEnabled, el.widgetToggle, el.quickRepairToggle].forEach(cb => {
+  [el.allowCloudFallback, el.widgetToggle, el.quickRepairToggle].forEach(cb => {
     cb.addEventListener('change', () => {
       updateFallbackHints();
       syncDirtyState();
@@ -1488,134 +1456,6 @@ document.addEventListener('DOMContentLoaded', async () => {
 
   await Promise.all([refreshLibrary(), refreshHistory()]);
 
-  /* ------------------------------------------------------- Nano status */
-  function setNanoTone(tone) {
-    el.nanoBanner.classList.remove('pc-callout--accent', 'pc-callout--warning', 'pc-callout--success', 'pc-callout--danger');
-    if (tone) el.nanoBanner.classList.add(`pc-callout--${tone}`);
-  }
-
-  function initNanoBanner() {
-    if (typeof globalThis.LanguageModel === 'undefined') {
-      setNanoTone('warning');
-      el.nanoText.textContent = 'Unavailable (not exposed in this browser). Enable the Chrome flags below if using Chrome, or configure another engine above.';
-      el.nanoActions.hidden = false;
-      el.nanoDownloadBtn.hidden = true;
-      el.nanoHelp.hidden = false;
-      return;
-    }
-    setNanoTone('accent');
-    el.nanoText.textContent = 'Built-in Prompt API detected in this browser. Click Check status to verify model availability or start a download.';
-    el.nanoActions.hidden = false;
-    el.nanoDownloadBtn.hidden = true;
-    el.nanoHelp.hidden = true;
-  }
-
-  async function refreshNanoStatus() {
-    el.nanoCheckBtn.disabled = true;
-    el.nanoCheckBtn.innerHTML = `<span class="pc-spinner"></span><span>Checking…</span>`;
-    try {
-      const nano = await checkBuiltInPromptApiStatus();
-      if (nano.available) {
-        setNanoTone('success');
-        el.nanoText.textContent = 'Ready — on-device Gemini Nano is available in this browser.';
-        el.nanoActions.hidden = false;
-        el.nanoDownloadBtn.hidden = true;
-        el.nanoHelp.hidden = true;
-      } else if (nano.status === 'downloadable') {
-        setNanoTone('warning');
-        el.nanoText.textContent = 'The on-device model is ready to download. Start the download below, or check the flags if it fails.';
-        el.nanoActions.hidden = false;
-        el.nanoDownloadBtn.hidden = false;
-        el.nanoHelp.hidden = false;
-      } else if (nano.status === 'downloading') {
-        setNanoTone('warning');
-        el.nanoText.textContent = 'The on-device model is currently downloading. Check chrome://components, then check status again.';
-        el.nanoActions.hidden = false;
-        el.nanoDownloadBtn.hidden = true;
-        el.nanoHelp.hidden = false;
-      } else if (nano.status === 'error') {
-        setNanoTone('warning');
-        const detail = String(nano.error || '').trim();
-        if (/feature flag|gating model execution/i.test(detail)) {
-          el.nanoText.textContent =
-            `Disabled by browser flag (${detail}). Enable both flags below in Chrome and relaunch, or choose OmniRoute / an API key above.`;
-        } else {
-          el.nanoText.textContent = detail
-            ? `Unavailable (${detail}). Enable the flags below or choose another engine.`
-            : 'Unavailable (error probing the Prompt API). Enable the flags below or choose another engine.';
-        }
-        el.nanoActions.hidden = false;
-        el.nanoDownloadBtn.hidden = true;
-        el.nanoHelp.hidden = false;
-      } else {
-        setNanoTone('warning');
-        const reason = nano.status === 'unsupported' ? 'not exposed in this browser' : (nano.status || 'not detected');
-        el.nanoText.textContent = `Unavailable (${reason}). Enable the flags below to use it, or choose another engine.`;
-        el.nanoActions.hidden = false;
-        el.nanoDownloadBtn.hidden = true;
-        el.nanoHelp.hidden = false;
-      }
-    } catch (err) {
-      setNanoTone('warning');
-      el.nanoActions.hidden = false;
-      el.nanoDownloadBtn.hidden = true;
-      el.nanoText.textContent = `Could not probe the Prompt API: ${err.message}`;
-      el.nanoHelp.hidden = false;
-    } finally {
-      el.nanoCheckBtn.disabled = false;
-      el.nanoCheckBtn.innerHTML = `${icon('refresh', { size: 13 })}<span>Check status</span>`;
-    }
-  }
-  initNanoBanner();
-
-  el.nanoCheckBtn.addEventListener('click', refreshNanoStatus);
-
-  el.nanoDownloadBtn.addEventListener('click', async () => {
-    const LM = globalThis.LanguageModel;
-    if (!LM || typeof LM.create !== 'function') {
-      toast('Built-in Prompt API is unavailable in this browser', 'danger');
-      return;
-    }
-    el.nanoDownloadBtn.disabled = true;
-    el.nanoCheckBtn.disabled = true;
-    el.nanoDownloadBtn.innerHTML = `<span class="pc-spinner"></span><span>Starting download…</span>`;
-    try {
-      const session = await LM.create({
-        ...NANO_SESSION_OPTIONS,
-        monitor(m) {
-          m.addEventListener('downloadprogress', ev => {
-            const loaded = Number(ev?.loaded ?? 0);
-            const total = Number(ev?.total ?? 0);
-            const pct = total > 0 ? Math.round((loaded / total) * 100) : Math.round(loaded * 100);
-            const clamped = Math.max(0, Math.min(100, pct));
-            el.nanoText.textContent = `Downloading on-device Gemini Nano (${clamped}%)…`;
-          });
-        }
-      });
-      try { session?.destroy?.(); } catch {}
-      await refreshNanoStatus();
-      toast('On-device Gemini Nano is ready');
-    } catch (err) {
-      const msg = err?.message || String(err);
-      const isFlagDisabled = /feature flag|gating model execution/i.test(msg);
-      toast(
-        isFlagDisabled ? 'Browser model execution flag is disabled — see instructions' : `Download failed: ${msg}`,
-        'danger'
-      );
-      setNanoTone('warning');
-      el.nanoActions.hidden = false;
-      el.nanoDownloadBtn.hidden = true;
-      el.nanoText.textContent = isFlagDisabled
-        ? `Disabled by browser flag (${msg}). Enable both flags below and relaunch Chrome, or use another engine.`
-        : `Download failed: ${msg}`;
-      el.nanoHelp.hidden = false;
-    } finally {
-      el.nanoDownloadBtn.disabled = false;
-      el.nanoCheckBtn.disabled = false;
-      el.nanoDownloadBtn.innerHTML = `${icon('cpu', { size: 13 })}<span>Download on-device model</span>`;
-    }
-  });
-
   /* --------------------------------------------------------- Navigation */
   const navItems = Array.from(document.querySelectorAll('.pc-nav__item'));
   const sections = navItems
@@ -1652,15 +1492,8 @@ document.addEventListener('DOMContentLoaded', async () => {
     el.saveBtn.disabled = true;
     el.saveBtn.innerHTML = '<span class="pc-spinner"></span><span>Saving…</span>';
     try {
-      const gatewayChanged = ['preferredEngine', 'fallback1Engine', 'fallback2Engine', 'omnirouteEnabled', 'omnirouteBaseUrl']
-        .some(key => key in patch);
-      const gatewaySelected = [submitted.preferredEngine, submitted.fallback1Engine, submitted.fallback2Engine].includes('omniroute');
-      if (gatewayChanged && (gatewaySelected || submitted.omnirouteEnabled || (patch.omnirouteBaseUrl && patch.omnirouteBaseUrl !== PROVIDER_DEFAULTS.omniroute.baseUrl))) {
-        const normalized = await ensureOriginPermission(submitted.omnirouteBaseUrl || PROVIDER_DEFAULTS.omniroute.baseUrl);
-        if ('omnirouteBaseUrl' in patch) patch.omnirouteBaseUrl = normalized;
-      }
       if ('maxHistoryItems' in patch) patch.maxHistoryItems = clampMaxHistory(patch.maxHistoryItems, 20);
-      for (const engine of ['gemini', 'openai', 'anthropic', 'openrouter', 'omniroute']) {
+      for (const engine of ['gemini', 'openai', 'anthropic', 'openrouter', 'freellmapi']) {
         const field = engine + 'Model';
         if (patch[field] === '') patch[field] = PROVIDER_DEFAULTS[engine].model;
       }
@@ -1677,7 +1510,7 @@ document.addEventListener('DOMContentLoaded', async () => {
       geminiPreset.syncFromInput();
       openaiPreset.syncFromInput();
       anthropicPreset.syncFromInput();
-      omniPreset.syncFromInput();
+      localGatewayPreset.syncFromInput();
       refreshOpenRouterOptions();
       refreshFallbackSlots();
       syncDirtyState();
@@ -1706,47 +1539,29 @@ document.addEventListener('DOMContentLoaded', async () => {
     openai: 'openai-api-key',
     anthropic: 'anthropic-api-key',
     openrouter: 'openrouter-api-key',
-    omniroute: 'omniroute-api-key'
+    freellmapi: 'freellmapi-api-key'
   };
   const PROVIDER_NAMES = {
     gemini: 'Gemini',
     openai: 'OpenAI',
     anthropic: 'Anthropic',
     openrouter: 'OpenRouter',
-    omniroute: 'OmniRoute'
+    freellmapi: 'FreeLLMAPI'
   };
 
   document.querySelectorAll('[data-api]').forEach(btn => {
     btn.addEventListener('click', async () => {
       const provider = btn.dataset.api;
       try {
-        if (provider === 'omniroute') {
-          const baseUrl = await ensureOriginPermission(el.omniBaseUrl.value);
-          el.omniBaseUrl.value = baseUrl;
-          const apiKey = $(KEY_FIELDS.omniroute).value.trim();
-          btn.disabled = true;
-          btn.innerHTML = `<span class="pc-spinner"></span>`;
-          await verifyProvider('omniroute', {
-            apiKey,
-            baseUrl,
-            model: MODEL_FIELDS.omniroute.value.trim()
-          });
-          if (!el.omniEnabled.checked) {
-            el.omniEnabled.checked = true;
-            syncDirtyState();
-          }
-          toast('OmniRoute connection verified');
-        } else {
-          const apiKey = $(KEY_FIELDS[provider]).value.trim();
-          if (!apiKey) throw new Error(`Enter a ${PROVIDER_NAMES[provider]} key first`);
-          btn.disabled = true;
-          btn.innerHTML = `<span class="pc-spinner"></span>`;
-          const model = MODEL_FIELDS[provider].value.trim() || PROVIDER_DEFAULTS[provider].model;
-          if (provider === 'openrouter' && !isFreeOpenRouterModel(model) &&
-              !confirm('This OpenRouter connection test may incur charges. Send the test request?')) return;
-          await verifyProvider(provider, { apiKey, model });
-          toast(`${PROVIDER_NAMES[provider]} connection verified`);
-        }
+        const apiKey = $(KEY_FIELDS[provider]).value.trim();
+        if (!apiKey) throw new Error(`Enter a ${PROVIDER_NAMES[provider]} key first`);
+        btn.disabled = true;
+        btn.innerHTML = `<span class="pc-spinner"></span>`;
+        const model = MODEL_FIELDS[provider].value.trim() || PROVIDER_DEFAULTS[provider].model;
+        if (provider === 'openrouter' && !isFreeOpenRouterModel(model) &&
+            !confirm('This OpenRouter connection test may incur charges. Send the test request?')) return;
+        await verifyProvider(provider, { apiKey, model });
+        toast(`${PROVIDER_NAMES[provider]} connection verified`);
       } catch (err) {
         toast(err.message, 'danger');
       } finally {

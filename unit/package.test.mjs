@@ -8,11 +8,11 @@ const exists = p => existsSync(new URL(`../${p}`, import.meta.url));
 
 /* ship-files.json decides what reaches users (package.mjs) and what the
    browser test loads (test_extension.js). A folder missing from it once
-   made the offscreen Nano host fail only in the packaged build. */
-test('every file the manifest or the Nano bridge needs is in the ship list', () => {
+   made the offscreen email style host fail only in the packaged build. */
+test('every file the manifest or the email style bridge needs is in the ship list', () => {
   const { files } = JSON.parse(read('ship-files.json'));
   const manifest = JSON.parse(read('manifest.json'));
-  const bridge = read('background/nano-bridge.js');
+  const bridge = read('background/email-style-bridge.js');
   const offscreenUrl = bridge.match(/OFFSCREEN_URL = '([^']+)'/)[1];
   const needed = [
     manifest.background.service_worker,
@@ -32,11 +32,11 @@ test('every file the manifest or the Nano bridge needs is in the ship list', () 
   }
 });
 
-test('minimum Chrome version covers trusted local storage and the Nano bridge', () => {
+test('minimum Chrome version covers trusted local storage and the email style bridge', () => {
   const manifest = JSON.parse(read('manifest.json'));
   assert.equal(manifest.minimum_chrome_version, '140');
   assert.match(read('background/service-worker.js'), /accessLevel: 'TRUSTED_CONTEXTS'/);
-  assert.match(read('background/nano-bridge.js'), /chrome\.runtime\.getContexts/);
+  assert.match(read('background/email-style-bridge.js'), /chrome\.runtime\.getContexts/);
 });
 
 test('CI preserves validated artifact identity without a publication path', () => {

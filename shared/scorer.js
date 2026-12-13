@@ -1,19 +1,12 @@
 /**
  * Prompt quality scoring.
  *
- * Two layers, both on-device:
- *
- * 1. A deterministic rule-based rubric (this file, `scorePrompt`). It checks
+ * A deterministic rule-based rubric (this file, `scorePrompt`). It checks
  *    the rewrite for concrete, checkable traits — expert role, output format,
  *    step-by-step structure, constraints, verification, success criteria — and
  *    returns 0-100. Deterministic means it is unit-testable as an output
  *    contract: every default framework's offline template must score 100
  *    against its own targeted traits (see unit/scorer.test.mjs).
- *
- * 2. An optional Gemini Nano judge (`judgeWithNano`) that rates the rewrite
- *    like a reader would. Used only when the Nano engine produced the result
- *    and the rule score is uncertain (< 80), so a good rewrite never pays the
- *    extra latency. Any failure degrades silently to rules-only.
  *
  * Scoring is framework-aware: `contractTraitIds` narrows the rubric to the
  * traits a framework actually targets (from FRAMEWORK_TECHNIQUES), so Concise
@@ -22,11 +15,6 @@
  */
 
 import { FRAMEWORK_TECHNIQUES } from './target-profiles.js';
-
-const JUDGE_SESSION_OPTIONS = {
-  expectedInputs: [{ type: 'text', languages: ['en'] }],
-  expectedOutputs: [{ type: 'text', languages: ['en'] }]
-};
 
 /* ------------------------------------------------------------------ */
 /* Rubric                                                              */
@@ -116,85 +104,6 @@ export function scorePrompt(text, { traitIds = null } = {}) {
 
   const earned = hit.reduce((sum, t) => sum + t.weight, 0);
   return { score: Math.round((earned / totalWeight) * 100), hit, missed };
-}
-
-/* ------------------------------------------------------------------ */
-/* Nano judge (optional refinement)                                    */
-/* ------------------------------------------------------------------ */
-
-const JUDGE_SYSTEM_PROMPT =
-  'You are a strict prompt-quality reviewer. You will be shown a raw draft and an ' +
-  'improved rewrite of it. Rate ONLY the rewrite: how well it specifies the role, ' +
-  'context, constraints, structure and success criteria a strong answer needs. ' +
-  'Reply with a single JSON object and nothing else: {"score": <0-100>, "note": "<one sentence>"}';
-
-/** Skip the model judge when the rule check is already confident. */
-export const NANO_JUDGE_RULE_THRESHOLD = 80;
-
-let nanoJudgeBackend = null;
-export function setNanoJudgeBackend(backend) { nanoJudgeBackend = backend; }
-
-function parseJudgeScore(reply) {
-  const m = String(reply ?? '').match(/"score"\s*:\s*(\d{1,3})/);
-  if (!m) return null;
-  const score = Math.max(0, Math.min(100, parseInt(m[1], 10)));
-  return Number.isNaN(score) ? null : { score };
-}
-
-/**
- * Judge a rewrite with Chrome's built-in model. Never throws: any failure
- * (unsupported, busy, unparseable reply) resolves to null and the caller
- * falls back to the rule score.
- */
-export async function judgeWithNano(rawPrompt, optimized, timeoutMs = 15000) {
-  let session;
-  const userMessage =
-    `Raw draft:\n<raw_prompt>\n${String(rawPrompt ?? '').slice(0, 4000)}\n</raw_prompt>\n\n` +
-    `Rewrite to judge:\n<rewrite>\n${String(optimized ?? '').slice(0, 6000)}\n</rewrite>`;
-  try {
-    const LanguageModel = globalThis.LanguageModel;
-    if (!LanguageModel) {
-      if (!nanoJudgeBackend) return null;
-      const status = await nanoJudgeBackend.status().catch(() => null);
-      if (!status?.available) return null;
-      const out = await nanoJudgeBackend.prompt({
-        systemPrompt: JUDGE_SYSTEM_PROMPT,
-        userMessage,
-        timeoutMs,
-        signal: AbortSignal.timeout(timeoutMs)
-      });
-      return parseJudgeScore(out?.text);
-    }
-
-    let availability;
-    try {
-      availability = await LanguageModel.availability(JUDGE_SESSION_OPTIONS);
-    } catch (err) {
-      if (err?.name !== 'TypeError') return null;
-      try {
-        availability = await LanguageModel.availability();
-      } catch {
-        return null;
-      }
-    }
-    if (availability !== 'available') return null;
-
-    session = await LanguageModel.create({
-      initialPrompts: [{ role: 'system', content: JUDGE_SYSTEM_PROMPT }],
-      ...JUDGE_SESSION_OPTIONS
-    });
-
-    const reply = await session.prompt(
-      userMessage,
-      { signal: AbortSignal.timeout(timeoutMs) }
-    );
-
-    return parseJudgeScore(reply);
-  } catch {
-    return null;
-  } finally {
-    try { session?.destroy?.(); } catch { /* already gone */ }
-  }
 }
 
 /* ------------------------------------------------------------------ */

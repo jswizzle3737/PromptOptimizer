@@ -3,15 +3,15 @@ import assert from 'node:assert/strict';
 import { installChromeStub, stubFetch, jsonResponse } from './helpers.mjs';
 import {
   optimizePrompt, refinePrompt, clarifyPrompt, withAnswers, joinContinuation, parseQuestions,
-  buildUserMessage, CancelledError, DEFAULT_CLARIFY_QUESTIONS, setNanoBackend
+  buildUserMessage, CancelledError, DEFAULT_CLARIFY_QUESTIONS
 } from '../shared/optimizer-engine.js';
 
 const RAW = 'make me a website';
 const settings = (extra = {}) => ({ promptcraft_settings: { schemaVersion: 6, variantCount: 1, ...extra } });
 
 const originalFetch = globalThis.fetch;
-beforeEach(() => { delete globalThis.LanguageModel; setNanoBackend(null); });
-afterEach(() => { globalThis.fetch = originalFetch; delete globalThis.LanguageModel; setNanoBackend(null); });
+beforeEach(() => { delete globalThis.LanguageModel; });
+afterEach(() => { globalThis.fetch = originalFetch; delete globalThis.LanguageModel; });
 
 /** An SSE response that delivers `events` (objects or raw strings) in chunks. */
 function sseResponse(events) {
@@ -243,7 +243,7 @@ test('clarify parses up to three questions and strips numbering', async () => {
 });
 
 test('clarify falls back to default questions, marked degraded, when no engine answers', async () => {
-  installChromeStub(settings({ preferredEngine: 'nano' }));
+  installChromeStub(settings({ preferredEngine: 'openai' }));
   const r = await clarifyPrompt(RAW);
   assert.deepEqual(r.questions, DEFAULT_CLARIFY_QUESTIONS);
   assert.equal(r.degraded, true);
@@ -264,28 +264,6 @@ test('withAnswers folds only answered questions into the draft', () => {
   );
   assert.equal(withAnswers('make a site', []), 'make a site');
   assert.deepEqual(parseQuestions(''), []);
-});
-
-/* ------------------------------------------------------------- nano bridge */
-
-test('without a local LanguageModel, Nano runs through the registered backend and streams', async () => {
-  installChromeStub(settings({ preferredEngine: 'nano' }));
-  const seen = [];
-  setNanoBackend({
-    status: async () => ({ available: true, status: 'available' }),
-    prompt: async ({ systemPrompt, userMessage, onToken }) => {
-      seen.push({ systemPrompt, userMessage });
-      onToken?.('Nano ');
-      onToken?.('rewrite');
-      return { text: 'Nano rewrite', truncated: false };
-    }
-  });
-  const tokens = [];
-  const r = await optimizePrompt(RAW, { onToken: t => tokens.push(t), scoreRetry: false, nanoJudge: false });
-  assert.equal(r.engine, 'nano');
-  assert.equal(r.optimized, 'Nano rewrite');
-  assert.equal(tokens.join(''), 'Nano rewrite');
-  assert.match(seen[0].userMessage, /<raw_prompt>\nmake me a website\n<\/raw_prompt>/);
 });
 
 /* ---------------------------------------------------------- custom refine */
@@ -339,8 +317,8 @@ test('SSE reader cancels and releases its lock when a stream error event aborts 
   assert.equal(released, true);
 });
 
-test('omniroute streams SSE chunks cleanly', async () => {
-  installChromeStub(settings({ preferredEngine: 'omniroute', omnirouteBaseUrl: 'http://localhost:20128/v1' }));
+test('freellmapi streams SSE chunks cleanly', async () => {
+  installChromeStub(settings({ preferredEngine: 'freellmapi', freellmapiApiKey: 'K', freellmapiBaseUrl: 'http://127.0.0.1:31415/v1' }));
   const calls = stubFetch(() => sseResponse([
     { choices: [{ delta: { content: 'Route ' } }] },
     { choices: [{ delta: { content: 'streamed' } }] },
@@ -348,8 +326,8 @@ test('omniroute streams SSE chunks cleanly', async () => {
   ]));
   const tokens = [];
   const r = await optimizePrompt(RAW, { onToken: t => tokens.push(t) });
-  assert.equal(calls[0].url, 'http://localhost:20128/v1/chat/completions');
-  assert.equal(r.engine, 'omniroute');
+  assert.equal(calls[0].url, 'http://127.0.0.1:31415/v1/chat/completions');
+  assert.equal(r.engine, 'freellmapi');
   assert.equal(r.optimized, 'Route streamed');
   assert.deepEqual(tokens, ['Route ', 'streamed']);
 });

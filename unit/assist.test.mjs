@@ -10,6 +10,7 @@ import { getTargetProfile } from '../shared/target-profiles.js';
 /* ------------------------------------------------------------- secrets */
 
 test('detectSecrets recognises common credential shapes', () => {
+  assert.deepEqual(detectSecrets('freellmapi-' + 'a'.repeat(48)), ['a FreeLLMAPI key']);
   const samples = {
     'an AI provider API key (OpenAI, Anthropic, OpenRouter)': 'use sk-ant-api03-abcdefghijklmnopqrstuvwxyz012345 here',
     'an AWS access key': 'AKIAIOSFODNN7EXAMPLE',
