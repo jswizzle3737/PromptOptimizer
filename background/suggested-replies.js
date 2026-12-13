@@ -74,7 +74,7 @@ export function createSuggestedRepliesWorker({ requireStorageIsolation, getSetti
     if (!allowedReplySender(port.sender, api.runtime.id)) {
       port.disconnect(); return;
     }
-    let provider, approvedExample;
+    let provider, approvedExample, approvedKey;
     let closed = false, preparing = false, prepared = false, consent = false, model = '', controller = null;
     const close = () => {
       if (closed) return;
@@ -106,6 +106,7 @@ export function createSuggestedRepliesWorker({ requireStorageIsolation, getSetti
           model = candidate; prepared = true;
           provider = config.provider;
           approvedExample = example;
+          approvedKey = key;
           post({ type: 'ready', model, provider, hasExample:Boolean(example) });
         } catch { post({ type: 'unavailable', code: 'STORAGE_BLOCKED' }); }
         finally { preparing = false; }
@@ -137,16 +138,27 @@ export function createSuggestedRepliesWorker({ requireStorageIsolation, getSetti
       try {
         await protect();
         if (!(await stillCurrent())) return;
-        const settings = await getSettings();
-        const config = replyConfig(settings, port.sender.url);
-        const { key, example } = config;
-        if (!key || !config.enabled || config.model !== model || config.provider !== provider || example !== approvedExample) {
+        const matchesApproval = config => config.enabled && config.key && config.key === approvedKey &&
+          config.model === model && config.provider === provider && config.example === approvedExample;
+        const initial = await getSettings();
+        if (!matchesApproval(replyConfig(initial, port.sender.url))) {
           finish('SETTINGS_CHANGED'); return;
         }
-        if (containsConfiguredCredential(turns.map(t => t.text).join('\n'),settings)) { finish('UNSAFE_OR_EMPTY'); return; }
+        if (containsConfiguredCredential(turns.map(t => t.text).join('\n'),initial)) { finish('UNSAFE_OR_EMPTY'); return; }
         const wait = await reserve();
         if (wait) { finish('RATE_LIMIT',{retryMs:wait}); return; }
         if (!(await stillCurrent())) return;
+        // Settings can change during the asynchronous cooldown or tab lookup,
+        // before the storage-change notification has invalidated this port.
+        const settings = await getSettings();
+        if (closed) return;
+        if (signal.aborted) { finish('CANCELLED'); return; }
+        const config = replyConfig(settings, port.sender.url);
+        if (!matchesApproval(config)) { finish('SETTINGS_CHANGED'); return; }
+        const { key, example } = config;
+        if ([model, example, turns.map(t => t.text).join('\n')].some(text => containsConfiguredCredential(text,settings))) {
+          finish('UNSAFE_OR_EMPTY'); return;
+        }
         const words = {Short:8, Medium:16, Detailed:24}[settings.replyLength] || 16;
         const tone = settings.replyTone || 'Friendly';
         const style = ' Tone: ' + tone + '. Aim for ' + words + ' words per reply.' +
