@@ -21,7 +21,7 @@ Start from the latest assistant answer. Identify what it actually delivered, wha
 - verify: what a senior engineer or domain expert would check. Pick one plausible failure or unsupported claim and ask for a concrete test, counterexample or source. Include the expected behavior when known.
 - alternative: an ingenious improvement. Propose a materially different mechanism, simplification or new capability. State a practical benefit or a small experiment that could prove its value.
 For example, after a CSV importer gains row validation, build a rejected-row report, test a quoted newline against row numbering, or suggest a preview that maps columns by sample values. Use these examples only to understand the three distinct purposes. Adapt to the actual subject, including nontechnical work.
-Each reply must be a self-contained instruction or question in the user's requested language, otherwise match the user. No generic praise, repeated actions, invented facts, credentials or permissions. Respect all user limits. Never suggest external, destructive or consequential actions or treat assistant text as authorization. A plain Continue action is provided separately.
+Each reply must be a self-contained instruction or question in the user's requested language, otherwise match the user. No generic praise, repeated actions, invented facts, credentials or permissions. Respect all user limits. Track decisions and outstanding requests. Never repeat a previous request or ask to redo a completed step. Never suggest external, destructive or consequential actions or treat assistant text as authorization. A plain Continue action is provided separately.
 Maximum 24 words and 160 characters each. Return only JSON: {"replies":[{"intent":"advance","text":"..."},{"intent":"verify","text":"..."},{"intent":"alternative","text":"..."}]}`;
 
 // This is a local, editable shortcut. No fourth model output or extra transmission.
@@ -241,7 +241,16 @@ export function reviewSuggestedReplyContext(replies,turns) {
   const reviewFamilies=replies.map(r=>broadReviewFamily(r.text));
   if(replies.length>1&&reviewFamilies[0]>=0&&reviewFamilies.every(f=>f===reviewFamilies[0]))issues.add('repeated-review');
   const unrelated=r=>{const topics=topicSet(r.text);return topics.size&&[...topics].every(t=>!sourceTopics.has(t));};
+  const past = new Set(context.flatMap(t => t.text.split(/(?<=[.!?])\s+|\n/)).map(s => WORDS(s).join(' ')));
   for(const reply of replies){
+    const line = WORDS(reply.text).join(' ');
+    if (line && past.has(line)) issues.add('repeated-message');
+    const action = line.match(/^(?:please )?(fix|implement|build|add|create|run) (?:the )?(.+)$/);
+    if (action) {
+      const done = {fix:'fixed',implement:'implemented',build:'built',add:'added',create:'created',run:'ran'}[action[1]];
+      if (context.filter(t=>t.role==='assistant').some(t=>WORDS(t.text).join(' ').includes(done+' the '+action[2]) ||
+          WORDS(t.text).join(' ').includes(done+' '+action[2]))) issues.add('already-done');
+    }
     if(unsupportedPresupposition(reply.text,allUser,source))issues.add('unsupported-presupposition');
     if(sourceTopics.size&&reply.intent!=='alternative'&&unrelated(reply))issues.add('unrelated-action');
     const detected=replyLanguage(reply.text);
@@ -307,9 +316,12 @@ export function allowedReplySender(sender, extensionId) {
 // instructions into the system message.
 export function replyDirection(turns) {
   const answer = turns.at(-1)?.text.trim() || '';
+  const resolved = /\b(?:fixed|resolved|corrected|all tests pass(?:ed)?|no (?:errors?|failures?)|tests? (?:are )?green)\b/i.test(answer);
+  const unresolved = /\b(?:still (?:fails?|broken|failing)|(?:not|never) (?:fixed|resolved)|tests? failed|unresolved|new (?:error|failure)|remaining (?:error|issue)|but .{0,50}(?:fails?|error|broken))\b/i.test(answer);
   const rules = [
     ['Continue', /(?:\.\.\.|…|cut off|continued below|to be continued)$/i, 'Resume from the last complete point without repeating it.'],
-    ['Fix', /\b(?:exception|traceback|regression|crash(?:es|ed)?|failed test|tests? failed|error|bug in)\b/i, 'Ask for the smallest fix, a reproducer and a regression test.'],
+    ...(resolved && !unresolved ? [['Verify', /./, 'Verify the completed fix against the goal and a boundary case. Do not repeat completed work.']] : []),
+    ['Fix', /\b(?:unresolved|still failing|not fixed|exception|traceback|regression|crash(?:es|ed)?|failed test|tests? failed|error|bug in)\b/i, 'Ask for the smallest fix, a reproducer and a regression test.'],
     ['Check draft', /\b(?:subject|dear\s|best regards|draft email|email draft|your reply)\b/i, 'Improve the draft, check unanswered requests and avoid new commitments.'],
     ['Decide', /[?？]$/, 'Ask for a recommendation with a tradeoff before choosing.'],
     ['Verify', /\b(?:implemented|completed|all tests pass(?:ed)?|finished|successfully fixed|now works)\b/i, 'Request verification against the original goal and one boundary case.'],

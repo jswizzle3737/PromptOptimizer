@@ -136,9 +136,15 @@
       const full = [...lines, text].join('\n');
       const budget = Math.min(available, !excerpts.length && messages.length > 1 ? Math.floor(limit * .78) : limit);
       if (budget < 80) break;
-      const split = Math.floor(budget * .65);
+      // Keep deadline and decision lines from the otherwise omitted middle.
+      const middle = full.length > budget ? full.slice(Math.floor(budget*.56),full.length-Math.floor(budget*.34))
+        .split(/\n|(?<=[.!?])\s+/).slice(1,-1)
+        .filter(line=>/\?|deadline|agreed|decision|please|must|pending|due by/i.test(line))
+        .slice(-3).join('\n').slice(0,Math.floor(budget*.09)) : '';
+      const marker = middle ? '\n[…]\n'+middle+'\n[…]\n' : '\n[…]\n';
+      const split = Math.floor((budget-marker.length) * .62);
       const excerpt = full.length <= budget ? full :
-        full.slice(0, split).replace(/\S+$/, '') + '\n[…]\n' + full.slice(split + 5 - budget).replace(/^\S+/, '');
+        full.slice(0, split).replace(/\S+$/, '') + marker + full.slice(split + marker.length - budget).replace(/^\S+/, '');
       excerpts.unshift(excerpt);
       available -= excerpt.length + 2;
     }

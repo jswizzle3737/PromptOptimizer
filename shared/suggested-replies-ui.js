@@ -116,6 +116,28 @@ export function visibleAnswer(adapter) {
   return { element:latest.element, signature:text, route:location.href };
 }
 
+// Rank only text that passed the visibility checks. Preserve sentence order.
+export function relevantExcerpt(text, budget) {
+  if (byteLength(text)<=budget) return text;
+  const parts=text.split(/(?<=[.!?])\s+/);
+  const scored=parts.map((piece,i)=>({piece,i,rank:
+    /\b(?:must|never|avoid|do not|only|agreed|decided|pending|remaining|blocked|next|deadline|required)\b|\?/i.test(piece) ? 3 :
+    i===parts.length-1 ? 2 : i===0 ? 1 : 0}));
+  const keep=[];
+  for (const p of scored.sort((a,b)=>b.rank-a.rank||b.i-a.i)) {
+    const size=byteLength(p.piece)+(keep.length?1:0);
+    if (size<=budget) {keep.push(p);budget-=size;}
+  }
+  if (keep.length) return keep.sort((a,b)=>a.i-b.i).map(p=>p.piece).join(' ');
+  const words=text.split(/\s+/), tail=[];
+  for (const word of words.reverse()) {
+    const size=byteLength(word)+(tail.length?1:0);
+    if(size>budget) break;
+    tail.unshift(word);budget-=size;
+  }
+  return tail.join(' ');
+}
+
 export function visibleReplySnapshot(adapter) {
   const turns=adapter.turns(), latest=turns.at(-1);
   if (latest?.role!=='assistant') return null;
@@ -123,7 +145,11 @@ export function visibleReplySnapshot(adapter) {
   const context=[];
   for(const t of turns.slice(-6).reverse()) {
     // Reserve space for the user's goal when a long answer would crowd it out.
-    const text=visibleText(t.element,!context.length && turns.length>1 ? 3200 : remaining);
+    const budget = !context.length && turns.length>1 ? 2600 :
+      context.length===1 && turns.length>2 ? Math.max(1,remaining-400) : remaining;
+    const visible = visibleText(t.element,4000);
+    if (visible && !validateReplyContext([{role:'assistant',text:visible}])) return null;
+    const text=relevantExcerpt(visible,budget);
     if (!context.length && !text) return null;
     if (text) { context.unshift({role:t.role,text}); remaining-=byteLength(text); }
     if (remaining<=0) break;

@@ -65,3 +65,19 @@ test('personal details and pasted credentials stay out of saved history', () => 
   assert.equal(privateHistoryText('password=exampleOnly123 api_key=example123'),'[REDACTED] [REDACTED]');
   assert.equal(privateHistoryText('Finish on 2026-05-17.'),'Finish on 2026-05-17.');
 });
+
+import { relevantExcerpt } from '../shared/suggested-replies-ui.js';
+import { reviewSuggestedReplyContext } from '../shared/suggested-replies.js';
+test('resolved regressions ask for verification, and mixed results still require fixes',()=>{
+  for (const text of ['All tests passed. No error was found.', 'I fixed the regression. All tests passed.'])
+    assert.equal(replyDirection([{text}]).label,'Verify');
+  assert.equal(replyDirection([{text:'I fixed the regression but login still fails.'}]).label,'Fix');
+  assert.ok(reviewSuggestedReplyContext([{intent:'advance',text:'Fix the parser.'}],[{role:'assistant',text:'I fixed the parser.'}]).includes('already-done'));
+});
+test('check both invoice details and keep pending work under a byte budget',()=>{
+  const question='Can you send the invoice number and total?';
+  assert.ok(checkEmail(question,'I received the invoice.').length);
+  assert.ok(checkEmail(question,'Invoice INV-123.').length);
+  assert.deepEqual(checkEmail(question,'Invoice INV-123 totals $50.'),[]);
+  assert.match(relevantExcerpt('A long opening sentence with extra filler. Must keep CSV. Already done.',28),/Must keep CSV/);
+});

@@ -196,9 +196,18 @@ export function checkEmail(incoming, draft, notes = '') {
   const covered = new Set(words(body));
   for (const line of source.split(/(?<=[.?!])\s+|\n+/).reverse()) {
     if (!/\?|\bplease (?:send|provide|confirm|include|share)\b/i.test(line)) continue;
-    const topics = words(line);
-    if (topics.some(t => covered.has(t))) continue;
-    hints.push('Check your answer to “' + line.trim().slice(0, 88) + '”');
+    const parts = line.split(/\s+(?:and|also|as well as)\s+|,\s+(?=(?:can|could|what|when|how|where|please)\b)/i);
+    const details = [
+      [/\b(?:invoice|order|tracking|reference|phone) (?:number|id|code)\b/i, /\b(?=[\w-]*\d)[\w-]{3,}\b/i],
+      [/\b(?:total|cost|price|amount|budget|fee)\b/i, /[$€£]|\b\d+(?:\.\d+)?\s*(?:USD|CAD|EUR|GBP|dollars?)\b|\b(?:free|no charge)\b/i]
+    ];
+    const missing = parts.filter(part => {
+      const specific = details.filter(([ask]) => ask.test(part));
+      if (specific.length) return specific.some(([,answer]) => !answer.test(body));
+      return !words(part).some(t => covered.has(t));
+    });
+    if (!missing.length) continue;
+    hints.push('Check your answer to “' + missing.join(' and ').trim().slice(0, 88) + '”');
     if (hints.length >= 8) break;
   }
   return hints;
