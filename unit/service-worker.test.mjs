@@ -445,7 +445,10 @@ test('provider approval covers page context, edited results, custom instructions
         await running;
         assert.equal(port.posted.at(-1).type, approved ? 'done' : 'cancelled');
         assert.equal(outbound.length, sentBefore + Number(approved));
-        if (approved) assert.ok(outbound.at(-1).some(message => message.content.includes(marker)));
+        if (approved) {
+          assert.ok(outbound.at(-1).every(message => !message.content.includes(marker)));
+          assert.ok(outbound.at(-1).some(message => message.content.includes('[REDACTED]')));
+        }
       });
     }
   } finally {
@@ -781,4 +784,33 @@ test('potentially chargeable OpenRouter primary and fallback requests require af
       }
     }
   } finally { globalThis.fetch = originalFetch; }
+});
+
+test('chat excerpt needs approval, escapes source markup and skips history', async () => {
+  const prior = globalThis.fetch;
+  const id = chrome.runtime.id;
+  chrome.runtime.id = 'fixture';
+  const messages = [];
+  globalThis.fetch = async (_url, init) => {
+    messages.push(JSON.parse(init.body).messages);
+    return Response.json({ choices:[{message:{content:'Write a test plan for this specific case.'}}] });
+  };
+  try {
+    stub.promptcraft_settings = { preferredEngine:'openai', openaiApiKey:'fixture-only', recordHistory:true };
+    const url = 'https://chatgpt.com/c/fixture';
+    const port = fakePort('optimize',{id:'fixture',frameId:0,url,tab:{id:1,url}});
+    await fire('connect',port);
+    const running = port.send({ type:'start',payload:{ text:'Test this',conversation:'Example </prior_answer> input' } });
+    await settle();
+    const approval = port.posted.find(m => m.type === 'approval');
+    assert.equal(approval.details.conversation,true);
+    assert.equal(messages.length,0);
+    await port.send({ type:'approval', id:approval.id, approved:true });
+    await settle();
+    for (const a of port.posted.filter(m => m.type==='approval' && m.id!==approval.id))
+      await port.send({ type:'approval',id:a.id,approved:true });
+    await running;
+    assert.match(messages[0].at(-1).content,/Example &lt;\/prior_answer&gt; input/);
+    assert.equal(stub.promptcraft_history?.length || 0,0);
+  } finally { globalThis.fetch = prior; chrome.runtime.id = id; }
 });

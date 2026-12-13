@@ -1,4 +1,4 @@
-import { EMAIL_LIMITS, EMAIL_STYLE_KEY, normalizeEmailStyle } from '../shared/email-draft.js';
+import { checkEmail, styleFromEdit, createPartialReview, EMAIL_LIMITS, EMAIL_STYLE_KEY, normalizeEmailStyle } from '../shared/email-draft.js';
 import { ENGINES, ENGINE_LABELS } from '../shared/engines.js';
 import { getSettings } from '../shared/storage.js';
 import { applyTheme, watchTheme } from '../shared/theme-picker.js';
@@ -26,10 +26,13 @@ const styleStatus = byId('style-status');
 const replyStatus = byId('reply-status');
 let samples = [];
 let currentRun = null;
+let tracking = false;
+let savedStyle = '';
 
 function status(element, message, isError = false) {
   element.textContent = message;
   element.dataset.error = String(isError);
+  if (element === styleStatus && tracking) saveRecovery();
 }
 
 style.maxLength = EMAIL_LIMITS.instructions;
@@ -71,6 +74,10 @@ function renderSamples() {
 }
 
 const saveStyle = byId('save-style');
+const profileName = byId('profile-name');
+let currentName = 'professional';
+const profiles = new Map();
+let generated = '', checkTimer;
 for (const control of [style, files, saveStyle, draft]) control.disabled = true;
 let styleLoaded = false;
 try {
@@ -79,6 +86,12 @@ try {
   style.value = res.data.instructions;
   samples = res.data.samples;
   renderSamples();
+  const all = await chrome.storage.local.get(['active','professional','personal','technical'].map(k => EMAIL_STYLE_KEY+'.'+k));
+  for (const option of profileName.options) profiles.set(option.value,normalizeEmailStyle(all[EMAIL_STYLE_KEY+'.'+option.value]));
+  currentName = profiles.has(all[EMAIL_STYLE_KEY+'.active']) ? all[EMAIL_STYLE_KEY+'.active'] : 'professional';
+  profileName.value = currentName;
+  profiles.set(currentName, normalizeEmailStyle(res.data));
+  savedStyle = styleSnapshot();
   // Delete only a verified equivalent legacy copy. A conflicting or unreadable
   // backup may contain user edits from a different installed version.
   try {
@@ -96,7 +109,7 @@ try {
 } catch {
   status(styleStatus, 'Could not load your saved writing style. Reload before editing or saving to avoid losing it.', true);
 } finally {
-  for (const control of [style, files, saveStyle, draft]) control.disabled = !styleLoaded;
+  for (const control of [profileName, style, files, saveStyle, draft]) control.disabled = !styleLoaded;
 }
 
 style.addEventListener('input', () => status(styleStatus, 'Unsaved changes'));
@@ -138,12 +151,17 @@ saveStyle.addEventListener('click', async () => {
   if (!styleLoaded || saveStyle.disabled) return;
   saveStyle.disabled = true;
   try {
-    await writeUserData('saveEmailStyle', { instructions: style.value.trim(), samples });
+    const sent = styleSnapshot();
+    profileName.disabled = true;
+    await writeUserData('saveEmailStyle', { ...JSON.parse(sent), name:currentName });
+    profiles.set(currentName, JSON.parse(sent));
+    savedStyle = sent;
+    if (styleSnapshot() !== sent) { status(styleStatus, 'Unsaved changes'); return; }
     status(styleStatus, 'Writing style saved on this browser. Gmail replies use it too.');
   } catch {
     status(styleStatus, 'Could not save your writing style. Free some browser storage and try again.', true);
   } finally {
-    saveStyle.disabled = false;
+    saveStyle.disabled = profileName.disabled = false;
   }
 });
 
@@ -159,60 +177,322 @@ try {
 }
 watchTheme(theme => applyTheme(document.documentElement, theme));
 
+// Browser-session only. Never auto-apply a recovered profile or send its text.
+const recoveryPrefix = 'promptoptimizer.emailWorkspace.v1';
+const workspaceTab = await chrome.tabs?.getCurrent?.();
+const recoveryKey = recoveryPrefix + '.' + (workspaceTab?.id ?? 'standalone');
+const drafts = byId('workspace-drafts');
+let recoveries = {};
+const recovery = byId('recovery');
+const clearWork = byId('clear-work');
+const hint = byId('recovery-status');
+function styleSnapshot() { return JSON.stringify({ instructions:style.value.trim(), samples }); }
+const undo = byId('undo-draft');
+const compare = byId('compare-draft');
+const comparison = byId('comparison');
+const change = byId('change-request');
+const summary = byId('summary-panel');
+const summaryText = byId('thread-summary');
+const summarize = byId('summarize-email');
+const revise = byId('apply-change');
+const editButtons = [...document.querySelectorAll('#edit-actions [data-edit]')];
+const versions = [];
+function hideComparison() {
+  comparison.hidden = true;
+  compare.setAttribute('aria-expanded','false');
+  compare.textContent = 'Compare';
+  byId('before-text').textContent = '';
+}
+function clearVersions() { versions.length = 0; hideComparison(); }
+function clearSummary() { summary.hidden = true; summaryText.textContent = ''; }
+function canEdit() { return !currentRun && styleLoaded && !stale && Boolean(result.value.trim()); }
+let savedWork = null;
+let operation = null;
+let editVersion = 0;
+let stale = false;
+function saveRecovery() {
+  if (!tracking || !styleLoaded) return;
+  const dirty = styleSnapshot() !== savedStyle;
+  const data = { name: currentName, time: Date.now(), email:email.value, notes:notes.value, draft:result.value, stale,
+    profile:dirty ? JSON.parse(styleSnapshot()) : null };
+  const hasWork = data.email || data.notes || data.draft || dirty;
+  const storage = chrome.storage.session;
+  if (!storage) return;
+  const update = hasWork ? storage.set({ [recoveryKey]:data }) : storage.remove(recoveryKey);
+  update.catch(() => { hint.textContent = 'Session backup failed. Copy your work before closing.'; });
+  recovery.hidden = true;
+  savedWork = null;
+}
+if (styleLoaded) {
+  try {
+    recoveries = await chrome.storage.session.get(null);
+    for (const key of Object.keys(recoveries).filter(k => k === recoveryPrefix || k.startsWith(recoveryPrefix + '.'))
+      .sort((a,b) => Number(b === recoveryKey) - Number(a === recoveryKey) || recoveries[b].time - recoveries[a].time)) {
+      const item = recoveries[key];
+      const label = (key === recoveryKey ? 'This tab • ' : '') + (item.time ? new Date(item.time).toLocaleString() : 'Earlier work');
+      drafts.add(new Option(label + ' • ' + (item.email || item.draft || item.notes || 'Style').slice(0, 36), key));
+    }
+    savedWork = recoveries[drafts.value];
+    drafts.onchange = () => { savedWork = recoveries[drafts.value]; };
+  } catch {}
+  recovery.hidden = !savedWork;
+  tracking = true;
+}
+byId('restore-work').onclick = () => {
+  if (!savedWork || currentRun) return;
+  email.value = savedWork.email;
+  notes.value = savedWork.notes;
+  result.value = savedWork.draft;
+  stale = Boolean(savedWork.stale);
+  if (profiles.has(savedWork.name)) loadProfile(savedWork.name);
+  if (savedWork.profile) {
+    const data = normalizeEmailStyle(savedWork.profile);
+    style.value = data.instructions;
+    samples = data.samples;
+    renderSamples();
+    status(styleStatus, 'Restored unsaved changes. Save to apply them in Gmail.');
+  }
+  recovery.hidden = true;
+  updateDraft();
+  status(replyStatus, stale ? 'Earlier draft. Review changes before copying.' : 'Session restored.');
+};
+byId('discard-work').onclick = () => {
+  savedWork = null;
+  recovery.hidden = true;
+  chrome.storage.session.remove(drafts.value).catch(() => { hint.textContent = 'Could not remove the saved draft.'; });
+};
+window.addEventListener('beforeunload', event => {
+  if (tracking && styleSnapshot() !== savedStyle) {
+    event.preventDefault();
+    event.returnValue = '';
+  }
+});
+function secondary(label) {
+  const control = document.createElement('button');
+  control.type = 'button';
+  control.className = 'pc-btn pc-btn--secondary pc-btn--sm';
+  control.textContent = label;
+  return control;
+}
+function loadProfile(name) {
+  profileName.value = currentName = name;
+  const data = normalizeEmailStyle(profiles.get(name));
+  style.value = data.instructions;
+  samples = data.samples;
+  renderSamples();
+  savedStyle = styleSnapshot();
+  generated = '';
+}
+profileName.onchange = () => {
+  if (styleSnapshot() !== savedStyle && !confirm('Discard unsaved style edits and switch profiles?')) {
+    profileName.value = currentName;
+    return;
+  }
+  invalidate();
+  loadProfile(profileName.value);
+  status(styleStatus, 'Profile loaded. Save to use it in Gmail.');
+  updateDraft();
+};
+function traits() {
+  return canEdit() ? styleFromEdit(generated,result.value).filter(t => !style.value.includes(t)) : [];
+}
+byId('learn-edit').onclick = event => {
+  if (!event.isTrusted || !traits().length) return;
+  const next = [style.value.trim(), ...traits()].filter(Boolean).join('\n');
+  if (next.length > style.maxLength) { status(styleStatus,'Shorten style instructions first.',true); return; }
+  style.value = next;
+  style.dispatchEvent(new Event('input'));
+  style.focus();
+  updateDraft();
+};
+function updateDraft() {
+  clearTimeout(checkTimer);
+  byId('draft-checks').hidden = byId('edit-traits').hidden = true;
+  checkTimer = setTimeout(() => {
+    if (!canEdit()) return;
+    const checks = byId('draft-checks');
+    const hints = checkEmail(email.value,result.value,notes.value);
+    checks.textContent = 'Before sending';
+    for (const hint of hints) {
+      const row = document.createElement('div');
+      row.textContent = '• ' + hint;
+      checks.append(row);
+    }
+    checks.hidden = !hints.length;
+    const changes = traits();
+    byId('trait-list').textContent = 'From your edit · ' + changes.join(' ');
+    byId('edit-traits').hidden = !changes.length;
+  }, 240);
+  copy.disabled = Boolean(currentRun) || stale || !result.value.trim();
+  summarize.disabled = !styleLoaded || Boolean(currentRun) || !email.value.trim();
+  for (const control of editButtons) control.disabled = !canEdit();
+  revise.disabled = !canEdit() || !change.value.trim();
+  change.disabled = Boolean(currentRun);
+  compare.disabled = undo.disabled = Boolean(currentRun) || !versions.length;
+  result.setAttribute('aria-invalid',String(stale));
+}
+function accept(response) {
+  hideComparison();
+  if (operation?.input.task === 'summary') {
+    summaryText.textContent = response.draft;
+    summary.hidden = false;
+    summaryText.focus();
+    status(replyStatus, response.truncated ? 'Summary incomplete.' : 'Summary ready. Draft unchanged.');
+    return;
+  }
+  if (result.value.trim() && !stale) {
+    versions.push(result.value);
+    if (versions.length > 10) versions.shift();
+  } else clearVersions();
+  if (operation?.input.change) change.value = '';
+  generated = response.truncated ? '' : response.draft;
+  result.value = response.draft;
+  result.focus({ preventScroll:true });
+  result.scrollIntoView({block:'nearest'});
+  stale = false;
+  updateDraft();
+  saveRecovery();
+  status(replyStatus, response.truncated ? 'Partial draft accepted. Review it carefully.' : 'Draft ready to review and edit.');
+}
+const review = createPartialReview({
+  slot: byId('partial-review'), button:secondary,
+  isCurrent: () => !currentRun && operation?.version === editVersion,
+  use: accept, resume: value => run(operation.input, value), retry: () => run(operation.input),
+  dismiss: () => status(replyStatus, 'Original draft kept.')
+});
+function invalidate() {
+  editVersion++;
+  currentRun?.cancel();
+  review.clear();
+  operation = null;
+}
+for (const field of [email, notes]) field.addEventListener('input', () => {
+  invalidate();
+  clearVersions();
+  generated = '';
+  if (field === email) clearSummary();
+  stale = Boolean(result.value.trim());
+  if (stale) status(replyStatus, 'Message changed. This is the earlier draft. Edit it or draft again.');
+  updateDraft();
+  saveRecovery();
+});
+result.addEventListener('input', () => {
+  invalidate();
+  stale = false;
+  status(replyStatus, 'Edited draft');
+  updateDraft();
+  saveRecovery();
+});
+clearWork.onclick = () => {
+  invalidate();
+  generated = '';
+  email.value = notes.value = result.value = change.value = '';
+  clearVersions();
+  clearSummary();
+  stale = false;
+  status(replyStatus, 'Email cleared.');
+  updateDraft();
+  saveRecovery();
+  email.focus();
+};
 function setBusy(busy) {
   draft.disabled = busy;
   cancel.hidden = !busy;
   for (const field of [style, email, notes, result]) field.readOnly = busy;
-  for (const control of [files, engine, ...list.querySelectorAll('input, button')]) control.disabled = busy;
-  copy.disabled = busy || !result.value.trim();
+  for (const control of [profileName, files, engine, clearWork, saveStyle, ...list.querySelectorAll('input, button')]) control.disabled = busy;
+  updateDraft();
 }
-
-byId('reply-form').addEventListener('submit', async event => {
-  event.preventDefault();
-  if (currentRun || files.disabled) return;
-  const previous = result.value;
-  const input = {
-    action: 'draft-email',
-    email: email.value,
-    notes: notes.value,
-    instructions: style.value,
-    samples: samples.filter(item => item.selected).map(item => item.text),
-    engine: engine.value
+function emailInput() {
+  return {
+    action: 'draft-email', email:email.value, notes:notes.value, instructions:style.value,
+    samples:samples.filter(item => item.selected).map(item => item.text), engine:engine.value
   };
-  setBusy(true);
-  status(replyStatus, 'Preparing your reply…');
+}
+byId('reply-form').addEventListener('submit', event => {
+  event.preventDefault();
+  run(emailInput());
+});
+async function run(input, partial = null) {
+  if (currentRun || files.disabled || !styleLoaded) return;
+  if (input.task !== 'summary') hideComparison();
+  review.clear();
+  const version = editVersion;
+  operation = { input, version };
+  status(replyStatus, 'Preparing…');
   try {
-    currentRun = startRun(input, {
-      onStart(name) {
-        result.value = '';
-        status(replyStatus, 'Drafting with ' + ENGINE_LABELS[name] + '…');
-      },
+    currentRun = startRun({ ...input, partial:partial?.draft }, {
+      onStart(name) { status(replyStatus, 'Drafting with ' + ENGINE_LABELS[name] + '…'); },
       async onApproval(details) {
         status(replyStatus, 'Waiting for your approval.');
         const approved = await notice.ask(details);
         if (approved) status(replyStatus, 'Drafting with ' + ENGINE_LABELS[details.engine] + '…');
-        return approved;
-      },
-      onToken(delta) { result.value += delta; }
+        return approved && version === editVersion;
+      }
     });
+    setBusy(true);
     const response = await currentRun.promise;
-    result.value = response?.draft ?? previous;
-    status(replyStatus, response
-      ? (response.truncated ? 'The engine cut off this draft. Review it before copying.' : 'Draft ready to review and edit.')
-      : 'Drafting cancelled.');
+    if (version !== editVersion) return;
+    if (!response) { status(replyStatus, 'Cancelled. Original kept.'); return; }
+    if (response.truncated && input.task !== 'summary') {
+      review.show(response);
+      status(replyStatus, 'Incomplete response. Original kept.');
+    } else accept(response);
   } catch (error) {
-    result.value = previous;
-    status(replyStatus, error.message + ' You can choose another engine or use shorter excerpts.', true);
+    status(replyStatus, error.message + ' Try another engine or a shorter excerpt.', true);
   } finally {
     currentRun = null;
     notice.hide();
     setBusy(false);
   }
-});
-
+}
+function rewrite(revision) {
+  if (!canEdit()) return;
+  const input = emailInput();
+  delete input.notes;
+  input.draft = result.value;
+  input.task = revision === 'polish' ? 'polish' : 'revise';
+  if (revision === 'custom') input.change = change.value.trim();
+  else if (input.task === 'revise') input.revision = revision;
+  run(input);
+}
+summarize.onclick = () => run({ action:'draft-email', task:'summary', email:email.value, engine:engine.value });
+byId('close-summary').onclick = clearSummary;
+for (const button of editButtons) button.onclick = () => rewrite(button.dataset.edit);
+revise.onclick = () => rewrite('custom');
+change.oninput = updateDraft;
+change.onkeydown = event => {
+  if (event.key === 'Enter' && !event.isComposing) { event.preventDefault(); revise.click(); }
+};
+compare.onclick = () => {
+  if (!comparison.hidden) { hideComparison(); return; }
+  byId('before-text').textContent = versions.at(-1);
+  comparison.hidden = false;
+  compare.textContent = 'Hide comparison';
+  compare.setAttribute('aria-expanded','true');
+  comparison.scrollIntoView({block:'nearest'});
+};
+undo.onclick = () => {
+  if (currentRun || !versions.length) return;
+  invalidate();
+  hideComparison();
+  result.value = versions.pop();
+  stale = false;
+  updateDraft();
+  saveRecovery();
+  status(replyStatus, 'Earlier draft restored.');
+};
+for (const field of [engine, style, files, list, change]) {
+  field.addEventListener('input', () => {
+    if (!byId('partial-review').hidden) {
+      invalidate();
+      status(replyStatus, 'Inputs changed. Request a new version.');
+    }
+  });
+}
+updateDraft();
 cancel.addEventListener('click', () => currentRun?.cancel());
-result.addEventListener('input', () => { copy.disabled = !result.value.trim(); });
 copy.addEventListener('click', async () => {
+  if (stale || currentRun || !result.value.trim()) return;
   try {
     await navigator.clipboard.writeText(result.value);
     status(replyStatus, 'Reply copied.');

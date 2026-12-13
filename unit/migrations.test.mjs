@@ -367,3 +367,13 @@ test('malformed stored provider values recover without discarding valid preferen
   assert.equal(settings.openrouterModel, 'provider/explicit');
   assert.equal(settings.openaiApiKey, 'user-key');
 });
+
+test('timeout preferences keep supported values and recover invalid choices', async () => {
+  const {migrateSettings}=await import('../shared/storage.js');
+  const valid = await migrateSettings({freellmapiTimeout:120, replyTimeout:60});
+  assert.equal(valid.freellmapiTimeout,120);
+  assert.equal(valid.replyTimeout,60);
+  const invalid = await migrateSettings({freellmapiTimeout:0, replyTimeout:999});
+  assert.equal(invalid.freellmapiTimeout,45);
+  assert.equal(invalid.replyTimeout,30);
+});

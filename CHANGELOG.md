@@ -1,5 +1,20 @@
 # PromptOptimizer changes
 
+## 1.14.0
+
+- Separate popup and email drafts. Mask common sensitive values before provider requests and flag changed scope or references.
+- Add optional Auto framework selection, two FreeLLMAPI model preferences and adaptive follow-ups.
+- Preview a visible chat excerpt before sharing it for one rewrite. Review email completeness and save explicit style preferences in three profiles.
+- Use five Ctrl + Space commands and refresh one suggestion at a time.
+
+## 1.13.0
+
+- Verify detached Gmail conversations, filter hidden email text and invalidate stale results after edits.
+- Flush popup edits on close and offer session-only email recovery. Review incomplete drafts before using or continuing them.
+- Use local Continue without a model, set the suggested reply timeout, and distinguish timeouts from connection failures.
+- Switch Replies independently of the floating optimizer and preview complete replies with keyboard navigation.
+- Summarize a conversation, polish a draft, adjust tone, request a specific revision, compare and undo in Email replies.
+
 ## 1.12.2
 
 - Keep Retry available when scrolling changes the visible answer or a new answer arrives during cooldown. Scrolling alone never requests more suggestions.

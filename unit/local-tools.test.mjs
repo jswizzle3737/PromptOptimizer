@@ -43,6 +43,7 @@ test('site switches cover both ChatGPT hosts and independently control Gemini an
   for(const [host,flag] of Object.entries({'chatgpt.com':'repliesChatGPT','chat.openai.com':'repliesChatGPT',
     'gemini.google.com':'repliesGemini','claude.ai':'repliesClaude'})){
     assert.equal(repliesAllowed(DEFAULT_SETTINGS,host),true);
+    assert.equal(repliesAllowed({...DEFAULT_SETTINGS,enableFloatingWidget:false},host),true);
     assert.equal(repliesAllowed({[flag]:false},host),false);
     assert.equal(repliesAllowed({suggestedRepliesEnabled:false},host),false);
   }

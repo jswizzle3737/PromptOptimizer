@@ -23,6 +23,7 @@ export function startRun(payload, { onStart, onToken, onStatus, onApproval } = {
   };
 
   port.onMessage.addListener(msg => {
+    if (settled) return;
     if (msg?.type === 'start') onStart?.(msg.engine, msg.model);
     else if (msg?.type === 'token') onToken?.(msg.delta);
     else if (msg?.type === 'status') onStatus?.(msg);
@@ -50,6 +51,7 @@ export function startRun(payload, { onStart, onToken, onStatus, onApproval } = {
     cancel() {
       if (settled) return;
       try { port.postMessage({ type: 'cancel' }); } catch { /* already closed */ }
+      finish(resolveRun, null);
     }
   };
 }

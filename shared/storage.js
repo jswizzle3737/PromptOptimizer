@@ -141,11 +141,13 @@ export const RETIRED_OPENROUTER_KEY_HASHES = new Set([
 export const DEFAULT_SETTINGS = {
   schemaVersion: SCHEMA_VERSION,
   preferredEngine: 'freellmapi',
+  autoFramework: false, routeModels: false, fastModel: '', reasoningModel: '',
   preferredFramework: 'smart-expand',
   enableFloatingWidget: true,
   suggestedRepliesEnabled: true,
   repliesChatGPT: true, repliesGemini: true, repliesClaude: true,
-  replyProvider: 'freellmapi', replyLength: 'Medium', replyTone: 'Friendly', replyExample: '',
+  freellmapiTimeout: 45,
+  replyProvider: 'freellmapi', replyTimeout: 30, replyLength: 'Medium', replyTone: 'Friendly', replyExample: '',
   quickRepairEnabled: true,
   allowCloudFallback: false,
   fallback1Engine: '',
@@ -198,7 +200,7 @@ async function sha256Hex(text) {
 export async function migrateSettings(stored, retiredKeyHashes = RETIRED_OPENROUTER_KEY_HASHES) {
   const merged = { ...DEFAULT_SETTINGS, ...(stored || {}) };
   if (!isEngine(merged.preferredEngine)) merged.preferredEngine = DEFAULT_SETTINGS.preferredEngine;
-  for (const name of ['preferredFramework', 'customSystemPrompt']) {
+  for (const name of ['preferredFramework', 'customSystemPrompt', 'fastModel', 'reasoningModel']) {
     if (typeof merged[name] !== 'string') merged[name] = DEFAULT_SETTINGS[name];
   }
   for (const provider of Object.keys(PROVIDER_DEFAULTS)) {
@@ -262,12 +264,16 @@ export async function migrateSettings(stored, retiredKeyHashes = RETIRED_OPENROU
   merged.allowCloudFallback = merged.allowCloudFallback === true &&
     (stored?.schemaVersion === SCHEMA_VERSION || hasNamedCloudFallback);
 
+  merged.routeModels = merged.routeModels === true;
+  merged.autoFramework = merged.autoFramework === true;
   merged.suggestedRepliesEnabled = merged.suggestedRepliesEnabled !== false;
   for (const flag of ['repliesChatGPT','repliesGemini','repliesClaude']) merged[flag] = merged[flag] !== false;
   for (const [name, choices] of Object.entries({
     replyProvider:['freellmapi','openrouter'], replyLength:['Short','Medium','Detailed'],
     replyTone:['Professional','Casual','Direct','Friendly']
   })) if (!choices.includes(merged[name])) merged[name] = DEFAULT_SETTINGS[name];
+  if (![30, 45, 60, 90, 120].includes(merged.freellmapiTimeout)) merged.freellmapiTimeout = DEFAULT_SETTINGS.freellmapiTimeout;
+  if (![15, 30, 60, 90].includes(merged.replyTimeout)) merged.replyTimeout = DEFAULT_SETTINGS.replyTimeout;
   merged.replyExample = typeof merged.replyExample === 'string' ? merged.replyExample.trim().slice(0,600) : '';
   merged.quickRepairEnabled = merged.quickRepairEnabled !== false;
 

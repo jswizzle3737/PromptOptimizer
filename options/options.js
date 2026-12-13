@@ -1,4 +1,4 @@
-import { STATS, discoverModels, portableSettings } from '../shared/local-tools.js';
+import { safeModel, STATS, discoverModels, portableSettings } from '../shared/local-tools.js';
 import { detectSecrets } from '../shared/secrets.js';
 import {
   getSettings, OPENROUTER_FREE_MODELS, OPENROUTER_MODEL_PRESETS, PROVIDER_DEFAULTS,
@@ -101,7 +101,7 @@ document.addEventListener('DOMContentLoaded', async () => {
 
   const settings = await getSettings();
   const extraControls = Object.fromEntries(Array.from(document.querySelectorAll(
-    '#reply-preferences input, #reply-preferences select, #reply-preferences textarea, #variantCount, #includePageContext, #suggestedRepliesEnabled, #recordHistory'
+    '#workflow-controls input, #reply-preferences input, #reply-preferences select, #reply-preferences textarea, #freellmapiTimeout, #variantCount, #includePageContext, #suggestedRepliesEnabled, #recordHistory'
   ), c => [c.id, c]));
   for (const [name,c] of Object.entries(extraControls)) {
     if (c.type==='checkbox') c.checked=settings[name];
@@ -180,7 +180,7 @@ document.addEventListener('DOMContentLoaded', async () => {
 
   function getFormState() {
     return Object.fromEntries(Object.entries(getSettingControls()).map(([key, control]) => {
-      if (key === 'variantCount') return [key, Number(control.value)];
+      if (['variantCount','replyTimeout','freellmapiTimeout'].includes(key)) return [key, Number(control.value)];
       if (control.getValue) return [key, control.getValue()];
       if (control.type === 'checkbox') return [key, control.checked];
       return [key, control.value.trim()];
@@ -192,14 +192,14 @@ document.addEventListener('DOMContentLoaded', async () => {
     isDirty = Object.entries(getFormState()).some(([key, value]) => savedSnapshot[key] !== value);
     $('discard-edits').hidden = !isDirty;
     $('widget-note').hidden = el.widgetToggle.checked ||
-      !(extraControls.suggestedRepliesEnabled.checked || el.quickRepairToggle.checked);
+      !el.quickRepairToggle.checked;
     const engine = engineSelect.getValue();
     const hasKey = $(engine + '-api-key')?.value.trim();
     $('provider-summary').textContent = engine === 'offline' ? 'Offline · No key required' :
       (ENGINE_LABELS[engine] || engine) + (hasKey ? ' · Key entered' : ' · Key needed');
     const count = ['repliesChatGPT','repliesGemini','repliesClaude'].filter(key => extraControls[key].checked).length;
     $('replies-summary').textContent = !extraControls.suggestedRepliesEnabled.checked ? 'Off' :
-      !el.widgetToggle.checked ? 'Paused' : !count ? 'No sites selected' :
+      !count ? 'No sites selected' :
       extraControls.replyTone.value + ' · ' + count + (count === 1 ? ' site' : ' sites');
     el.saveStatus.classList.toggle('is-dirty', isDirty);
     el.saveStatusDot.classList.toggle('pc-status-dot--warning', isDirty);
@@ -1685,6 +1685,9 @@ document.addEventListener('DOMContentLoaded', async () => {
     $('discard-edits').disabled = true;
     el.saveBtn.innerHTML = '<span class="pc-spinner"></span><span>Saving…</span>';
     try {
+      for (const id of [submitted.fastModel, submitted.reasoningModel]) {
+        if (id && !safeModel(id, submitted)) throw Error('Use valid model IDs without spaces or credentials.');
+      }
       if (patch.replyExample && (detectSecrets(patch.replyExample).length || Object.entries(submitted).some(
         ([name,value])=>name.endsWith('ApiKey') && value && patch.replyExample.includes(value))))
         throw Error('Remove credentials from the reply examples.');

@@ -115,6 +115,13 @@
     .pc-sr-status { position:absolute; clip-path:inset(50%); width:1px; height:1px; overflow:hidden; }
     .pc-sr-consent[hidden] { display:none !important; }
     .pc-sr-consent { position:fixed; top:50%; left:50%; transform:translate(-50%,-50%); width:min(420px,calc(100vw - 32px)); max-height:calc(100vh - 32px); overflow:auto; padding:18px; pointer-events:auto; z-index:2147483647; background:var(--bg-raised,Canvas); color:var(--text-primary,CanvasText); border:1px solid var(--accent-border,GrayText); border-radius:14px; box-shadow:var(--shadow-3,0 12px 40px #0005); font:inherit; line-height:1.5; }
+    .pc-sr-preview { display:grid; gap:8px; }
+    .pc-sr-preview .pc-sr-chip[data-direction], .pc-sr-preview .pc-sr-continue {
+      width:100%; max-width:none; min-width:0; height:auto; padding:9px 12px;
+      white-space:normal; overflow-wrap:anywhere; text-align:left; font-size:14px; line-height:1.5;
+    }
+    .pc-sr-preview .pc-sr-chip:hover { border-color:var(--accent-fg); background:var(--accent-soft); }
+    .pc-sr-preview .pc-sr-chip[data-direction]::before { margin-bottom:3px; font-size:12px; }
     .pc-sr-consent strong { font-size:var(--text-sm,14px); }
     .pc-sr-consent p { margin:10px 0 14px; font-size:var(--text-sm,14px); overflow-wrap:anywhere; }
     .pc-sr-consent-actions { display:flex; justify-content:flex-end; gap:8px; }
@@ -523,6 +530,10 @@
               <span data-icon="brain" data-icon-size="13"></span><span>Ask me first</span>
             </button>
           </div>
+          <div id="pc-answer-slot" hidden>
+            <label><input type="checkbox" id="pc-answer-toggle"> Include visible excerpt of last answer once</label>
+            <textarea id="pc-answer-preview" class="pc-textarea" rows="3" readonly hidden aria-label="Last answer excerpt to share"></textarea>
+          </div>
           <div id="pc-secret-slot"></div>
           <div id="pc-clarify-slot"></div>
 
@@ -638,6 +649,41 @@
     const librarySlot = $('#pc-library-slot');
     const assistRow = $('#pc-assist-row');
     const contextToggle = $('#pc-context-toggle');
+    const adapter = suggestedReplies?.createReplyAdapter(location.hostname);
+    const answerToggle = $('#pc-answer-toggle');
+    const answerPreview = $('#pc-answer-preview');
+    $('#pc-answer-slot').hidden = !adapter;
+    let attachedAnswer = null;
+    function resetAnswer() {
+      answerToggle.checked = false;
+      answerPreview.hidden = true;
+      answerPreview.value = '';
+      attachedAnswer = null;
+    }
+    function readAnswer() {
+      // Omit our own overlay from the synchronous visibility / hit test.
+      const previous = backdrop.style.visibility;
+      try {
+        backdrop.style.visibility = 'hidden';
+        return suggestedReplies?.visibleAnswer(adapter);
+      } catch { return null; }
+      finally { backdrop.style.visibility = previous; }
+    }
+    function answerCurrent() {
+      return attachedAnswer && location.href === attachedAnswer.route &&
+        suggestedReplies.sameReplySnapshot(attachedAnswer, readAnswer());
+    }
+    answerToggle.onchange = e => {
+      if (!e.isTrusted || busy || !answerToggle.checked) return resetAnswer();
+      attachedAnswer = readAnswer();
+      if (!attachedAnswer) {
+        resetAnswer();
+        toast('Show a completed answer without credentials, then try again.', 'neutral');
+        return;
+      }
+      answerPreview.value = attachedAnswer.signature;
+      answerPreview.hidden = false;
+    };
     const askBtn = $('#pc-ask-btn');
     const secretSlot = $('#pc-secret-slot');
     const clarifySlot = $('#pc-clarify-slot');
@@ -1029,6 +1075,7 @@
         } catch {}
       }
 
+      if (settings.autoFramework) frameworks = [{id:'auto', name:'Auto', icon:'🧭', tagline:'Choose a framework for this draft'}, ...frameworks];
       if (!frameworks.some(f => f.id === activeFramework)) {
         activeFramework = settings.preferredFramework || frameworks[0]?.id || 'smart-expand';
       }
@@ -1141,6 +1188,7 @@
       await renderFrameworkTabs({ frameworks: stored.promptcraft_frameworks, settings });
       if (!isModalOpen) return;
 
+      const priorDraft = rawInput.value;
       if (initialText) {
         rawInput.value = initialText;
       } else if (isFieldLike(active) && !isEligibleField(active)) {
@@ -1159,6 +1207,7 @@
         }
       }
 
+      if (priorDraft !== rawInput.value) draftChanged();
       updateCharCount();
       rawInput.focus();
       if (autoRun && rawInput.value.trim()) runOptimization();
@@ -1175,6 +1224,7 @@
       currentRun?.cancel();
       clarifyRun?.cancel();
       secretNotice?.hide();
+      resetAnswer();
       isModalOpen = false;
       backdrop.classList.remove('is-open');
       const focusTarget = (insertedTarget?.isConnected && insertedTarget)
@@ -1195,7 +1245,7 @@
       }
       returnFocusTo = null;
       if (!siteAvailable) host.remove();
-      if (widgetEnabled && siteAvailable) {
+      if ((widgetEnabled || repliesEnabled) && siteAvailable) {
         if (currentTargetElement?.isConnected && isEligibleField(currentTargetElement)) {
           positionStarBtn(currentTargetElement);
         } else {
@@ -1262,7 +1312,29 @@
     function updateCharCount() {
       charCount.textContent = String(rawInput.value.length);
     }
-    rawInput.addEventListener('input', updateCharCount);
+    let draftRevision = 0;
+    function draftChanged() {
+      draftRevision++;
+      updateCharCount();
+      if (!busy && !latest && !lastData) return;
+      (currentRun || clarifyRun)?.cancel();
+      stopWaitTimer();
+      latest = lastOriginal = lastEngine = lastFramework = '';
+      lastData = null;
+      currentVariants = [];
+      undoStack?.clear();
+      editableCtrl?.setEditable(false);
+      resultText.textContent = '';
+      resultText.hidden = degradedNotice.hidden = engineBadge.hidden = qualityChip.hidden =
+        variantChips.hidden = techChips.hidden = true;
+      placeholder.hidden = false;
+      saveSheet?.close();
+      clarifySheet?.close();
+      secretNotice?.hide();
+      resultActions?.update({ visible:false });
+      setStatus('Draft changed. Optimize again.', 'neutral');
+    }
+    rawInput.addEventListener('input', draftChanged);
 
     /* While a request runs, Optimize becomes Cancel (streaming builds only). */
     function setBusy(next) {
@@ -1570,6 +1642,7 @@
     async function runRequest(payload, { base = '' } = {}) {
       if (busy) return;
       const isOptimize = !payload.action || payload.action === 'optimize';
+      const revision = draftRevision;
       const preRunSnapshot = currentSnapshot();
       setBusy(true);
       saveSheet?.close(); // the result it was about is being replaced
@@ -1644,7 +1717,7 @@
           data = await sendOnce(full);
         }
 
-        if (!isModalOpen) return;
+        if (!isModalOpen || revision !== draftRevision) return;
         if (!data) {
           stopWaitTimer();
           if (preRunSnapshot) {
@@ -1660,6 +1733,7 @@
         if (payload.kind === 'custom') resultActions?.clearCustomInput?.();
         applyResult(data, isOptimize ? payload.text : lastOriginal);
       } catch (err) {
+        if (revision !== draftRevision) return;
         stopWaitTimer();
         if (isOptimize) {
           degradedNotice.hidden = true;
@@ -1702,7 +1776,19 @@
         rawInput.focus();
         return;
       }
-      await runRequest({ action: 'optimize', text, variantCount, context: pageContext(text) });
+      if (attachedAnswer && (!answerCurrent() || engine === 'offline')) {
+        resetAnswer();
+        toast('Check the current answer and select a provider before attaching it.', 'neutral');
+        return;
+      }
+      const conversation = attachedAnswer?.signature;
+      answerToggle.disabled = true;
+      try {
+        await runRequest({ action: 'optimize', text, variantCount, context: pageContext(text), conversation });
+      } finally {
+        resetAnswer();
+        answerToggle.disabled = false;
+      }
     }
 
     optimizeBtn.addEventListener('click', runOptimization);
@@ -1904,7 +1990,7 @@
         const preEngine = settings.preferredEngine || DEFAULT_ENGINE;
         quickEngineCached = preEngine;
         quickRepairCached = settings.quickRepairEnabled !== false;
-        const preFramework = settings.preferredFramework && frameworks.some(f => f.id === settings.preferredFramework)
+        const preFramework = settings.autoFramework ? 'auto' : settings.preferredFramework && frameworks.some(f => f.id === settings.preferredFramework)
           ? settings.preferredFramework
           : (frameworks[0]?.id || 'smart-expand');
 
@@ -2143,6 +2229,10 @@
       stopWaitTimer();
       setStatus('Waiting for your approval', 'warning');
       const approved = await secretNotice?.ask(details);
+      if (approved && details.conversation && !answerCurrent()) {
+        toast('Answer changed. Reopen the panel to review it.', 'neutral');
+        return false;
+      }
       if (approved) setStatus('Sending request…', 'neutral');
       return approved;
     }
@@ -2172,8 +2262,10 @@
         setBusy(true);
         setStatus('Thinking of questions…', 'neutral');
         try {
+          const revision = draftRevision;
           clarifyRun = ds.runClient.startRun({ action: 'clarify', text, engine }, { onApproval: reviewSend });
           const res = await clarifyRun.promise;
+          if (revision !== draftRevision) return;
           if (!isModalOpen) return;
           if (!res) { setStatus('Cancelled', 'neutral'); return; }
           clarifySheet.open(res.questions, res.engine === 'offline' ? 'Questions suggested on this device.' : '');
@@ -2669,7 +2761,7 @@
         if (currentTargetElement !== target || !target.isConnected || getElementValue(target).trim()) return false;
         return writeQuickText(target,text,{onlyIfEmpty:true}) && textsMatchSemantically(getElementValue(target),text);
       },
-      canUse: () => repliesEnabled && siteAvailable && widgetEnabled && !isModalOpen && !isQuickBusy(),
+      canUse: () => repliesEnabled && siteAvailable && !isModalOpen && !isQuickBusy(),
       notify: message => toast(message, 'neutral')
     });
 
@@ -2748,7 +2840,7 @@
       // Nothing shows while focus sits in a field we must not serve (a password
       // box, say) — including when a delayed re-scan fires with it focused.
       const active = getDeepActiveElement();
-      if (!siteAvailable || !widgetEnabled || !targetEl.isConnected || !isEligibleField(targetEl) || (isFieldLike(active) && !isEligibleField(active))) {
+      if (!siteAvailable || (!widgetEnabled && !repliesEnabled) || !targetEl.isConnected || !isEligibleField(targetEl) || (isFieldLike(active) && !isEligibleField(active))) {
         hideFloatingControls();
         return;
       }
@@ -2845,6 +2937,7 @@
         { left: fallbackLeft, top: fallbackTop };
 
       if (repliesEnabled) replies?.position(targetEl, visRect, {left:chosen.left,top:chosen.top,right:chosen.left+starSize,bottom:chosen.top+starSize}, controlRects);
+      if (!widgetEnabled) return;
       if (
         lastStarRender &&
         lastStarRender.target === targetEl &&
@@ -2960,7 +3053,7 @@
           autoDetectAndPosition();
           return;
         }
-        if (widgetEnabled && !isModalOpen) {
+        if ((widgetEnabled || repliesEnabled) && !isModalOpen) {
           const active = getDeepActiveElement();
           const activeInsideCurrent = active === currentTargetElement ||
             (active instanceof Node && currentTargetElement.contains(active));
@@ -2983,7 +3076,7 @@
       if (enabled) {
         ensureHost();
         pageObserver.observe(document.documentElement, { childList: true, subtree: true });
-        if (widgetEnabled) autoDetectAndPosition();
+        if (widgetEnabled || repliesEnabled) autoDetectAndPosition();
       } else {
         pageObserver.disconnect();
         observeTarget(null, null);
@@ -3005,6 +3098,38 @@
       if (t && (evtTarget === t || (evtTarget instanceof Element && t.contains(evtTarget)))) {
         if (!getElementValue(t).trim()) resetQuickState();
       }
+    }, true);
+
+    // Only an explicit chord invokes a command. Ordinary spaces, Enter,
+    // pasted text and untrusted keyboard events never start work.
+    document.addEventListener('keydown', async e => {
+      if (!e.isTrusted || e.isComposing || e.repeat || e.code !== 'Space' || !e.ctrlKey ||
+          e.metaKey || e.altKey || e.shiftKey || !siteAvailable || isModalOpen || isQuickBusy()) return;
+      const target = fieldFrom(getDeepEventTarget(e));
+      if (!target || !isVisibleElement(target) || (adapter && adapter.composer() !== target)) return;
+      const match = getElementValue(target).trim().match(/^\/(improve|shorten|review|reply|continue)(?:\s+([\s\S]+))?$/);
+      if (!match) return;
+      const [,command,body] = match;
+      const chat = ['reply','continue'].includes(command);
+      if (chat ? (!adapter || !repliesEnabled || body) : (!body || !widgetEnabled)) return;
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      if (chat) {
+        if (!replies?.command(e,target,'/'+command)) toast('Wait for the answer, then use Replies in the composer.', 'neutral');
+        return;
+      }
+      currentTargetElement = target;
+      await openModal(body);
+      if (!isModalOpen || rawInput.value !== body) return;
+      const framework = {shorten:'concise',review:'expert-brief'}[command];
+      if (framework) {
+        if (!tabsContainer.querySelector('[data-framework="' + framework + '"]')) {
+          toast('This framework was removed. Choose another tab.', 'neutral');
+          return;
+        }
+        selectFrameworkTab(framework);
+      }
+      setStatus('Review your draft and click Optimize.', 'neutral');
     }, true);
 
     document.addEventListener('keydown', e => {
@@ -3089,21 +3214,19 @@
       }
       if (next?.variantCount != null) setVariantCount(next.variantCount);
       if (typeof next?.includePageContext === 'boolean') contextToggle.checked = next.includePageContext;
-      if (next && showReplies(next) !== repliesEnabled) {
+      if (next && (showReplies(next) !== repliesEnabled ||
+          (next.enableFloatingWidget !== false) !== widgetEnabled)) {
         repliesEnabled = showReplies(next);
-        if (!repliesEnabled) replies?.hide();
-        else if (siteAvailable && widgetEnabled) autoDetectAndPosition();
-      }
-      if (next && (next.enableFloatingWidget !== false) !== widgetEnabled) {
         widgetEnabled = next.enableFloatingWidget !== false;
-        if (widgetEnabled) {
-          autoDetectAndPosition();
-        } else {
+        if (!repliesEnabled) replies?.hide();
+        if (!widgetEnabled) {
           cancelQuickRun({ preserveRevert: false });
           resetQuickState();
-          observeTarget(null, null);
-          hideFloatingControls();
+          lastStarRender = null;
+          starBtn.style.display = 'none';
         }
+        if (siteAvailable && (widgetEnabled || repliesEnabled)) autoDetectAndPosition();
+        else { observeTarget(null, null); hideFloatingControls(); }
       }
     });
 
@@ -3123,11 +3246,12 @@
       setVariantCount(settings.variantCount);
       applyAdvanced(settings);
       contextToggle.checked = Boolean(settings.includePageContext);
-      if (settings.preferredFramework) activeFramework = settings.preferredFramework;
+      if (settings.autoFramework) activeFramework = 'auto';
+      else if (settings.preferredFramework) activeFramework = settings.preferredFramework;
       refreshPlatformIdentity();
       if (builtInSite || (stored.promptcraft_sites || []).includes(origin)) setSiteAvailable(true);
       await renderFrameworkTabs({ frameworks: stored.promptcraft_frameworks, settings });
-      if (siteAvailable && widgetEnabled) {
+      if (siteAvailable && (widgetEnabled || repliesEnabled)) {
         setTimeout(autoDetectAndPosition, 800);
         setTimeout(autoDetectAndPosition, 2000);
       }

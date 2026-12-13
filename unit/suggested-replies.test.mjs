@@ -249,7 +249,7 @@ test('FreeLLMAPI replies disclose destination and sample, honor style, and never
     freellmapiModel:'local/model',replyTone:'Direct',replyLength:'Short',replyExample:'Keep it simple.'};
   const f=fixture({settings});
   await f.send({type:'prepare'});
-  assert.deepEqual(f.posted.at(-1),{type:'ready',model:'local/model',provider:'freellmapi',hasExample:true});
+  assert.deepEqual(f.posted.at(-1),{type:'ready',model:'local/model',provider:'freellmapi',timeoutMs:30000,hasExample:true});
   await f.send({type:'approve',approved:true,model:'local/model',route:sender.url});
   await f.send({...generate,regenerate:'verify'});
   assert.equal(f.requests.length,1);
@@ -332,4 +332,49 @@ test('one complete JSON fence is allowed without weakening validation', () => {
     wrap(json.replace('Prepare a rollback plan.', 'sk-or-v1-' + 'a'.repeat(40)))]) {
     assert.equal(validateSuggestedReplies(raw, turns), null);
   }
+});
+
+test('custom reply timeout reports timeout and never implies user cancellation', async t => {
+  t.mock.timers.enable({apis:['setTimeout']});
+  let started;
+  const ready = new Promise(resolve=>{started=resolve;});
+  const f=fixture({settings:{replyTimeout:60},response:(_,init)=>new Promise((resolve,reject)=>{
+    init.signal.addEventListener('abort',()=>reject(init.signal.reason));
+    started();
+  })});
+  await enable(f);
+  assert.equal(f.posted[0].timeoutMs,60000);
+  const pending=f.send(generate);
+  await ready;
+  t.mock.timers.tick(59000);
+  assert.equal(f.requests[0].init.signal.aborted,false);
+  t.mock.timers.tick(1000);
+  await pending;
+  assert.equal(f.posted.at(-1).code,'TIMEOUT');
+  f.close();
+});
+test('connection failures have a distinct retryable reply status',async()=>{
+  const f=fixture({response:async()=>{throw Error('network');}});
+  await enable(f);
+  await f.send(generate);
+  assert.equal(f.posted.at(-1).code,'CONNECTION');
+  f.close();
+});
+
+test('regeneration uses a bounded single-intent request, checks the answer and accepts full legacy batches', async () => {
+  const one = [replies[1]];
+  const f = fixture({response:async()=>Response.json({choices:[{message:{content:JSON.stringify({replies:one})}}]})});
+  await enable(f);
+  await f.send({...generate, regenerate:'verify'});
+  const body = JSON.parse(f.requests[0].init.body);
+  assert.equal(body.max_tokens,144);
+  assert.match(body.messages[0].content,/one possible next message/);
+  assert.doesNotMatch(body.messages[0].content,/- advance:|- alternative:/);
+  assert.deepEqual(f.posted.at(-1).replies,one);
+  const raw = JSON.stringify({replies:one});
+  assert.equal(validateSuggestedReplies(raw,turns),null);
+  assert.equal(validateSuggestedReplies(raw,turns,'advance'),null);
+  assert.equal(validateSuggestedReplies(raw,turns,'constructor'),null);
+  assert.deepEqual(validateSuggestedReplies(JSON.stringify({replies}),turns,'verify'),replies);
+  f.close();
 });
