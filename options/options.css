@@ -664,3 +664,4 @@ body {
   color: var(--accent-fg);
 }
 
+.reply-sites { display:flex; flex-wrap:wrap; align-items:center; gap:var(--space-3); font-size:var(--text-sm); }

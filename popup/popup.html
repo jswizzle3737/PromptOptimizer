@@ -42,11 +42,20 @@
       </button>
     </div>
   </header>
-  <label class="pc-switch pc-replies-toggle" title="Show Suggested Replies on supported chat sites. Generation requires approval in each chat.">
-    <span class="pc-switch__label">Suggested Replies</span>
-    <input type="checkbox" role="switch" id="replies-toggle" disabled>
-    <span class="pc-switch__track"><span class="pc-switch__thumb"></span></span>
-  </label>
+  <div class="pc-toggles">
+    <label class="pc-switch" title="Show Suggested Replies on supported chats. Each chat requires approval.">
+      <input type="checkbox" role="switch" id="replies-toggle" disabled>
+      <span class="pc-switch__track"><span class="pc-switch__thumb"></span></span>Replies
+    </label>
+    <label class="pc-switch" title="Show the floating optimizer and reply controls on supported sites">
+      <input type="checkbox" role="switch" id="widget-toggle" disabled>
+      <span class="pc-switch__track"><span class="pc-switch__thumb"></span></span>Floating button
+    </label>
+    <label class="pc-switch" title="Repair typing errors before optimizing from the floating button">
+      <input type="checkbox" role="switch" id="repair-toggle" disabled>
+      <span class="pc-switch__track"><span class="pc-switch__thumb"></span></span>Quick repair
+    </label>
+  </div>
 
   <!-- ── First run ───────────────────────────────────────────────── -->
   <section class="pc-onboarding" id="onboarding-view" hidden aria-labelledby="onboarding-title">
@@ -97,6 +106,11 @@
 
   <main class="pc-main" id="main-view">
 
+    <div class="pc-connection" id="local-panel" hidden>
+      <span role="status" id="local-state"></span>
+      <select aria-label="FreeLLMAPI model" class="pc-input" id="local-model"></select>
+      <button type="button" class="pc-linkbtn" id="local-check">Retry</button>
+    </div>
     <section class="pc-callout pc-callout--accent pc-setup" id="setup-card" hidden aria-labelledby="setup-title">
       <span class="pc-callout__icon" data-icon="key" data-icon-size="15"></span>
       <div class="pc-callout__body pc-setup__body">
@@ -140,6 +154,7 @@
         <span class="pc-switch__track"><span class="pc-switch__thumb"></span></span>
         <span class="pc-switch__label">Use page context</span>
       </label>
+      <button type="button" class="pc-btn pc-btn--ghost pc-btn--sm" id="fix-grammar">Fix grammar</button>
       <button type="button" class="pc-btn pc-btn--ghost pc-btn--sm" id="ask-first-btn"
               title="Answer up to three questions before the rewrite">
         <span data-icon="brain" data-icon-size="13"></span><span>Ask me first</span>
@@ -226,6 +241,11 @@
       <span class="pc-site__text" id="site-text"></span>
       <button type="button" class="pc-btn pc-btn--ghost pc-btn--sm" id="site-toggle-btn" hidden></button>
     </div>
+    <nav class="pc-shortcuts" aria-label="Saved prompts">
+      <button class="pc-linkbtn" id="open-history">History</button>
+      <button class="pc-linkbtn" id="open-favorites" title="Show prompts saved with the Favorite label">Favorites</button>
+      <button class="pc-linkbtn" id="open-library">Library</button>
+    </nav>
   </main>
 
   <!-- ── History ─────────────────────────────────────────────────── -->

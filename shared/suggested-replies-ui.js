@@ -1,3 +1,4 @@
+export { repliesAllowed } from './suggested-replies.js';
 import { REPLY_PORT, REPLY_HOSTS, byteLength, validateReplyContext, validateSuggestedReplies } from './suggested-replies.js';
 
 // Live-host selectors are candidates; fail closed on ambiguous roots/editors.
@@ -126,10 +127,11 @@ export function visibleReplySnapshot(adapter) {
 export function sameReplySnapshot(a,b) {
   return Boolean(a && b && a.element === b.element && a.signature === b.signature);
 }
-export function chooseReplyDockPosition({anchor,star,width,height,bounds,blockers,clear=()=>true}) {
+export function chooseReplyDockPosition({anchor,star,width,height,bounds,blockers,preferred,clear=()=>true}) {
   if(width<=0||height<=0)return null;
   const candidates=[[anchor.right-width,anchor.top-height-8],[star.right+6,star.top],[star.left-width-6,star.top],
     [anchor.right+8,anchor.top],[anchor.left-width-8,anchor.top],[star.left,star.top-height-8],[star.left,star.bottom+8]];
+  if(preferred)candidates.unshift(preferred);
   for(const [left,top] of candidates) {
     const r={left,top,right:left+width,bottom:top+height};
     if(r.left>=bounds.left+8 && r.top>=bounds.top+8 && r.right<=bounds.right-8 && r.bottom<=bounds.bottom-8 &&
@@ -219,7 +221,24 @@ export function mountSuggestedReplies({root,readDraft,insert,canUse,notify}, {
     timer=0,requestTimer=0,handshake=0,surfaceTimer=0,threadObserver=null,surfaceObserver=null,
     state='idle',pending=null,cache=null,lastAttempt=null,stable=null,streaming=false,retryAt=0,collapsed=false,
     renderedState=null,renderedBatch=null,renderedEnabled=false,threadTimer=0,consentModel='';
-  const announce=text=>{status.textContent=text;toggle.title=(enabled?'Visible chat excerpts go to OpenRouter. ':'')+text;};
+  let destination='OpenRouter', preferred=null, drag=null, moved=false;
+  toggle.style.touchAction='none';
+  toggle.addEventListener('pointerdown',e=>{
+    if(e.button!==0 || !e.isTrusted)return;
+    moved=false;
+    drag={x:e.clientX,y:e.clientY,left:dock.offsetLeft,top:dock.offsetTop};
+    toggle.setPointerCapture(e.pointerId);
+  });
+  toggle.addEventListener('pointermove',e=>{
+    if(!drag)return;
+    const dx=e.clientX-drag.x, dy=e.clientY-drag.y;
+    if(!moved && Math.hypot(dx,dy)<5)return;
+    moved=true;
+    preferred=[drag.left+dx,drag.top+dy];
+    dock.style.left=preferred[0]+'px';dock.style.top=preferred[1]+'px';
+  });
+  toggle.addEventListener('lostpointercapture',()=>{drag=null;if(moved)place();});
+  const announce=text=>{status.textContent=text;toggle.title=(enabled?'Visible chat excerpts go to '+destination+'. ':'')+text;};
   const problem=text=>{announce(text);notify?.(text);};
   const valid=()=>canUse()&&!document.hidden&&document.hasFocus()&&location.href===route&&geometry&&
     adapter.composer()===geometry.target&&geometry.target===composerAtConsent&&adapter.threadRoot()===threadAtConsent;
@@ -252,7 +271,8 @@ export function mountSuggestedReplies({root,readDraft,insert,canUse,notify}, {
     renderedEnabled=enabled;renderedState=state;renderedBatch=batch;
     items.replaceChildren();
     if(enabled&&state==='loading')for(let i=0;i<3;i++)items.append(button('…',()=>{},true));
-    if(enabled&&state==='ready'&&batch)for(const reply of batch.replies)items.append(button(reply.text,()=>{
+    if(enabled&&state==='ready'&&batch)for(const reply of batch.replies){
+      const choice=button(reply.text,()=>{
       if(!valid()||dock.hidden||items.hidden||adapter.streaming()||cache!==batch||state!=='ready')return;
       if(!sameReplySnapshot(batch,visibleReplySnapshot(adapter))){state='empty';render();announce('Context changed. Retry.');return;}
       const target=adapter.composer();
@@ -261,7 +281,25 @@ export function mountSuggestedReplies({root,readDraft,insert,canUse,notify}, {
       }
       if(insertReplyIntoEmptyComposer(adapter,target,reply.text,readDraft,insert)){announce('Reply inserted. Review and send manually.');notify('Suggested reply inserted.');}
       else notify('Insertion not confirmed. Check your composer.');
-    }));
+      });
+      const refresh=button('↻',()=>{
+        if(!valid() || cache!==batch || pending || !sameReplySnapshot(batch,visibleReplySnapshot(adapter)))return;
+        if(Date.now()<retryAt){notify('Try again in '+Math.ceil((retryAt-Date.now())/1000)+' seconds.');return;}
+        const id=crypto.randomUUID();
+        pending={...batch,id,replace:reply.intent};
+        state='loading';render();
+        requestTimer=setTimeout(()=>{
+          if(pending?.id===id){cancel();state='ready';render();problem('Timed out. Original suggestions kept.');}
+        },12000);
+        try{port.postMessage({type:'generate',id,route,turns:batch.context,regenerate:reply.intent});}
+        catch{close('Connection unavailable.');}
+      });
+      refresh.title='Regenerate this suggestion';
+      refresh.setAttribute('aria-label','Regenerate '+reply.intent+' suggestion');
+      refresh.classList.add('pc-sr-refresh');
+      const pair=document.createElement('span');pair.className='pc-sr-pair';
+      pair.append(choice,refresh);items.append(pair);
+    }
     if(enabled&&['error','empty','rate'].includes(state))items.append(button(state==='rate'?'Cooldown / retry':'Retry',()=>{
       if(Date.now()<retryAt){announce('Cooldown active. Retry later.');return;}
       cancel();state='idle';lastAttempt=null;cache=null;render();consider();
@@ -270,7 +308,8 @@ export function mountSuggestedReplies({root,readDraft,insert,canUse,notify}, {
     if(hadItemFocus&&!dock.hidden)toggle.focus({preventScroll:true});
   }
   function place() {
-    if(!geometry||!canUse()||document.hidden||adapter.composer()!==geometry.target){dock.hidden=true;return;}
+    if(!geometry||!canUse()||document.hidden||adapter.composer()!==geometry.target||
+        !isEmptyReplyComposer(geometry.target,readDraft)){dock.hidden=true;return;}
     const {anchor,star,controls}=geometry;
     const focused=items.getRootNode().activeElement;
     const hadItemFocus=items.contains(focused);
@@ -284,7 +323,7 @@ export function mountSuggestedReplies({root,readDraft,insert,canUse,notify}, {
       dock.classList.toggle('is-vertical',layout==='vertical');items.hidden=layout==='compact';
       expand.hidden=!(enabled&&items.hidden&&items.childElementCount);
       expand.setAttribute('aria-expanded',String(!items.hidden));
-      const r=chooseReplyDockPosition({anchor,star,width:dock.offsetWidth,height:dock.offsetHeight,bounds:viewport(),blockers,clear});
+      const r=chooseReplyDockPosition({anchor,star,width:dock.offsetWidth,height:dock.offsetHeight,bounds:viewport(),blockers,preferred,clear});
       if(r){
         dock.style.left=r.left+'px';dock.style.top=r.top+'px';dock.style.visibility='visible';
         if(hadItemFocus&&items.hidden&&!expand.hidden)expand.focus({preventScroll:true});
@@ -295,7 +334,7 @@ export function mountSuggestedReplies({root,readDraft,insert,canUse,notify}, {
   }
 
   function consider() {
-    if(!enabled)return;
+    if(!enabled || !isEmptyReplyComposer(geometry?.target,readDraft))return;
     if(!valid()){close('Conversation changed or tab inactive. Enable again.');return;}
     if(adapter.streaming()){
       if(!streaming){cancel();cache=null;lastAttempt=null;state='idle';render();}
@@ -351,7 +390,16 @@ export function mountSuggestedReplies({root,readDraft,insert,canUse,notify}, {
     });
     surfaceObserver.observe(document.body,{childList:true,subtree:true,attributes:true,attributeFilter:['aria-label','aria-busy','data-testid','hidden','disabled']});
   }
+  document.addEventListener('input',e=>{
+    if(!geometry || !(e.target===geometry.target || geometry.target.contains(e.target)))return;
+    if(!isEmptyReplyComposer(geometry.target,readDraft)){
+      if(!consentPanel.hidden)close();
+      if(pending || timer){cancel();lastAttempt=null;state=cache?'ready':'idle';render();}
+      dock.hidden=true;
+    }else{place();if(enabled)consider();}
+  },true);
   toggle.addEventListener('click',e=>{
+    if(moved && e.detail){moved=false;return;}
     if(!e.isTrusted)return;
     if(port){close();return;}
     if(!geometry||!canUse()||document.hidden||!document.hasFocus()||adapter.composer()!==geometry.target){
@@ -361,30 +409,33 @@ export function mountSuggestedReplies({root,readDraft,insert,canUse,notify}, {
     if(!thread){problem('Suggested Replies cannot identify a unique conversation on this page. Open a chat and retry.');return;}
     route=location.href;threadAtConsent=thread;composerAtConsent=geometry.target;
     let p;try{p=connect();}catch{close('Extension unavailable.');problem('Extension unavailable. Reload it in chrome://extensions and refresh the chat.');return;}
-    port=p;toggle.textContent='Connecting…';announce('Checking OpenRouter settings…');
+    port=p;toggle.textContent='Connecting…';announce('Checking reply settings…');
     handshake=setTimeout(()=>{close('Connection timed out.');problem('Suggested Replies could not connect. Reload the extension and retry.');},10000);
     p.onDisconnect.addListener(()=>{if(port===p){close('Connection closed. Enable again.');problem('Suggested Replies disconnected. Enable again after checking extension Settings.');}});
     p.onMessage.addListener(m=>{
       if(port!==p)return;
       if(!valid()){close();return;}
       if(m.type==='unavailable'){
-        const msg={NO_KEY:'Open PromptOptimizer Settings → OpenRouter and save an API key.',SETTINGS:'Check the saved OpenRouter model and key in Settings.',STORAGE_BLOCKED:'Protected extension storage is unavailable. Reload the extension.'}[m.code]||'Suggested Replies unavailable.';
+        const msg={NO_KEY:'Save the selected reply provider’s API key in Settings.',SETTINGS:'Check your reply model, key and writing example in Settings.',STORAGE_BLOCKED:'Protected extension storage is unavailable. Reload the extension.'}[m.code]||'Suggested Replies unavailable.';
         close(msg);problem(msg);return;
       }
       if(m.type==='ready'){
         if(enabled||consentModel||typeof m.model!=='string'||!m.model)return;
         clearTimeout(handshake);
         consentModel=m.model;
-        disclosure.textContent='Allow PromptOptimizer to send up to six visible conversation turns (4,000 bytes) to OpenRouter and its model provider using '+m.model+'? API charges may apply. Only this conversation is enabled. Nothing is sent until you choose Allow.';
+        destination=m.provider==='freellmapi'?'FreeLLMAPI':'OpenRouter';
+        const recipient=destination==='FreeLLMAPI'?'FreeLLMAPI at 127.0.0.1:31415, which may forward requests upstream':'OpenRouter and its model provider';
+        disclosure.textContent='Allow up to six visible turns (4,000 bytes)'+(m.hasExample?' and your saved writing example':'')+
+          ' to go to '+recipient+'? Model: '+m.model+'. Charges may apply. Only this conversation is enabled.';
         consentPanel.hidden=false;
         decline.focus({preventScroll:true});
         handshake=setTimeout(()=>{close('Consent expired.');problem('Consent expired. Select Replies again.');},90000);
         return;
       }
       if(m.type==='enabled'&&!enabled){
-        clearTimeout(handshake);consentPanel.hidden=true;consentModel='';enabled=true;toggle.textContent='Replies · Cloud';toggle.setAttribute('aria-pressed','true');
+        clearTimeout(handshake);consentPanel.hidden=true;consentModel='';enabled=true;toggle.textContent=destination==='FreeLLMAPI'?'Replies · Local':'Replies · Cloud';toggle.setAttribute('aria-pressed','true');
         toggle.setAttribute('aria-label','Disable Suggested Replies');
-        announce('On: visible conversation excerpts leave this device.');render();observe();consider();return;
+        announce('Visible excerpts may be forwarded to a model provider.');render();observe();consider();return;
       }
       if(m.type!=='result'||!pending||m.id!==pending.id)return;
       clearTimeout(requestTimer);requestTimer=0;
@@ -392,10 +443,23 @@ export function mountSuggestedReplies({root,readDraft,insert,canUse,notify}, {
       if(adapter.streaming()||!sameReplySnapshot(prior,visibleReplySnapshot(adapter))){state='empty';render();announce('Conversation changed. Retry.');return;}
       if(m.code==='SETTINGS_CHANGED'){close('Provider settings changed. Enable again.');return;}
       const replies=m.code==='OK'?validateSuggestedReplies(JSON.stringify({replies:m.replies}),prior.context):null;
+      if(prior.replace){
+        const replacement=replies?.find(r=>r.intent===prior.replace);
+        const updated=prior.replies.map(r=>r.intent===prior.replace?replacement:r);
+        const validSet=replacement && validateSuggestedReplies(JSON.stringify({replies:updated}),prior.context);
+        if(validSet && prior.replies.find(r=>r.intent===prior.replace).text!==replacement.text){
+          cache={element:prior.element,signature:prior.signature,context:prior.context,replies:validSet};
+          announce('Suggestion updated.');
+        }else{
+          retryAt=Date.now()+Math.max(0,Number(m.retryMs)||0);
+          problem(m.code==='RATE_LIMIT'?'Cooldown active. Try again in '+Math.ceil(m.retryMs/1000)+' seconds.':'No new safe suggestion. Original kept.');
+        }
+        state='ready';render();return;
+      }
       if(replies){cache={...prior,replies};state='ready';announce('Three replies ready.');}
       else{cache=null;state=m.code==='RATE_LIMIT'?'rate':['EMPTY','UNSAFE_OR_EMPTY'].includes(m.code)?'empty':'error';
         retryAt=Date.now()+Math.max(0,Number(m.retryMs)||0);
-        const msg={RATE_LIMIT:'Rate limited. Retry after cooldown.',PROVIDER_AUTH:'OpenRouter rejected the key. Check Settings.',PROVIDER_CREDIT:'OpenRouter reports insufficient credits. Choose a free model or check your account.',PROVIDER_MODEL:'The configured OpenRouter model is unavailable. Check Settings.',PROVIDER_ERROR:'OpenRouter returned an error. Retry or check Settings.',UNSAFE_OR_EMPTY:'No eligible visible text or possible credential. Scroll to the latest reply and retry.',EMPTY:'The model did not return three valid distinct replies. Retry or choose another model.',CANCELLED:'Request cancelled. Retry when ready.'}[m.code]||'Generation unavailable. Retry or check Settings.';
+        const msg={RATE_LIMIT:'Rate limited. Retry after cooldown.',PROVIDER_AUTH:'Provider rejected the key. Check Settings.',PROVIDER_CREDIT:'Provider reports insufficient credits. Choose a free model or check your account.',PROVIDER_MODEL:'The configured reply model is unavailable. Check Settings.',PROVIDER_ERROR:'Provider returned an error. Retry or check Settings.',UNSAFE_OR_EMPTY:'No eligible visible text or possible credential. Scroll to the latest reply and retry.',EMPTY:'The model did not return three valid distinct replies. Retry or choose another model.',CANCELLED:'Request cancelled. Retry when ready.'}[m.code]||'Generation unavailable. Retry or check Settings.';
         problem(msg);}
       render();
     });

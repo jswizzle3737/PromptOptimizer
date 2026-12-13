@@ -101,6 +101,8 @@
     .pc-suggested-replies { position: fixed; display: flex; align-items:center; gap:4px; z-index:2147483646; pointer-events:auto; max-width:calc(100vw - 16px); }
     .pc-suggested-replies[hidden], .pc-sr-items[hidden], .pc-sr-chip[hidden] { display:none !important; }
     .pc-suggested-replies.is-vertical, .pc-suggested-replies.is-vertical .pc-sr-items { flex-direction:column; align-items:stretch; }
+    .pc-sr-pair {display:inline-flex;gap:2px;}
+    .pc-sr-chip.pc-sr-refresh {padding:0 6px;}
     .pc-sr-items { display:flex; gap:4px; }
     .pc-sr-chip { font:inherit; font-size:var(--text-xs); height:30px; max-width:112px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; padding:0 9px; color:var(--accent-fg); background:var(--bg-raised); border:1px solid var(--accent-border); border-radius:var(--radius-full); box-shadow:var(--shadow-2); cursor:pointer; }
     .pc-sr-chip:focus-visible { outline:2px solid var(--border-focus); outline-offset:2px; }
@@ -2651,6 +2653,7 @@
     let positionRafId = 0;
     let lastStarRender = null;
 
+    const showReplies = settings => suggestedReplies?.repliesAllowed(settings, location.hostname) === true;
     let repliesEnabled = false;
     const replies = suggestedReplies?.mountSuggestedReplies({
       root, readDraft: getElementValue,
@@ -3081,8 +3084,8 @@
       }
       if (next?.variantCount != null) setVariantCount(next.variantCount);
       if (typeof next?.includePageContext === 'boolean') contextToggle.checked = next.includePageContext;
-      if (next && (next.suggestedRepliesEnabled !== false) !== repliesEnabled) {
-        repliesEnabled = next.suggestedRepliesEnabled !== false;
+      if (next && showReplies(next) !== repliesEnabled) {
+        repliesEnabled = showReplies(next);
         if (!repliesEnabled) replies?.hide();
         else if (siteAvailable && widgetEnabled) autoDetectAndPosition();
       }
@@ -3106,7 +3109,7 @@
         stored = await readPageState(['settings', 'frameworks', 'sites']);
       } catch {}
       const settings = stored.promptcraft_settings || {};
-      repliesEnabled = settings.suggestedRepliesEnabled !== false;
+      repliesEnabled = showReplies(settings);
       widgetEnabled = settings.enableFloatingWidget !== false;
       quickRepairCached = settings.quickRepairEnabled !== false;
       quickEngineCached = settings.preferredEngine || DEFAULT_ENGINE;

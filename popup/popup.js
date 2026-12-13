@@ -1,3 +1,4 @@
+import { STATS, discoverModels, safeModel } from '../shared/local-tools.js';
 import {
   getSettings, getHistory, getSites, takePendingPrompt, PROVIDER_DEFAULTS
 } from '../shared/storage.js';
@@ -167,22 +168,85 @@ document.addEventListener('DOMContentLoaded', async () => {
 
   /* -------------------------------------------------------------- Theming */
   const settings = await getSettings();
-  const repliesToggle = document.getElementById('replies-toggle');
-  repliesToggle.checked = settings.suggestedRepliesEnabled !== false;
-  repliesToggle.disabled = false;
-  repliesToggle.addEventListener('change', async () => {
-    const enabled = repliesToggle.checked;
-    repliesToggle.disabled = true;
-    try {
-      await writeUserData('saveSettings', { suggestedRepliesEnabled: enabled });
-      toast(enabled ? 'Replies on. Approve generation in each chat.' : 'Replies off');
-    } catch (error) {
-      repliesToggle.checked = !enabled;
-      toast(error.message, 'danger');
-    } finally {
-      repliesToggle.disabled = false;
+  const switches = {
+    suggestedRepliesEnabled: document.getElementById('replies-toggle'),
+    enableFloatingWidget: document.getElementById('widget-toggle'),
+    quickRepairEnabled: document.getElementById('repair-toggle')
+  };
+  for (const [key,control] of Object.entries(switches)) {
+    control.checked = settings[key] !== false;
+    control.disabled = false;
+    control.onchange = async () => {
+      const enabled = control.checked;
+      control.disabled = true;
+      try {
+        await writeUserData('saveSettings', { [key]: enabled });
+        if (enabled && key === 'suggestedRepliesEnabled') toast(switches.enableFloatingWidget.checked ?
+          'Replies on. Approve generation in each chat.' : 'Enable the floating button to see Replies.');
+      } catch (error) {
+        control.checked = !enabled;
+        toast(error.message,'danger');
+      } finally { control.disabled = false; }
+    };
+  }
+
+  const localPanel = document.getElementById('local-panel');
+  const health = document.getElementById('local-state');
+  const check = document.getElementById('local-check');
+  const models = document.getElementById('local-model');
+  const grammar = document.getElementById('fix-grammar');
+  let generation = 0, poll;
+  async function refreshLocal() {
+    clearTimeout(poll);
+    const revision = ++generation;
+    localPanel.hidden = state.engine !== 'freellmapi';
+    if (localPanel.hidden || document.hidden) return;
+    const s = await getSettings();
+    const usage = (await chrome.storage.local.get(STATS))[STATS];
+    if (revision !== generation) return;
+    const key = s.freellmapiApiKey.trim();
+    const current = safeModel(s.freellmapiModel,s) ? s.freellmapiModel : 'auto';
+    function list(ids) {
+      const last = usage?.lastLocalModel;
+      const options = new Set([current, ...(safeModel(last,s)?[last]:[]), ...ids, 'auto']);
+      models.replaceChildren(...Array.from(options,id=>new Option(id+(id===last?' · last used':''),id)));
+      models.value = current;
     }
-  });
+    list([]);
+    models.disabled = !key;
+    check.disabled = !!key;
+    check.textContent = key ? 'Retry' : 'Set up';
+    health.dataset.state = 'pending';
+    health.textContent = key ? 'Connecting…' : 'Key needed';
+    if (!key) return;
+    try {
+      const ids = await discoverModels(key);
+      if (revision !== generation) return;
+      list(ids);
+      health.textContent = 'Connected';
+      health.title = 'FreeLLMAPI · '+ids.length+' models advertised';
+      health.dataset.state = 'ok';
+      check.textContent = 'Refresh';
+    } catch(error) {
+      if (revision !== generation) return;
+      health.dataset.state = 'offline';
+      health.textContent = 'Offline';
+      health.title = error.message;
+    } finally {
+      if (revision === generation) {
+        check.disabled = false;
+        poll = setTimeout(refreshLocal,health.dataset.state==='ok'?30000:10000);
+      }
+    }
+  }
+  check.onclick = () => check.textContent==='Set up' ? chrome.runtime.openOptionsPage() : refreshLocal();
+  models.onchange = async () => {
+    models.disabled = true;
+    try { await writeUserData('saveSettings',{freellmapiModel:models.value}); }
+    catch(error){ toast(error.message,'danger'); }
+    finally { refreshLocal(); }
+  };
+  document.addEventListener('visibilitychange', refreshLocal);
 
   state.theme = settings.theme || 'dark';
   applyTheme(document.documentElement, state.theme);
@@ -216,10 +280,12 @@ document.addEventListener('DOMContentLoaded', async () => {
        every other site — a per-run choice silently reverted to the default there. */
     onChange: async v => {
       state.engine = v;
+      refreshLocal();
       await writeUserData('saveSettings', { preferredEngine: v });
     }
   });
   state.engine = engineSelect.getValue();
+  refreshLocal();
   el.engineSlot.appendChild(engineSelect.element);
 
   /* Variant count: how many alternative rewrites each optimization produces.
@@ -257,7 +323,9 @@ document.addEventListener('DOMContentLoaded', async () => {
   chrome.storage.onChanged.addListener((changes, area) => {
     if (area !== 'local' || !changes.promptcraft_settings?.newValue) return;
     const next = changes.promptcraft_settings.newValue;
-    repliesToggle.checked = next.suggestedRepliesEnabled !== false;
+    for (const [key,control] of Object.entries(switches)) control.checked=next[key]!==false;
+    const old = changes.promptcraft_settings.oldValue || {};
+    if (next.freellmapiApiKey!==old.freellmapiApiKey || next.freellmapiModel!==old.freellmapiModel) refreshLocal();
     advanced.update(next);
     preferredTarget = next.preferredTarget;
     refreshTargetBadge();
@@ -533,7 +601,7 @@ document.addEventListener('DOMContentLoaded', async () => {
       ? `${icon('close', { size: 14 })}<span>Cancel</span>`
       : `${icon('wand', { size: 14 })}<span>Optimize</span>`;
     el.optimizeBtn.title = busy ? 'Stop this request' : 'Optimize prompt (Ctrl+Enter)';
-    el.askFirstBtn.disabled = busy;
+    el.askFirstBtn.disabled = grammar.disabled = busy;
     editableCtrl.setEditable(Boolean(state.latest && !busy));
     resultActions.update({ ...actionState(), busy });
   }
@@ -994,6 +1062,29 @@ document.addEventListener('DOMContentLoaded', async () => {
     });
   }
 
+  grammar.onclick = async () => {
+    const text = el.rawPrompt.value.trim();
+    if (state.busy) return;
+    if (!text) { el.rawPrompt.focus(); toast('Enter a prompt first'); return; }
+    setBusy(true);
+    setStatus('Checking grammar…','neutral');
+    try {
+      currentRun = startRun({action:'repair',text,engine:state.engine},{onApproval:reviewSend});
+      const result = await currentRun.promise;
+      if (!result) {setStatus('Cancelled','neutral');return;}
+      if (!result.changed) {
+        setStatus('Draft unchanged','neutral');
+        toast(result.error || ({offline:'Select an AI engine',too_long:'Use up to 2,000 characters',
+          structured_tokens:'Structured references preserved',drift_rejected:'Correction changed too much'}[result.skipped] || 'No correction needed'));
+        return;
+      }
+      pushUndoSnapshot();
+      applyResult({...result,optimized:result.repaired},text);
+      setStatus('Grammar checked','success');
+    } catch(error) {setStatus('Check failed','danger');toast(error.message,'danger');}
+    finally {secretNotice.hide();currentRun=null;setBusy(false);}
+  };
+
   el.optimizeBtn.addEventListener('click', () => {
     if (state.busy) { currentRun?.cancel(); return; }
     optimize();
@@ -1065,9 +1156,16 @@ document.addEventListener('DOMContentLoaded', async () => {
   /* ------------------------------------------------------------- Library */
   /* Saved prompts, with a fill-in form for {{variables}}. The chosen text
      becomes the result on screen, ready to copy. */
+  let favoritesOnly = false;
   const libraryPicker = createLibraryPicker({
     idPrefix: 'popup-lib',
-    getEntries: getLibrary,
+    getEntries: async () => {
+      const entries=await getLibrary();
+      if (!favoritesOnly) return entries;
+      const favorites=entries.filter(e=>e.labels?.some(l=>/^favou?rites?$/i.test(l)));
+      if (!favorites.length) toast('Save a prompt with the label Favorite to find it here.');
+      return favorites;
+    },
     onClose: () => {
       el.libraryToggle.setAttribute('aria-pressed', 'false');
       el.libraryToggle.classList.remove('is-active');
@@ -1098,10 +1196,15 @@ document.addEventListener('DOMContentLoaded', async () => {
   });
   el.librarySlot.appendChild(libraryPicker.element);
 
-  function setLibraryOpen(open) {
+  document.getElementById('open-history').onclick=()=>setHistoryOpen(true);
+  document.getElementById('open-favorites').onclick=()=>setLibraryOpen(true,true);
+  document.getElementById('open-library').onclick=()=>setLibraryOpen(true);
+  function setLibraryOpen(open, favorites=false) {
+    favoritesOnly=favorites;
     if (!open) { libraryPicker.close(); return; }
     setHistoryOpen(false);
     libraryPicker.open();
+    el.librarySlot.scrollIntoView({block:'nearest'});
     el.libraryToggle.setAttribute('aria-pressed', 'true');
     el.libraryToggle.classList.add('is-active');
   }
@@ -1151,6 +1254,7 @@ document.addEventListener('DOMContentLoaded', async () => {
       await verifyProvider(provider, { apiKey: key, model: PROVIDER_DEFAULTS[provider]?.model });
       await writeUserData('saveSettings', { [`${provider}ApiKey`]: key, preferredEngine: provider });
       state.engine = provider;
+      refreshLocal();
       engineSelect.setValue(provider, { silent: true });
       el.setupKey.value = '';
       el.setupCard.hidden = true;

@@ -191,7 +191,7 @@
       <section class="pc-section" id="sec-keys">
         <header class="pc-section__head">
           <h2>API keys</h2>
-          <p>Suggested Replies uses your configured OpenRouter model and key. Show or hide the button in the extension popup. Approve each chat before sending visible conversation excerpts to OpenRouter. Charges may apply. No reply is sent automatically.</p>
+          <p>FreeLLMAPI runs at 127.0.0.1:31415 and may forward requests to another provider.</p>
           <p>Bring your own key or connect a local gateway. Credentials stay in local extension storage and go only to the chosen endpoint.</p>
         </header>
 
@@ -373,6 +373,45 @@
           <h2>Guidelines</h2>
           <p>Rules injected into every optimization, plus local behavior preferences.</p>
         </header>
+
+        <div class="pc-card" id="reply-preferences">
+          <h3>Suggested Replies</h3>
+          <p class="pc-field__hint">Use the popup switch to hide Replies everywhere. Each conversation requires approval before sharing visible excerpts. Charges may apply.</p>
+          <div class="pc-grid-2">
+            <label class="pc-field">Provider
+              <select class="pc-input" id="replyProvider"><option value="freellmapi">FreeLLMAPI</option><option value="openrouter">OpenRouter</option></select>
+            </label>
+            <div class="pc-field">Show on
+              <div class="reply-sites">
+                <label><input type="checkbox" id="repliesChatGPT"> ChatGPT</label>
+                <label><input type="checkbox" id="repliesGemini"> Gemini</label>
+                <label><input type="checkbox" id="repliesClaude"> Claude</label>
+              </div>
+            </div>
+            <label class="pc-field">Tone
+              <select class="pc-input" id="replyTone"><option>Friendly</option><option>Direct</option><option>Professional</option><option>Casual</option></select>
+            </label>
+            <label class="pc-field">Length
+              <select class="pc-input" id="replyLength"><option>Short</option><option>Medium</option><option>Detailed</option></select>
+            </label>
+          </div>
+          <label class="pc-field">Writing examples (optional)
+            <textarea id="replyExample" class="pc-textarea" maxlength="600" rows="3" placeholder="Paste a few examples of how you reply. Omit private details."></textarea>
+            <span class="pc-field__hint">Up to 600 characters. Included in each approved reply request. Clear and save to remove.</span>
+          </label>
+        </div>
+
+        <div class="pc-card">
+          <h3>Usage on this device</h3>
+          <p id="usage-summary" class="pc-field__hint"></p>
+          <h3>Back up preferences</h3>
+          <p class="pc-field__hint">Includes appearance, reply preferences, widget switches, intensity, mode, history limit and variants. Excludes keys, provider destinations, examples, prompts, history and permissions.</p>
+          <div class="reply-sites">
+            <button type="button" id="backup-settings" class="pc-btn pc-btn--secondary pc-btn--sm">Export preferences</button>
+            <button type="button" id="restore-settings" class="pc-btn pc-btn--secondary pc-btn--sm">Restore preferences</button>
+            <input hidden type="file" id="preferences-file" accept=".json,application/json">
+          </div>
+        </div>
 
         <div class="pc-card">
           <div class="pc-field">

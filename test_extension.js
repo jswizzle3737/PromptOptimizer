@@ -3273,7 +3273,7 @@ async function runTests() {
            deliver(){const m=messages.filter(x=>x.type==='generate').at(-1);handler({type:'result',id:m.id,code:'OK',replies:candidates});},
           state(){const dock=root.querySelector('.pc-suggested-replies'),items=dock.querySelector('.pc-sr-items');
             return {enabled:dock.querySelector('button').getAttribute('aria-pressed'),hidden:dock.hidden,
-              replies:[...items.querySelectorAll('button')].map(b=>b.textContent),collapsed:items.hidden,
+              replies:[...items.querySelectorAll('button:not(.pc-sr-refresh)')].map(b=>b.textContent),collapsed:items.hidden,
               focus:shadow.activeElement?.textContent,itemsBusy:items.hidden,
               generated:messages.filter(m=>m.type==='generate').length,cancelled:messages.filter(m=>m.type==='cancel').length,
               closed,submits,draft:editor.value,notifications:[...notifications],
@@ -3303,7 +3303,7 @@ async function runTests() {
         await pageClient.send('Input.dispatchMouseEvent',{...point,type:'mousePressed',button:'left',clickCount:1});
         await pageClient.send('Input.dispatchMouseEvent',{...point,type:'mouseReleased',button:'left',clickCount:1});
       };
-      const srToggle='.pc-suggested-replies > button:first-child',srExpand='.pc-suggested-replies > button:nth-child(2)',srFirst='.pc-sr-items > button:first-child';
+      const srToggle='.pc-suggested-replies > button:first-child',srExpand='.pc-suggested-replies > button:nth-child(2)',srFirst='.pc-sr-items .pc-sr-pair:first-child > button:first-child';
       try{
         if((await srState()).generated!==0)throw Error('Generated before opt-in');
         await srClick(srToggle);
@@ -3320,7 +3320,7 @@ async function runTests() {
         await srWait(v=>v.replies.length===3&&v.replies[0]==="Prepare the release checklist.",'three replies');
         // Focus a chip, then induce an unchanged mutation; the focused button
         // must survive rather than being replaced by an equivalent new node.
-        await srEval('(__srLife.root.querySelector(".pc-sr-items > button").focus(),__srLife.answer.append(document.createTextNode("")),true)');
+        await srEval('(__srLife.root.querySelector(".pc-sr-items button").focus(),__srLife.answer.append(document.createTextNode("")),true)');
         await sleep(300);
         if((await srState()).focus!=='Prepare the release checklist.')throw Error('Keyboard focus lost on unchanged render');
         await pageClient.send('Input.dispatchKeyEvent',{type:'keyDown',key:'Escape',code:'Escape',windowsVirtualKeyCode:27});
@@ -3338,7 +3338,7 @@ async function runTests() {
         // Changing geometry alone must not create another request.
         await srEval('(__srLife.place(),true)');await sleep(250);
         if((await srState()).generated!==1)throw Error('Reposition regenerated replies');
-        await srEval('(__srLife.answer.textContent="Second synthetic answer.",true)');
+        await srEval('(__srLife.editor.value="",__srLife.answer.textContent="Second synthetic answer.",true)');
         await srWait(v=>v.generated===2,'regeneration on changed answer');
         await srEval('(__srLife.mount.hide(),true)');
         await srWait(v=>v.closed&&v.enabled==='false','disable disconnect');

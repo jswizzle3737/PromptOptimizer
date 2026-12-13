@@ -46,7 +46,7 @@ async function requireStorageIsolation() {
 }
 const suggestedReplies = createSuggestedRepliesWorker({ requireStorageIsolation, getSettings });
 const PUBLIC_SETTINGS = ['theme', 'preferredEngine', 'preferredFramework', 'variantCount',
-  'includePageContext', 'suggestedRepliesEnabled', 'enableFloatingWidget', 'quickRepairEnabled', 'modeId', 'preferredTarget', 'optimizationIntensity'];
+  'includePageContext', 'repliesChatGPT', 'repliesGemini', 'repliesClaude', 'suggestedRepliesEnabled', 'enableFloatingWidget', 'quickRepairEnabled', 'modeId', 'preferredTarget', 'optimizationIntensity'];
 function publicSettings(value) {
   return Object.fromEntries(PUBLIC_SETTINGS.filter(key => value && Object.hasOwn(value, key) &&
     ['boolean', 'number', 'string'].includes(typeof value[key])).map(key => [key, value[key]]));
@@ -73,7 +73,9 @@ chrome.storage.onChanged.addListener(async (changes, area) => {
   if (area !== 'local' || !(await storageIsolationReady)) return;
   if (changes.promptcraft_settings) {
     const {oldValue = {}, newValue = {}} = changes.promptcraft_settings;
-    if (['openrouterApiKey', 'openrouterModel', 'suggestedRepliesEnabled', 'enableFloatingWidget'].some(key => oldValue[key] !== newValue[key])) suggestedReplies.invalidate();
+    if (['openrouterApiKey', 'openrouterModel', 'freellmapiApiKey', 'freellmapiModel',
+      'replyProvider', 'replyTone', 'replyLength', 'replyExample', 'repliesChatGPT',
+      'repliesClaude', 'repliesGemini', 'suggestedRepliesEnabled', 'enableFloatingWidget'].some(key => oldValue[key] !== newValue[key])) suggestedReplies.invalidate();
   }
   const relayed = {};
   for (const key of ['promptcraft_settings', 'promptcraft_frameworks', SITES_KEY]) {

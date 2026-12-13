@@ -143,6 +143,8 @@ export const DEFAULT_SETTINGS = {
   preferredFramework: 'smart-expand',
   enableFloatingWidget: true,
   suggestedRepliesEnabled: true,
+  repliesChatGPT: true, repliesGemini: true, repliesClaude: true,
+  replyProvider: 'freellmapi', replyLength: 'Medium', replyTone: 'Friendly', replyExample: '',
   quickRepairEnabled: true,
   allowCloudFallback: false,
   fallback1Engine: '',
@@ -249,6 +251,12 @@ export async function migrateSettings(stored, retiredKeyHashes = RETIRED_OPENROU
     (stored?.schemaVersion === SCHEMA_VERSION || hasNamedCloudFallback);
 
   merged.suggestedRepliesEnabled = merged.suggestedRepliesEnabled !== false;
+  for (const flag of ['repliesChatGPT','repliesGemini','repliesClaude']) merged[flag] = merged[flag] !== false;
+  for (const [name, choices] of Object.entries({
+    replyProvider:['freellmapi','openrouter'], replyLength:['Short','Medium','Detailed'],
+    replyTone:['Professional','Casual','Direct','Friendly']
+  })) if (!choices.includes(merged[name])) merged[name] = DEFAULT_SETTINGS[name];
+  merged.replyExample = typeof merged.replyExample === 'string' ? merged.replyExample.trim().slice(0,600) : '';
   merged.quickRepairEnabled = merged.quickRepairEnabled !== false;
 
   Object.assign(merged, optimizationPatch(merged));

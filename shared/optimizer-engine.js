@@ -1,3 +1,4 @@
+import { recordUsage, tokenCount } from './local-tools.js';
 import { getFrameworks, generateOfflineOptimization, analyzePromptSignals } from './frameworks.js';
 import { getOfflineClarifyQuestions, parseQuestions } from './clarify.js';
 import { buildEmailDraftTask, splitSubject } from './email-draft.js';
@@ -391,6 +392,7 @@ async function readEventStream(response, spec, onToken, onActivity) {
   let text = '';
   let truncated = false;
   let finished = false;
+  let tokens = null;
 
   const handleLine = line => {
     if (!line.startsWith('data:')) return;
@@ -401,6 +403,7 @@ async function readEventStream(response, spec, onToken, onActivity) {
     if (data.error || data.type === 'error') {
       throw new Error(`${spec.name} stream error: ${data.error?.message || 'unknown error'}`);
     }
+    tokens = tokenCount(data) ?? tokens;
     const ev = spec.parseEvent(data);
     if (ev.delta) { text += ev.delta; onToken(ev.delta); }
     if (ev.truncated) truncated = true;
@@ -418,7 +421,7 @@ async function readEventStream(response, spec, onToken, onActivity) {
     }
     buffer += decoder.decode();
     if (buffer) handleLine(buffer);
-    return { text, truncated };
+    return { text, truncated, tokens };
   } finally {
     if (!finished) {
       try { await reader.cancel(); } catch { /* already closed */ }
@@ -460,6 +463,7 @@ export async function sendProviderRequest(engine, params, timeoutMs, io = {}) {
     userMessage: params.userMessage ?? params.rawPrompt
   });
 
+  const started = Date.now();
   for (let attempt = 0; attempt <= MAX_RETRIES; attempt++) {
     if (signal?.aborted) throw new CancelledError();
 
@@ -530,12 +534,15 @@ export async function sendProviderRequest(engine, params, timeoutMs, io = {}) {
           /event-stream/i.test(response.headers.get('Content-Type') || '');
         if (!isEventStream) {
           const data = await response.json();
+          if (spec.extract(data)) recordUsage(engine, params.model, started, tokenCount(data));
           if (!streaming) return { spec, data };
           const text = spec.extract(data) || '';
           if (text) onToken(text);
           return { spec, streamed: { text, truncated: Boolean(spec.truncated(data)) } };
         }
-        return { spec, streamed: await readEventStream(response, spec, onToken, arm) };
+        const streamed = await readEventStream(response, spec, onToken, arm);
+        if (streamed.text) recordUsage(engine, params.model, started, streamed.tokens);
+        return { spec, streamed };
       }
     } catch (err) {
       const e = failure(err);

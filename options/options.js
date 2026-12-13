@@ -1,3 +1,5 @@
+import { STATS, discoverModels, portableSettings } from '../shared/local-tools.js';
+import { detectSecrets } from '../shared/secrets.js';
 import {
   getSettings, OPENROUTER_FREE_MODELS, OPENROUTER_MODEL_PRESETS, PROVIDER_DEFAULTS,
   PROVIDER_MODEL_PRESETS, clampMaxHistory,
@@ -98,6 +100,37 @@ document.addEventListener('DOMContentLoaded', async () => {
   };
 
   const settings = await getSettings();
+  const replyControls = Object.fromEntries(Array.from($('reply-preferences').querySelectorAll('input,select,textarea'), c=>[c.id,c]));
+  for (const [name,c] of Object.entries(replyControls)) {
+    if (c.type==='checkbox') c.checked=settings[name];
+    else c.value=settings[name];
+    c.addEventListener('input',syncDirtyState);
+  }
+  const showUsage = stats => {
+    $('usage-summary').textContent = stats?.count ?
+      `${stats.count} responses · ${Math.round(stats.totalMs/stats.count)} ms average · ${stats.tokens} tokens reported by ${stats.reported} responses. Last response took ${stats.lastMs} ms. Includes connection tests.`
+      : 'No responses recorded yet. Only timing and provider-reported token counts are counted.';
+  };
+  showUsage((await chrome.storage.local.get(STATS))[STATS]);
+  $('backup-settings').onclick = async () => downloadJson('promptoptimizer-preferences.json',
+    {format:'promptoptimizer-preferences-1',settings:portableSettings(await getSettings())});
+  $('restore-settings').onclick = () => $('preferences-file').click();
+  $('preferences-file').onchange = async e => {
+    const file=e.target.files[0]; e.target.value='';
+    if(!file)return;
+    try {
+      if(isDirty) throw Error('Save your edits before restoring.');
+      if(file.size>32768) throw Error('File is too large.');
+      const backup=JSON.parse(await file.text());
+      if(backup?.format!=='promptoptimizer-preferences-1'||!backup.settings) throw Error('Invalid preferences file.');
+      const patch=portableSettings(backup.settings);
+      if(!Object.keys(patch).length || Object.keys(patch).length!==Object.keys(backup.settings).length)
+        throw Error('Unsupported settings in this file.');
+      if(!confirm('Restore these preferences and reload Settings? '+Object.keys(patch).join(', ')))return;
+      await writeUserData('saveSettings',patch);
+      location.reload();
+    }catch(error){toast(error.message,'danger');}
+  };
   let theme = settings.theme || 'dark';
   let frameworkOptions = [];
   let savedSnapshot = null;
@@ -119,6 +152,7 @@ document.addEventListener('DOMContentLoaded', async () => {
       preferredEngine: engineSelect,
       preferredFramework: frameworkSelect,
       ...advanced.selects,
+      ...replyControls,
       fallback1Engine: fallback1.engineSelect,
       fallback1Model: el.fallback1Model,
       fallback2Engine: fallback2.engineSelect,
@@ -699,15 +733,9 @@ document.addEventListener('DOMContentLoaded', async () => {
 
       const key = el.localGatewayApiKey.value.trim();
       if (!key) throw new Error('Enter your FreeLLMAPI key first.');
-      const headers = { Authorization: `Bearer ${key}` };
-      const res = await fetch(`${baseUrl}/models`, { headers, redirect: 'error', signal: AbortSignal.timeout(12000) });
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      const data = await res.json();
-      const seen = new Set(PROVIDER_MODEL_PRESETS.freellmapi.map(m => m.id));
-      const discovered = (data.data || [])
-        .map(m => ({ id: String(m.id || '').trim(), name: String(m.name || m.id || '').trim() }))
-        .filter(m => m.id && !seen.has(m.id));
-
+      const ids = await discoverModels(key);
+      if (key !== el.localGatewayApiKey.value.trim()) return;
+      const discovered = ids.filter(id=>id!=='auto').map(id=>({id,name:id}));
       if (!discovered.length) {
         localGatewayModels = PROVIDER_MODEL_PRESETS.freellmapi.slice();
         localGatewayPreset.setModels(localGatewayModels);
@@ -1445,6 +1473,7 @@ document.addEventListener('DOMContentLoaded', async () => {
   // Live sync across tabs/popup/content
   chrome.storage.onChanged.addListener((changes, area) => {
     if (area !== 'local') return;
+    if (changes[STATS]) showUsage(changes[STATS].newValue);
     if (changes[LIBRARY_KEY]) refreshLibrary();
     if (changes[HISTORY_KEY]) refreshHistory();
     if (changes[FRAMEWORKS_KEY]) {
@@ -1492,6 +1521,9 @@ document.addEventListener('DOMContentLoaded', async () => {
     el.saveBtn.disabled = true;
     el.saveBtn.innerHTML = '<span class="pc-spinner"></span><span>Saving…</span>';
     try {
+      if (patch.replyExample && (detectSecrets(patch.replyExample).length || Object.entries(submitted).some(
+        ([name,value])=>name.endsWith('ApiKey') && value && patch.replyExample.includes(value))))
+        throw Error('Remove credentials from the reply examples.');
       if ('maxHistoryItems' in patch) patch.maxHistoryItems = clampMaxHistory(patch.maxHistoryItems, 20);
       for (const engine of ['gemini', 'openai', 'anthropic', 'openrouter', 'freellmapi']) {
         const field = engine + 'Model';

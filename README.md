@@ -202,25 +202,25 @@ Every theme is handcrafted with custom tokens, tailored typography, and **100% W
 
 ## 🚀 Installation Guide
 
-### Option 1: Load Unpacked in Chrome (Developer Mode)
+### Install in Chrome 140 or later
 
-1. Clone or download this repository:
-   ```bash
-   git clone https://github.com/jswizzle3737/PromptOptimizer.git
-   ```
-2. Open Google Chrome and navigate to `chrome://extensions/`.
-3. In the top-right corner, toggle **Developer mode** to **ON**.
-4. Click **Load unpacked** in the top-left corner.
-5. Select the `prompt-optimizer-extension` folder.
-6. Pin **PromptOptimizer** to your browser toolbar for instant access!
+1. [Download the packaged extension](https://github.com/jswizzle3737/PromptOptimizer/releases/download/v1.9.0/promptoptimizer-1.9.0.zip) and extract it into a permanent folder.
+2. Open `chrome://extensions` and enable **Developer mode**.
+3. Choose **Load unpacked** and select the extracted folder containing `manifest.json`. Pin PromptOptimizer to the toolbar.
+4. To update an unpacked installation, replace the files in the same folder and click **Reload**. Refresh open chat tabs. Removing the extension erases local settings.
 
----
-
-### Option 2 — FreeLLMAPI
+### Connect FreeLLMAPI
 
 Start FreeLLMAPI at `http://127.0.0.1:31415` on the computer running Chrome. In Settings → API keys, paste your local key, fetch models, select a supported model, then test and save. The extension uses the OpenAI-compatible `/v1/models` and `/v1/chat/completions` endpoints. The server may forward requests upstream.
 
-Use **Suggested Replies** in the popup to show or hide Suggested Replies across supported chats. Generation still requires OpenRouter and approval in the conversation.
+The popup shows local connectivity and models when FreeLLMAPI is selected. Choose a model from the dropdown if the server does not support `auto`. Offline templates work without a key.
+
+### Quick controls
+
+- **Replies** shows the chat control on supported sites when **Floating button** is on. Settings → Guidelines lets you choose ChatGPT, Gemini or Claude, set length and tone, add examples and select FreeLLMAPI or OpenRouter. The model comes from the selected provider’s settings.
+- Click **Replies** in a chat and review the disclosure. After approval, visible excerpts and your optional writing example go to the selected provider. Suggestions never send themselves. Drag the button, press Escape to collapse, or use ↻ beside a suggestion to replace only that choice. A 15-second cooldown limits repeated requests.
+- **Quick repair** controls the automatic first step of the floating optimizer. **Fix grammar** in the popup checks a draft separately. Save prompts with a **Favorite** label to find them in Favorites.
+- Usage statistics and JSON preference backups are in Settings under Guidelines. Backups exclude credentials, provider destinations, samples and chat text. Export prompts and frameworks separately.
 
 ---
 
