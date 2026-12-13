@@ -521,8 +521,8 @@ body {
 .pc-toggles .pc-switch { min-height: 30px; color: var(--text-primary); font-weight: 500; font-size: 12px; }
 .pc-frameworkbar { padding-block: 7px; max-height: 100px; overflow-y: auto; }
 .pc-frameworkbar .pc-segmented { gap: 2px; }
-.pc-frameworkbar .pc-segmented__icon { display: none; }
-.pc-frameworkbar .pc-segmented__item { flex: auto; padding: 0 6px; justify-content: center; }
+.pc-frameworkbar .pc-segmented__icon { display: inline-flex; flex-shrink: 0; }
+.pc-frameworkbar .pc-segmented__item { gap: 4px; flex: auto; padding: 0 6px; justify-content: center; }
 .pc-frameworkbar .pc-segmented__item > span:last-child { overflow: hidden; text-overflow: ellipsis; }
 .pc-frameworkbar .pc-segmented__item[aria-selected=true] {
   background: var(--accent); color: var(--text-on-accent); outline-color: var(--text-on-accent);

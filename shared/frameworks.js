@@ -208,7 +208,7 @@ const V1100_DEFAULTS = {
 
 // 1.11.0: sharper instructions, emoji icons that match each framework, and the
 // new Expert Brief framework. Only untouched shipped fields are replaced.
-const REFRESHED_DEFAULTS = {
+const V1110_DEFAULTS = {
   "smart-expand": {
     "icon": "\u2728",
     "tagline": "Expand a rough ask into a goal-first brief with constraints, edge cases and a checkable result.",
@@ -246,7 +246,7 @@ const REFRESHED_DEFAULTS = {
 // the output format and a request for quoted evidence, framed neutrally.
 // Unlike the examples it is modelled on, it never invents facts: unknowns
 // become [bracketed placeholders] and the model is told to ask for them.
-const EXPERT_BRIEF = {
+const V1110_EXPERT_BRIEF = {
   id: 'expert-brief',
   name: 'Expert Brief',
   icon: '\uD83C\uDFAF',
@@ -256,8 +256,47 @@ const EXPERT_BRIEF = {
   template: "Act as a {{persona}}.\n\n{{prompt}}\n\nUse the context given and focus first on what an expert would check. Return the requested format in plain language. Cite the source for each finding; ask for missing facts that would change the answer."
 };
 
+// 1.12 keeps paragraph briefs separate from structured source reviews.
+// The latter is an original adaptation of GC AI's public Easy Prompt examples.
+// https://gc.ai/blog/ai-prompts-for-lawyers and https://gc.ai/features/easy-prompt
+const REFRESHED_DEFAULTS = {
+  'smart-expand': {
+    ...V1110_DEFAULTS['smart-expand'],
+    systemPrompt: 'Rewrite as an outcome-first task. Preserve the starting point, explicit limits and exact deliverable. Distinguish completed work from what remains. Add a checkable success criterion only when it follows from the goal. For a build, name the smallest next change and its acceptance check. For a simple ask, stay brief. Leave unknowns open. Return only the rewritten prompt.'
+  },
+  rtf: {
+    ...V1110_DEFAULTS.rtf,
+    systemPrompt: 'Return only a prompt with three sections. Role: preserve the requested perspective or choose one relevant specialty without inventing credentials or authority. Task: use one active instruction with the subject, inputs, scope and exclusions. Format: specify the deliverable, audience and exact output constraints once. Preserve literal examples, field names and units. Omit unsupported details.'
+  },
+  create: {
+    ...V1110_DEFAULTS.create,
+    systemPrompt: 'Return only the rewritten prompt. Use CREATE in order. Context: separate source material from instructions. Role: identify the perspective if relevant. Explicit instructions: order dependent actions and retain exclusions. Audience: use only the audience given. Tone: preserve the requested voice and examples. Expected output: state the artifact and any acceptance criteria once. Omit empty sections and never supply unstated background.',
+    template: '### Context and task\n{{prompt}}\n\n### Instructions\n1. Use the supplied facts and required wording.\n2. Match the stated audience and tone.\n\n### Expected output\n- Return the requested deliverable directly.'
+  },
+  'chain-of-thought': {
+    ...V1110_DEFAULTS['chain-of-thought'],
+    systemPrompt: 'Return only a decision or analysis prompt. Preserve the question, constraints and criteria. For a choice, compare viable options on the same criteria. For a diagnosis, test the leading explanation against a counterexample. Ask for the conclusion first, decisive evidence, material uncertainty and what would change the result. Do not ask for private reasoning or invented confidence scores.',
+    template: '### Question\n{{prompt}}\n\n### Reasoning\n1. Check assumptions against the evidence.\n2. Test the conclusion against counterexamples.\n\n### Answer\n- Lead with the conclusion, decisive reasons and uncertainty.'
+  },
+  concise: {
+    ...V1110_DEFAULTS.concise,
+    systemPrompt: 'Return only the shortest complete version of the draft. Start with a verb. Keep negations, exceptions, quantities, identifiers, quoted text, language and exact output constraints. Combine only equivalent requirements. Use separate bullets if merging clauses would change their meaning. Add no role, context, steps or commentary. Leave an already minimal request intact.'
+  },
+  'expert-brief': {
+    ...V1110_EXPERT_BRIEF,
+    systemPrompt: 'Return only one plain paragraph of two to four imperative sentences. Name the action, subject and relevant perspective without inventing facts. Select the few checks that most affect the outcome. Ask for a usable deliverable in the stated format, with exact support for factual findings where applicable. Keep the question neutral. Ask for missing information only when it would change the answer. No headings or lists.',
+    template: 'Act as an expert in the subject, using the supplied context. {{prompt}} Cite sources for material findings. Ask only about gaps that could change the result.'
+  },
+  'gc-review': {
+    id: 'gc-review', name: 'GC Review', icon: '⚖️', isDefault: true,
+    tagline: 'Turn a rough request into a structured review with evidence, impact and next steps.',
+    systemPrompt: 'Rewrite the draft as a neutral, evidence-based review prompt. Return only the prompt. Use short headings and numbered checks. Role: name the relevant reviewer and the side represented only if known. Context: identify the exact material, goal and constraints. Preserve defined terms, dates and jurisdiction. Never assume missing facts, governing law or access to a document. Task: select two to four concrete checks that fit the request. For an NDA, consider exclusions, disclosure duties and survival. For code, consider failure behavior, compatibility and tests. Do not assume a defect exists. Format: respect any explicit output contract. Otherwise rank material findings by impact and pair each with a pinpoint quote or reference, consequence and practical revision. Verification: separate evidence from inference, flag missing sources, and ask only questions that could change the recommendation. Never fabricate quotations or citations.',
+    template: '### Role\nAct as a reviewer in the relevant field.\n\n### Context\n{{prompt}}\n\n### Task\n1. Check material issues neutrally.\n2. Flag missing evidence.\n\n### Format\n- Unless specified, rank findings by impact. Include source, consequence and fix.'
+  }
+};
+
 /** Default frameworks added after first install. Each is offered once, so a deleted one stays deleted. */
-const ADDED_DEFAULTS = [EXPERT_BRIEF];
+const ADDED_DEFAULTS = [REFRESHED_DEFAULTS['expert-brief'], REFRESHED_DEFAULTS['gc-review']];
 const OFFERED_KEY = 'promptcraft_frameworks_offered';
 
 export const DEFAULT_FRAMEWORKS = [...LEGACY_DEFAULT_FRAMEWORKS.map(fw => ({ ...fw, ...REFRESHED_DEFAULTS[fw.id] })), ...ADDED_DEFAULTS];
@@ -294,9 +333,10 @@ export function migrateFrameworks(stored) {
     if (fw && typeof fw === 'object' && fw.isDefault === true) {
       const legacy = LEGACY_DEFAULT_FRAMEWORKS.find(d => d.id === fw.id);
       const next = REFRESHED_DEFAULTS[fw.id];
-      if (legacy && next) {
+      const last = fw.id === 'expert-brief' ? V1110_EXPERT_BRIEF : V1110_DEFAULTS[fw.id];
+      if (last && next && Object.hasOwn(REFRESHED_DEFAULTS, fw.id)) {
         const patch = {};
-        const prior = [legacy, V190_DEFAULTS[fw.id], V1100_DEFAULTS[fw.id]];
+        const prior = [legacy, V190_DEFAULTS[fw.id], V1100_DEFAULTS[fw.id], last];
         for (const field of ['icon', 'tagline', 'systemPrompt', 'template']) {
           if (prior.some(p => p?.[field] !== undefined && fw[field] === p[field]) && fw[field] !== next[field]) patch[field] = next[field];
         }
@@ -466,7 +506,17 @@ export function generateOfflineOptimization(rawPrompt, frameworkId = 'smart-expa
 
   if (fw.template && typeof fw.template === 'string') {
     const values = { prompt: trimmed, persona, audience, deliverable };
-    return fw.template.replace(/{{(prompt|persona|audience|deliverable)}}/g, (_, key) => values[key]) + targetSection;
+    const task = fw.template.replace(/{{(prompt|persona|audience|deliverable)}}/g, (_, key) => values[key]);
+    // Respect the built-in output shape even when a provider falls back to offline.
+    // Custom templates retain their normal response section.
+    if (fw.isDefault && fw.template === REFRESHED_DEFAULTS[fw.id]?.template) {
+      const note = options.targetNote ? '**Target model note:** ' + options.targetNote : '';
+      const guidance = [mode, RESPONSE_STYLE.replaceAll('\n- ', ' '), note].filter(Boolean).join(' ');
+      if (fw.id === 'expert-brief') return task.trimEnd() + ' ' + guidance;
+      if (['rtf', 'gc-review'].includes(fw.id)) return task + '\n- ' + guidance;
+      if (fw.id === 'concise') return task + '\n\n' + guidance;
+    }
+    return task + targetSection;
   }
 
   // Never invent an audience or deliverable for a template-free custom framework.

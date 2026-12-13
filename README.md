@@ -89,18 +89,29 @@ PromptOptimizer delivers a consistent, distraction-free optimization experience 
 
 Answer first. Use short headings and bullets for longer prose. Keep the fewest words that preserve meaning and evidence. Explicit requirements for length, language, tone and output format take priority. A JSON-only request should produce JSON without prose or Markdown.
 
-The six frameworks and task modes apply this guidance to provider and offline rewrites. Upgrades refresh untouched built-in fields and preserve edited fields and custom frameworks.
+The seven frameworks and task modes apply this guidance to provider and offline rewrites. Upgrades refresh untouched built-in fields and preserve edited fields and custom frameworks.
 
 | Framework | What it does |
 |---|---|
-| ✨ Smart Expand | Goal-first brief with constraints, edge cases and a checkable definition of done. Unknowns become `[placeholders]`. |
+| ✨ Smart Expand | Goal-first brief with constraints, edge cases and a checkable definition of done. Missing details stay open. |
 | 📐 RTF | Exactly three sections: Role, Task, Format. |
 | 🏗️ CREATE | Context, Role, numbered Instructions, Audience, Tone, Expected output. Empty sections are dropped. |
-| 🧠 Reasoning | Assumptions, options compared against criteria, edge-case check, conclusion with confidence. |
+| 🧠 Reasoning | Compare options fairly, test counterexamples and explain the decisive evidence. |
 | ⚡ Concise | The shortest complete instruction. Keeps every constraint. |
-| 🎯 Expert Brief | One plain paragraph: exact subject, expert focus areas, output format, quoted evidence, neutral framing. Asks for missing facts instead of inventing them. |
+| 🎯 Expert Brief | Summarize the task, expert perspective and key evidence in one paragraph. |
+| ⚖️ GC Review | Structure a neutral review around role, context, numbered checks and a practical deliverable. |
 
-**Expert Brief** reverse-engineers the output of GC AI's Easy Prompt. Its examples turn "Check this NDA for red flags" into one paragraph that names the document, three focus areas (confidentiality, duration, jurisdiction) and the output ("plain-English explanations"). GC AI's published method adds role, context, task, format and verification, plus neutral (non-leading) questions. Expert Brief applies the same pattern to any domain. Unlike the examples, it never invents facts such as company size or jurisdiction; those become `[bracketed placeholders]`. Existing installs get it once on upgrade. Deleting it keeps it deleted.
+**GC Review** is an independent adaptation of [GC AI’s Easy Prompt](https://gc.ai/features/easy-prompt). GC AI [describes](https://gc.ai/blog/ai-prompts-for-lawyers) expanding a short request into role, context, task and format. Its [numbered prompt examples](https://gc.ai/blog/simple-effective-legal-ai-prompting-tip-use-numbers) show how to bound the checks. The extension uses its own instructions and your selected provider. No data goes to GC AI for this feature.
+
+For example, “Check this NDA for us” could become the following brief.
+
+> **Role** — Review the NDA from our side. Ask which side we represent if it affects the result.
+>
+> **Context** — Use the supplied agreement. Flag missing exhibits and avoid assuming the governing law.
+>
+> **Task** — 1. Check exclusions. 2. Examine permitted disclosures. 3. Compare the term with surviving obligations.
+>
+> **Format** — Rank material findings by impact. Quote each relevant clause, explain the consequence and suggest a revision. State when the evidence supports no change.
 
 The defaults draw on [OpenAI's prompt engineering guide](https://developers.openai.com/api/docs/guides/prompt-engineering), [OpenAI's reasoning guidance](https://developers.openai.com/api/docs/guides/reasoning-best-practices), [Anthropic's prompting best practices](https://platform.claude.com/docs/en/build-with-claude/prompt-engineering/claude-prompting-best-practices), [Google's Gemini prompting strategies](https://ai.google.dev/gemini-api/docs/prompting-strategies) and [Nielsen Norman Group's research on scanning](https://www.nngroup.com/articles/how-users-read-on-the-web/).
 
@@ -211,7 +222,7 @@ The popup shows local connectivity and models when FreeLLMAPI is selected. Choos
 
 ### Quick controls
 
-- **Replies** shows the chat control on supported sites when **Floating button** is on. It suggests three next messages: **Continue** (keep building, or the next piece once the work is done), **Senior review** (what a senior engineer or expert would pressure-test next) and **New idea** (an inventive improvement or approach). Hover a chip to see its type. Settings → Suggested replies lets you choose ChatGPT, Gemini or Claude, set length and tone, add examples and select FreeLLMAPI or OpenRouter. The model comes from the selected provider’s settings.
+- **Replies** shows the chat control on supported sites when **Floating button** is on. Choose **Build next** for a concrete next step, **Senior review** for a targeted test or evidence check, or **New idea** for a different approach. **Continue** inserts a short local follow-up without another provider request. Hover over a suggestion to read its full text. Settings → Suggested replies lets you choose ChatGPT, Gemini or Claude, set length and tone, add examples and select FreeLLMAPI or OpenRouter. The model comes from the selected provider’s settings.
 - Click **Replies** in a chat and review the disclosure. After approval, visible excerpts and your optional writing example go to the selected provider. Suggestions never send themselves. Drag the button, press Escape to collapse, or use ↻ beside a suggestion to replace only that choice. A 15-second cooldown limits repeated requests.
 - **Quick repair** controls the automatic first step of the floating optimizer. **Fix grammar** in the popup checks a draft separately. Save prompts with a **Favorite** label to find them in Favorites.
 - Usage statistics and JSON preference backups are in Settings under Usage & backup. Backups exclude credentials, provider destinations, samples and chat text. Export prompts and frameworks separately.
@@ -242,7 +253,7 @@ prompt-optimizer-extension/
 │   ├── assist.js              # Refine, Ask-Me-First, and Secret Protection UI
 │   ├── clarify.js             # Clarification questionnaire parser
 │   ├── secrets.js             # Client-side credential & key detection heuristics
-│   ├── frameworks.js          # Optimization frameworks (Smart Expand, RTF, CREATE, Reasoning, Concise, Expert Brief)
+│   ├── frameworks.js          # Optimization frameworks (Smart Expand, RTF, CREATE, Reasoning, Concise, Expert Brief, GC Review)
 │   ├── target-profiles.js     # Model-specific XML/Markdown prompt shaping profiles
 │   ├── theme-picker.js        # Dynamic theme token dispatcher (15 designs)
 │   ├── theme.css              # Single-source-of-truth CSS custom property tokens

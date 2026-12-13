@@ -736,7 +736,7 @@ test('v1.7.0-shaped saved state survives the worker upgrade and stays private', 
   assert.doesNotMatch(JSON.stringify(safe), /fixture-upgrade-key|Synthetic upgrade instruction|Synthetic writing preference/);
   assert.equal((await send({ type: 'READ_EMAIL_STYLE' }, page)).success, false);
   const read = await send({ type: 'READ_STATE', keys: ['frameworks'] }, page);
-  assert.deepEqual(read.state.frameworks.map(f => f.id), ['custom-upgrade', 'expert-brief'], 'page widget gets migrated frameworks');
+  assert.deepEqual(read.state.frameworks.map(f => f.id), ['custom-upgrade', 'expert-brief', 'gc-review'], 'page widget gets migrated frameworks');
   assert.deepEqual(read.state.frameworks[0], framework);
 });
 

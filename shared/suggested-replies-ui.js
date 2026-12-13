@@ -1,5 +1,5 @@
 export { repliesAllowed } from './suggested-replies.js';
-import { REPLY_PORT, REPLY_HOSTS, REPLY_INTENT_LABELS, byteLength, validateReplyContext, validateSuggestedReplies } from './suggested-replies.js';
+import { REPLY_PORT, REPLY_HOSTS, REPLY_INTENT_LABELS, continuationText, byteLength, validateReplyContext, validateSuggestedReplies } from './suggested-replies.js';
 
 // Live-host selectors are candidates; fail closed on ambiguous roots/editors.
 const ADAPTERS = {
@@ -196,7 +196,7 @@ export function mountSuggestedReplies({root,readDraft,insert,canUse,notify}, {
   toggle.setAttribute('aria-pressed','false');toggle.setAttribute('aria-label','Enable Suggested Replies');
   items.className='pc-sr-items';items.setAttribute('role','group');items.setAttribute('aria-label','Suggested replies');
   status.className='pc-sr-status';status.setAttribute('role','status');status.setAttribute('aria-live','polite');
-  const expand=document.createElement('button');expand.type='button';expand.className='pc-sr-chip';expand.textContent='3';
+  const expand=document.createElement('button');expand.type='button';expand.className='pc-sr-chip';expand.textContent='4';
   items.id='pc-suggested-reply-items';
   expand.hidden=true;expand.setAttribute('aria-label','Expand suggested replies');expand.setAttribute('aria-controls',items.id);expand.setAttribute('aria-expanded','false');
   dock.append(toggle,expand,items,status);root.append(dock);
@@ -271,17 +271,18 @@ export function mountSuggestedReplies({root,readDraft,insert,canUse,notify}, {
     renderedEnabled=enabled;renderedState=state;renderedBatch=batch;
     items.replaceChildren();
     if(enabled&&state==='loading')for(let i=0;i<3;i++)items.append(button('…',()=>{},true));
-    if(enabled&&state==='ready'&&batch)for(const reply of batch.replies){
-      const choice=button(reply.text,()=>{
+    function insertChoice(text) {
       if(!valid()||dock.hidden||items.hidden||adapter.streaming()||cache!==batch||state!=='ready')return;
       if(!sameReplySnapshot(batch,visibleReplySnapshot(adapter))){state='empty';render();announce('Context changed. Retry.');return;}
       const target=adapter.composer();
       if(target!==geometry.target||!isEmptyReplyComposer(target,readDraft)){
         notify('Existing draft preserved. Clear it before inserting a reply.');return;
       }
-      if(insertReplyIntoEmptyComposer(adapter,target,reply.text,readDraft,insert)){announce('Reply inserted. Review and send manually.');notify('Suggested reply inserted.');}
+      if(insertReplyIntoEmptyComposer(adapter,target,text,readDraft,insert)){announce('Reply inserted. Review and send manually.');notify('Suggested reply inserted.');}
       else notify('Insertion not confirmed. Check your composer.');
-      });
+    }
+    if(enabled&&state==='ready'&&batch)for(const reply of batch.replies){
+      const choice=button(reply.text,()=>insertChoice(reply.text));
       const refresh=button('↻',()=>{
         if(!valid() || cache!==batch || pending || !sameReplySnapshot(batch,visibleReplySnapshot(adapter)))return;
         if(Date.now()<retryAt){notify('Try again in '+Math.ceil((retryAt-Date.now())/1000)+' seconds.');return;}
@@ -295,17 +296,27 @@ export function mountSuggestedReplies({root,readDraft,insert,canUse,notify}, {
         catch{close('Connection unavailable.');}
       });
       const label=REPLY_INTENT_LABELS[reply.intent]||reply.intent;
+      choice.dataset.direction=label;
       choice.title=label+': '+reply.text;
+      choice.setAttribute('aria-label',choice.title);
       refresh.title='Regenerate this '+label.toLowerCase()+' suggestion';
       refresh.setAttribute('aria-label','Regenerate '+label.toLowerCase()+' suggestion');
       refresh.classList.add('pc-sr-refresh');
       const pair=document.createElement('span');pair.className='pc-sr-pair';
       pair.append(choice,refresh);items.append(pair);
     }
+    if(enabled&&state==='ready'&&batch){
+      const text=continuationText(batch.context);
+      const plain=button(text,()=>insertChoice(text));
+      plain.classList.add('pc-sr-continue');
+      plain.title='Insert a simple continuation without another model request';
+      items.append(plain);
+    }
     if(enabled&&['error','empty','rate'].includes(state))items.append(button(state==='rate'?'Cooldown / retry':'Retry',()=>{
       if(Date.now()<retryAt){announce('Cooldown active. Retry later.');return;}
       cancel();state='idle';lastAttempt=null;cache=null;render();consider();
     }));
+    expand.textContent=String(items.querySelectorAll('button:not(.pc-sr-refresh)').length);
     place();
     if(hadItemFocus&&!dock.hidden)toggle.focus({preventScroll:true});
   }
@@ -458,7 +469,7 @@ export function mountSuggestedReplies({root,readDraft,insert,canUse,notify}, {
         }
         state='ready';render();return;
       }
-      if(replies){cache={...prior,replies};state='ready';announce('Three replies ready.');}
+      if(replies){cache={...prior,replies};state='ready';announce('Three suggestions and a simple continuation ready.');}
       else{cache=null;state=m.code==='RATE_LIMIT'?'rate':['EMPTY','UNSAFE_OR_EMPTY'].includes(m.code)?'empty':'error';
         retryAt=Date.now()+Math.max(0,Number(m.retryMs)||0);
         const msg={RATE_LIMIT:'Rate limited. Retry after cooldown.',PROVIDER_AUTH:'Provider rejected the key. Check Settings.',PROVIDER_CREDIT:'Provider reports insufficient credits. Choose a free model or check your account.',PROVIDER_MODEL:'The configured reply model is unavailable. Check Settings.',PROVIDER_ERROR:'Provider returned an error. Retry or check Settings.',UNSAFE_OR_EMPTY:'No eligible visible text or possible credential. Scroll to the latest reply and retry.',EMPTY:'The model did not return three valid distinct replies. Retry or choose another model.',CANCELLED:'Request cancelled. Retry when ready.'}[m.code]||'Generation unavailable. Retry or check Settings.';

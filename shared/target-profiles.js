@@ -249,6 +249,7 @@ export const FRAMEWORK_TECHNIQUES = {
   create: ['context', 'outputContract'],
   'chain-of-thought': ['decomposition', 'verification'],
   concise: ['brevity', 'outputContract'],
+  'gc-review': ['persona', 'context', 'decomposition', 'outputContract', 'verification'],
   'expert-brief': ['persona', 'context', 'outputContract', 'verification']
 };
 
