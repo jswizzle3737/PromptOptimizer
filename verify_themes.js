@@ -203,6 +203,8 @@ const AUDIT = `
   document.querySelectorAll('*').forEach(el => {
     const s = getComputedStyle(el);
     if (!el.textContent?.trim() || el.children.length) return;
+    // Color emoji paint their own colors, like the SVG icons this audit skips.
+    if (el.classList.contains('pc-emoji')) return;
     if (s.display === 'none' || s.visibility === 'hidden' || +s.opacity === 0) return;
     const r = ratio(s.color, effectiveBg(el));
     if (r !== null && r < 1.6) {

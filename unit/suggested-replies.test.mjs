@@ -274,3 +274,11 @@ test('disabled site, missing local key or credential-bearing example blocks repl
     f.close();
   }
 });
+
+test('reply intents map to continue, senior review and new idea suggestions', async () => {
+  const { REPLY_PROMPT, REPLY_INTENTS, REPLY_INTENT_LABELS } = await import('../shared/suggested-replies.js');
+  assert.deepEqual(REPLY_INTENTS.map(i => REPLY_INTENT_LABELS[i]), ['Continue', 'Senior review', 'New idea']);
+  assert.match(REPLY_PROMPT, /advance: keep building.*if the work looks finished/);
+  assert.match(REPLY_PROMPT, /verify: what a senior engineer/);
+  assert.match(REPLY_PROMPT, /alternative: an ingenious improvement/);
+});

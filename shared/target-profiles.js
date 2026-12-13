@@ -248,7 +248,8 @@ export const FRAMEWORK_TECHNIQUES = {
   rtf: ['persona', 'outputContract'],
   create: ['context', 'outputContract'],
   'chain-of-thought': ['decomposition', 'verification'],
-  concise: ['brevity', 'outputContract']
+  concise: ['brevity', 'outputContract'],
+  'expert-brief': ['persona', 'context', 'outputContract', 'verification']
 };
 
 /* Short names for the persona signals detected by the offline heuristic. */

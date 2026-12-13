@@ -1,5 +1,5 @@
 export { repliesAllowed } from './suggested-replies.js';
-import { REPLY_PORT, REPLY_HOSTS, byteLength, validateReplyContext, validateSuggestedReplies } from './suggested-replies.js';
+import { REPLY_PORT, REPLY_HOSTS, REPLY_INTENT_LABELS, byteLength, validateReplyContext, validateSuggestedReplies } from './suggested-replies.js';
 
 // Live-host selectors are candidates; fail closed on ambiguous roots/editors.
 const ADAPTERS = {
@@ -294,8 +294,10 @@ export function mountSuggestedReplies({root,readDraft,insert,canUse,notify}, {
         try{port.postMessage({type:'generate',id,route,turns:batch.context,regenerate:reply.intent});}
         catch{close('Connection unavailable.');}
       });
-      refresh.title='Regenerate this suggestion';
-      refresh.setAttribute('aria-label','Regenerate '+reply.intent+' suggestion');
+      const label=REPLY_INTENT_LABELS[reply.intent]||reply.intent;
+      choice.title=label+': '+reply.text;
+      refresh.title='Regenerate this '+label.toLowerCase()+' suggestion';
+      refresh.setAttribute('aria-label','Regenerate '+label.toLowerCase()+' suggestion');
       refresh.classList.add('pc-sr-refresh');
       const pair=document.createElement('span');pair.className='pc-sr-pair';
       pair.append(choice,refresh);items.append(pair);
