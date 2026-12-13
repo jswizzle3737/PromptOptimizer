@@ -1,5 +1,11 @@
 # PromptOptimizer changes
 
+## 1.12.2
+
+- Keep Retry available when scrolling changes the visible answer or a new answer arrives during cooldown. Scrolling alone never requests more suggestions.
+- Keep refresh progress visible while the chat layout changes.
+- Accept complete JSON replies inside one Markdown code block. Apply all existing content, privacy and context checks to the result.
+
 ## 1.12.1
 
 - Show setup for the selected provider even when another key is saved. Discard unsaved keys on provider changes.

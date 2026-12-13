@@ -242,8 +242,11 @@ export function reviewSuggestedReplyContext(replies,turns) {
 
 export function validateSuggestedReplies(raw, turns) {
   if (typeof raw !== 'string' || byteLength(raw) > 4096) return null;
+  // Some chat models wrap the entire JSON response in a Markdown code block.
+  // Accept only one complete wrapper. Prose and partial JSON still fail closed.
+  const block = raw.trim().match(/^```(?:json)?[ \t]*\r?\n([\s\S]*?)\r?\n[ \t]*```$/i);
   let replies;
-  try { replies = JSON.parse(raw).replies; } catch { return null; }
+  try { replies = JSON.parse(block ? block[1] : raw).replies; } catch { return null; }
   if (!Array.isArray(replies) || replies.length !== 3) return null;
   const result = [];
   for (const intent of REPLY_INTENTS) {

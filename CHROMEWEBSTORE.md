@@ -1,6 +1,6 @@
 # Chrome Web Store Listing — PromptOptimizer
 
-> Unsubmitted draft for PromptOptimizer 1.12.1 · Manifest V3
+> Unsubmitted draft for PromptOptimizer 1.12.2 · Manifest V3
 >
 > Items marked **TODO (you supply)** need a real value before submission. They are placeholders on purpose; the review team checks them.
 

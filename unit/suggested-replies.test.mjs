@@ -320,3 +320,16 @@ test('replies reject incomplete or refused responses even if the content looks v
     f.close();
   }
 });
+
+test('one complete JSON fence is allowed without weakening validation', () => {
+  const json = JSON.stringify({replies});
+  const wrap = value => '```json\n' + value + '\n```';
+  assert.deepEqual(validateSuggestedReplies(wrap(json), turns), replies);
+  assert.deepEqual(validateSuggestedReplies(' \n```\r\n' + json + '\r\n``` ', turns), replies);
+  for (const raw of ['Here are replies\n' + wrap(json), wrap(json) + '\nExtra',
+    wrap(json) + '\n' + wrap(json), wrap(json).slice(0,-1), wrap(json.slice(0,-1)),
+    wrap(json.replace('Build the release candidate.', 'Continue.')),
+    wrap(json.replace('Prepare a rollback plan.', 'sk-or-v1-' + 'a'.repeat(40)))]) {
+    assert.equal(validateSuggestedReplies(raw, turns), null);
+  }
+});
