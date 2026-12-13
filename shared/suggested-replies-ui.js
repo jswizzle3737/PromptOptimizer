@@ -224,7 +224,7 @@ export function insertEmptyReplyText(target, text, {readDraft, eligible, matches
   } catch { return false; }
 }
 
-export function mountSuggestedReplies({root,readDraft,insert,canUse,notify}, {
+export function mountSuggestedReplies({root,readDraft,insert,canUse,notify,locale=()=>'Auto',onInserted}, {
   adapter=createReplyAdapter(location.hostname),
   connect=()=>chrome.runtime.connect({name:REPLY_PORT})
 }={}) {
@@ -247,10 +247,10 @@ export function mountSuggestedReplies({root,readDraft,insert,canUse,notify}, {
         !consentPanel.hidden || adapter.composer() !== target || !isEmptyReplyComposer(target,readDraft)) return;
     if (adapter.streaming()) { problem('Wait for the response to finish.'); return; }
     const snapshot = snapshotNow();
-    const text = continuationText(snapshot?.context || []);
+    const text = continuationText(snapshot?.context || [],locale());
     if (pending || timer) { cancel(); lastAttempt=null; state=cache?'ready':'idle'; render(); }
     if (!insertReplyIntoEmptyComposer(adapter,target,text,readDraft,insert)) problem('Could not insert. Check your draft.');
-    else notify?.('Continuation inserted. Review and send manually.');
+    else if(onInserted) onInserted(target,''); else notify?.('Continuation inserted. Review and send manually.');
   });
   localContinue.classList.add('pc-sr-local');
   localContinue.title='Insert a continuation locally, without a model request';
@@ -408,7 +408,7 @@ export function mountSuggestedReplies({root,readDraft,insert,canUse,notify}, {
       if(target!==geometry.target||!isEmptyReplyComposer(target,readDraft)){
         notify('Existing draft preserved. Clear it before inserting a reply.');return;
       }
-      if(insertReplyIntoEmptyComposer(adapter,target,text,readDraft,insert)){announce('Reply inserted. Review and send manually.');notify('Suggested reply inserted.');}
+      if(insertReplyIntoEmptyComposer(adapter,target,text,readDraft,insert)){announce('Reply inserted. Review and send manually.');if(onInserted) onInserted(target,''); else notify('Suggested reply inserted.');}
       else notify('Insertion not confirmed. Check your composer.');
     }
     if(enabled&&state==='ready'&&batch)for(const intent of REPLY_INTENTS){
@@ -438,7 +438,7 @@ export function mountSuggestedReplies({root,readDraft,insert,canUse,notify}, {
       pair.append(choice,refresh);items.append(pair);
     }
     if(enabled&&state==='ready'&&batch){
-      const text=continuationText(batch.context);
+      const text=continuationText(batch.context,locale());
       const plain=button(text,()=>insertChoice(text));
       plain.classList.add('pc-sr-continue');
       plain.title='Insert a simple continuation without another model request';
@@ -602,12 +602,12 @@ export function mountSuggestedReplies({root,readDraft,insert,canUse,notify}, {
       const prior=pending;pending=null;
       if(adapter.streaming()||!sameReplySnapshot(prior,snapshotNow())){state='empty';render();announce('Conversation changed. Retry.');return;}
       if(m.code==='SETTINGS_CHANGED'){close('Provider settings changed. Enable again.');return;}
-      const replies=m.code==='PARTIAL'&&!prior.replace ? recoverReplies(JSON.stringify({replies:m.replies}),prior.context) : m.code==='OK'?validateSuggestedReplies(JSON.stringify({replies:m.replies}),prior.context,prior.replace):null;
+      const replies=m.code==='PARTIAL'&&!prior.replace ? recoverReplies(JSON.stringify({replies:m.replies}),prior.context,locale()) : m.code==='OK'?validateSuggestedReplies(JSON.stringify({replies:m.replies}),prior.context,prior.replace,locale()):null;
       if(prior.replace){
         const replacement=replies?.find(r=>r.intent===prior.replace);
         const updated=[...prior.replies.filter(r=>r.intent!==prior.replace),replacement];
         const raw=JSON.stringify({replies:updated});
-        const validSet=replacement && (updated.length===3 ? validateSuggestedReplies(raw,prior.context) : recoverReplies(raw,prior.context));
+        const validSet=replacement && (updated.length===3 ? validateSuggestedReplies(raw,prior.context,undefined,locale()) : recoverReplies(raw,prior.context,locale()));
         if(validSet && validSet.length===updated.length && prior.replies.find(r=>r.intent===prior.replace)?.text!==replacement.text){
           cache={element:prior.element,signature:prior.signature,context:prior.context,replies:validSet};
           announce('Suggestion updated.');
@@ -654,10 +654,10 @@ export function mountSuggestedReplies({root,readDraft,insert,canUse,notify}, {
     command(event,target,command) {
       if (!event.isTrusted || !canUse() || geometry?.target !== target || adapter.composer() !== target ||
           !document.hasFocus() || document.hidden || !consentPanel.hidden || adapter.streaming()) return false;
-      const text = command === '/continue' ? continuationText(snapshotNow()?.context || []) : '';
+      const text = command === '/continue' ? continuationText(snapshotNow()?.context || [],locale()) : '';
       if (!insertEmptyReplyText(target,text,{readDraft,command,
           eligible:el=>adapter.composer()===el && canUse(), matches:(a,b)=>a.trim()===b})) return false;
-      if (command === '/continue') { notify('Continuation inserted. Review and send manually.'); return true; }
+      if (command === '/continue') { if(onInserted) onInserted(target,command); else notify('Continuation inserted. Review and send manually.'); return true; }
       place();
       if (!port) beginConsent();
       else if (enabled && cache && sameReplySnapshot(cache,snapshotNow())) showPreview();

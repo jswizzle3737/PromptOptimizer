@@ -1,4 +1,4 @@
-import { PROVIDER_DEFAULTS } from './storage.js';
+import { LOCALES, SITE_TONES, PROVIDER_DEFAULTS } from './storage.js';
 import { THEMES } from './theme-picker.js';
 import { MODES } from './modes.js';
 import { detectSecrets } from './secrets.js';
@@ -94,6 +94,7 @@ export function recordUsage(engine, model, started, tokens) {
 const fields = {
   theme:THEMES.map(t=>t.id), modeId:MODES.map(m=>m.id),
   maxHistoryItems:Array.from({length:96},(_,i)=>i+5),
+  replyLocale:LOCALES, emailLocale:LOCALES, toneChatGPT:SITE_TONES, toneClaude:SITE_TONES, toneGemini:SITE_TONES, toneCode:SITE_TONES, toneEmail:SITE_TONES,
   autoFramework:'boolean', recordHistory:'boolean', enableFloatingWidget:'boolean', quickRepairEnabled:'boolean', suggestedRepliesEnabled:'boolean',
   repliesChatGPT:'boolean', repliesGemini:'boolean', repliesClaude:'boolean', showDiffView:'boolean',
   freellmapiTimeout:[30,45,60,90,120], replyTimeout:[15,30,60,90], replyTone:['Professional','Casual','Direct','Friendly'], replyLength:['Short','Medium','Detailed'],

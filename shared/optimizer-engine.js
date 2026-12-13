@@ -1000,6 +1000,9 @@ async function runWithFallback(engine, settings, run, io = {}) {
 export async function draftEmailReply(input, io = {}) {
   const task = buildEmailDraftTask(input);
   const saved = await getSettings();
+  task.systemPrompt += saved.emailLocale === 'Auto'
+    ? '\nFollow explicit language requests. Otherwise match the current email or draft language.'
+    : '\nWrite the output in ' + saved.emailLocale + '. Keep names, quoted text and technical terms intact.';
   const settings = routeModel(saved, input.engine || (saved.preferredEngine === 'offline' ? DEFAULT_ENGINE : saved.preferredEngine), 'reasoning');
   const engine = input.engine || (settings.preferredEngine === 'offline' ? DEFAULT_ENGINE : settings.preferredEngine);
   if (engine === 'offline') throw new Error('Choose an AI engine to draft a personalized reply.');

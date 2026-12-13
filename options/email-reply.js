@@ -336,7 +336,8 @@ function updateDraft() {
   for (const control of editButtons) control.disabled = !canEdit();
   revise.disabled = !canEdit() || !change.value.trim();
   change.disabled = Boolean(currentRun);
-  compare.disabled = undo.disabled = Boolean(currentRun) || !versions.length;
+  undo.disabled = Boolean(currentRun) || !versions.length;
+  compare.disabled = undo.disabled || !versions.at(-1);
   result.setAttribute('aria-invalid',String(stale));
 }
 function accept(response) {
@@ -351,7 +352,10 @@ function accept(response) {
   if (result.value.trim() && !stale) {
     versions.push(result.value);
     if (versions.length > 10) versions.shift();
-  } else clearVersions();
+  } else {
+    clearVersions();
+    if (!result.value.trim()) versions.push('');
+  }
   if (operation?.input.change) change.value = '';
   generated = response.truncated ? '' : response.draft;
   result.value = response.draft;
@@ -483,6 +487,7 @@ undo.onclick = () => {
   if (currentRun || !versions.length) return;
   invalidate();
   hideComparison();
+  generated = '';
   result.value = versions.pop();
   stale = false;
   updateDraft();

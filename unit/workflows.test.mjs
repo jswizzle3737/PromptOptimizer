@@ -94,3 +94,22 @@ test('keep valid suggestions and reject unsafe partial sets',()=>{
   assert.deepEqual(recoverReplies(pack('Continue.'),context),[first]);
   assert.equal(recoverReplies(pack('password=exampleOnly123'),context),null);
 });
+
+import { replyToneFor } from '../shared/suggested-replies.js';
+import { verifyRoute } from '../shared/local-tools.js';
+test('language and tone override automatic choices without changing defaults',()=>{
+  const s={toneChatGPT:'Friendly',toneCode:'Direct',replyTone:'Casual'};
+  assert.equal(replyToneFor(s,'chatgpt.com',[{text:'Help with a function'}]),'Direct');
+  assert.equal(replyToneFor(s,'chatgpt.com',[{text:'Help me with dinner'}]),'Friendly');
+  assert.equal(replyToneFor(s,'claude.ai',[]),'Casual');
+  assert.equal(continuationText([{role:'user',text:'Hello'}],'Spanish'),'Continúa.');
+});
+test('verify an explicit model against the local list before a routed request',async()=>{
+  const original=globalThis.fetch;
+  const s={routeModels:true,freellmapiApiKey:'sample-only',fastModel:'fast',reasoningModel:'offline-id'};
+  try {
+    globalThis.fetch=async()=>Response.json({data:[{id:'fast'}]});
+    await verifyRoute(s,'freellmapi','fast');
+    await assert.rejects(verifyRoute(s,'freellmapi','offline-id'),/unavailable/);
+  } finally { globalThis.fetch=original; }
+});

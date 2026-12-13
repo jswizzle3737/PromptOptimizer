@@ -1065,6 +1065,7 @@ document.addEventListener('DOMContentLoaded', async () => {
         return;
       }
       if (preRunSnapshot) pushUndoSnapshot(preRunSnapshot);
+      else if (isOptimize) pushUndoSnapshot({ text:payload.text, original:payload.text, framework:state.framework });
       if (payload.kind === 'custom') resultActions.clearCustomInput();
       applyResult(data, isOptimize ? payload.text : state.original);
     } catch (err) {
@@ -1142,7 +1143,7 @@ document.addEventListener('DOMContentLoaded', async () => {
           structured_tokens:'Structured references preserved',drift_rejected:'Correction changed too much'}[result.skipped] || 'No correction needed'));
         return;
       }
-      pushUndoSnapshot();
+      pushUndoSnapshot(currentSnapshot() || {text, original:text, framework:state.framework});
       applyResult({...result,optimized:result.repaired},text);
       setStatus('Grammar checked','success');
     } catch(error) {setStatus('Check failed','danger');toast(error.message,'danger');}

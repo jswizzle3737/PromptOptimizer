@@ -47,7 +47,7 @@ async function requireStorageIsolation() {
 }
 const suggestedReplies = createSuggestedRepliesWorker({ requireStorageIsolation, getSettings });
 const PUBLIC_SETTINGS = ['theme', 'preferredEngine', 'preferredFramework', 'variantCount',
-  'autoFramework', 'includePageContext', 'repliesChatGPT', 'repliesGemini', 'repliesClaude', 'suggestedRepliesEnabled', 'enableFloatingWidget', 'quickRepairEnabled', 'modeId', 'preferredTarget', 'optimizationIntensity'];
+  'replyLocale', 'autoFramework', 'includePageContext', 'repliesChatGPT', 'repliesGemini', 'repliesClaude', 'suggestedRepliesEnabled', 'enableFloatingWidget', 'quickRepairEnabled', 'modeId', 'preferredTarget', 'optimizationIntensity'];
 function publicSettings(value) {
   return Object.fromEntries(PUBLIC_SETTINGS.filter(key => value && Object.hasOwn(value, key) &&
     ['boolean', 'number', 'string'].includes(typeof value[key])).map(key => [key, value[key]]));
@@ -76,6 +76,7 @@ chrome.storage.onChanged.addListener(async (changes, area) => {
   if (changes.promptcraft_settings) {
     const {oldValue = {}, newValue = {}} = changes.promptcraft_settings;
     if (['openrouterApiKey', 'openrouterModel', 'freellmapiApiKey', 'freellmapiModel',
+      'replyLocale', 'toneChatGPT', 'toneClaude', 'toneGemini', 'toneCode', 'toneEmail',
       'routeModels', 'fastModel', 'replyProvider', 'replyTimeout', 'replyTone', 'replyLength', 'replyExample', 'repliesChatGPT',
       'repliesClaude', 'repliesGemini', 'suggestedRepliesEnabled'].some(key => oldValue[key] !== newValue[key])) suggestedReplies.invalidate();
   }

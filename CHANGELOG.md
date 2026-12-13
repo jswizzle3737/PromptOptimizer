@@ -1,5 +1,12 @@
 # PromptOptimizer changes
 
+## 1.15.0
+
+- Redact history, expand masking, isolate tabs and preserve draft recovery during profile changes.
+- Detect completed work, repeated requests and missing invoice details. Prioritize decisions and deadlines in long conversations.
+- Verify routed models, limit discovery response size and retry individual suggestions. Resolve conflicting learned preferences.
+- Add chat insertion Undo, language and tone preferences, gateway checks and local diagnostics.
+
 ## 1.14.0
 
 - Separate popup and email drafts. Mask common sensitive values before provider requests and flag changed scope or references.

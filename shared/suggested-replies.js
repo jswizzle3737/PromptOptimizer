@@ -25,7 +25,15 @@ Each reply must be a self-contained instruction or question in the user's reques
 Maximum 24 words and 160 characters each. Return only JSON: {"replies":[{"intent":"advance","text":"..."},{"intent":"verify","text":"..."},{"intent":"alternative","text":"..."}]}`;
 
 // This is a local, editable shortcut. No fourth model output or extra transmission.
-export function continuationText(turns) {
+export function replyToneFor(settings,hostname,turns) {
+  const site = {'chatgpt.com':'toneChatGPT','chat.openai.com':'toneChatGPT','claude.ai':'toneClaude','gemini.google.com':'toneGemini'}[hostname];
+  const source = turns.slice(-2).map(t=>t.text).join(' ');
+  const type = /\b(?:e-?mail|subject:|dear |regards|inbox)/i.test(source) ? 'toneEmail' :
+    /\x60{3}|\b(?:debug|regression|function|code|repository|compiler|unit tests?|pull request|exception|api)\b/i.test(source) ? 'toneCode' : '';
+  return [settings[type],settings[site],settings.replyTone].find(v=>['Direct','Professional','Casual','Friendly'].includes(v)) || 'Friendly';
+}
+export function continuationText(turns, locale='Auto') {
+  if (locale && locale!=='Auto') return continuationText([{role:'user',text:'Reply in '+locale}]);
   const lastUser = turns.findLast(t => t.role === 'user');
   const source = lastUser?.text || turns.at(-1)?.text || '';
   const language = preferredReplyLanguage(source);
@@ -226,14 +234,14 @@ function unsupportedPresupposition(text, user, source) {
   return Boolean(m&&!source.toLowerCase().includes(m[1].toLowerCase().trim()));
 }
 
-export function reviewSuggestedReplyContext(replies,turns) {
+export function reviewSuggestedReplyContext(replies,turns,locale='Auto') {
   const context=validateReplyContext(turns);
   if(!context)return ['invalid-context'];
   const issues=new Set();
   const latestUser=context.filter(t=>t.role==='user').at(-1)?.text || '';
   const allUser=context.filter(t=>t.role==='user').map(t=>t.text).join('\n');
   const source=context.map(t=>t.text).join('\n');
-  const lang=preferredReplyLanguage(latestUser);
+  const lang=locale==='Auto' ? preferredReplyLanguage(latestUser || context.at(-1).text) : preferredReplyLanguage('Reply in '+locale);
   const sourceTopics=topicSet(source);
   const denied=prohibitedActions(allUser);
   const signatures=replies.map(r=>executionSignature(r.text));
@@ -273,7 +281,7 @@ export function replyPromptFor(intent) {
   return lines.join('\n');
 }
 
-export function validateSuggestedReplies(raw, turns, replace) {
+export function validateSuggestedReplies(raw, turns, replace, locale) {
   if (typeof raw !== 'string' || byteLength(raw) > 4096) return null;
   // Some chat models wrap the entire JSON response in a Markdown code block.
   // Accept only one complete wrapper. Prose and partial JSON still fail closed.
@@ -300,24 +308,24 @@ export function validateSuggestedReplies(raw, turns, replace) {
     const overlap = [...a].filter(x => b.has(x)).length;
     if (!a.size || !b.size || overlap / Math.min(a.size,b.size) >= 0.8) return null;
   }
-  if (turns !== undefined && reviewSuggestedReplyContext(result,turns).length) return null;
+  if (turns !== undefined && reviewSuggestedReplyContext(result,turns,locale).length) return null;
   return result;
 }
 // Only salvage ordinary formatting, omission or duplication failures. Unsafe
 // content, refusals and unrecognized envelopes must never become suggestions.
-export function recoverReplies(raw, turns) {
+export function recoverReplies(raw, turns, locale) {
   if (typeof raw !== 'string' || byteLength(raw)>4096 || detectSecrets(raw).length) return null;
   let list;
   try { list=JSON.parse(raw).replies; } catch { return null; }
   if (!Array.isArray(list) || !list.length || list.length>3 ||
       list.some(r=>!REPLY_INTENTS.includes(r?.intent) || typeof r.text!=='string' || detectSecrets(r.text).length)) return null;
-  const issues=reviewSuggestedReplyContext(list,turns);
+  const issues=reviewSuggestedReplyContext(list,turns,locale);
   if (issues.some(i=>['restricted-action','unsupported-presupposition','invalid-context'].includes(i))) return null;
   const good=[];
   for(const row of list) {
     if (good.some(r=>r.intent===row.intent)) continue;
-    const one=validateSuggestedReplies(JSON.stringify({replies:[row]}),turns,row.intent)?.[0];
-    if (!one || reviewSuggestedReplyContext([...good,one],turns).length) continue;
+    const one=validateSuggestedReplies(JSON.stringify({replies:[row]}),turns,row.intent,locale)?.[0];
+    if (!one || reviewSuggestedReplyContext([...good,one],turns,locale).length) continue;
     const tokens = new Set(WORDS(one.text));
     if (good.some(r=>{
       const seen=new Set(WORDS(r.text));

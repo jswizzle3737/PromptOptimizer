@@ -22,6 +22,8 @@ export { THEMES, DEFAULT_THEME, migrateTheme, LEGACY_THEME_IDS, hasIcon };
 
 /** Bump when persisted shapes change. Read by `migrateSettings`. */
 export const SCHEMA_VERSION = 6;
+export const LOCALES = ['Auto', 'English', 'French', 'Spanish', 'German', 'Italian', 'Portuguese', 'Japanese', 'Chinese', 'Korean', 'Arabic', 'Hindi', 'Russian'];
+export const SITE_TONES = ['Default', 'Friendly', 'Professional', 'Direct', 'Casual'];
 
 export const MAX_HISTORY_MIN = 5;
 export const HISTORY_TEXT_LIMIT = 20000;
@@ -142,6 +144,7 @@ export const RETIRED_OPENROUTER_KEY_HASHES = new Set([
 export const DEFAULT_SETTINGS = {
   schemaVersion: SCHEMA_VERSION,
   preferredEngine: 'freellmapi',
+  replyLocale:'Auto', emailLocale:'Auto', toneChatGPT:'Default', toneClaude:'Default', toneGemini:'Default', toneCode:'Default', toneEmail:'Default',
   autoFramework: false, routeModels: false, fastModel: '', reasoningModel: '',
   preferredFramework: 'smart-expand',
   enableFloatingWidget: true,
@@ -270,6 +273,7 @@ export async function migrateSettings(stored, retiredKeyHashes = RETIRED_OPENROU
   merged.suggestedRepliesEnabled = merged.suggestedRepliesEnabled !== false;
   for (const flag of ['repliesChatGPT','repliesGemini','repliesClaude']) merged[flag] = merged[flag] !== false;
   for (const [name, choices] of Object.entries({
+    replyLocale:LOCALES, emailLocale:LOCALES, toneChatGPT:SITE_TONES, toneClaude:SITE_TONES, toneGemini:SITE_TONES, toneCode:SITE_TONES, toneEmail:SITE_TONES,
     replyProvider:['freellmapi','openrouter'], replyLength:['Short','Medium','Detailed'],
     replyTone:['Professional','Casual','Direct','Friendly']
   })) if (!choices.includes(merged[name])) merged[name] = DEFAULT_SETTINGS[name];
