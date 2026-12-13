@@ -13,6 +13,32 @@ export function safeModel(id, settings = {}) {
       field.endsWith('ApiKey') && typeof key === 'string' && key.trim() && id.includes(key.trim()));
 }
 
+// Bound the decoded response before parsing, not just the returned model IDs.
+const MAX_MODEL_LIST_BYTES = 1024 * 1024;
+async function readModelList(response) {
+  const reader = response.body?.getReader();
+  if (!reader) throw Error('Invalid model list');
+  let finished = false;
+  try {
+    const announced = Number(response.headers.get('Content-Length'));
+    if (announced > MAX_MODEL_LIST_BYTES) throw Error('Model list exceeds size limit');
+    const decoder = new TextDecoder();
+    let bytes = 0, text = '';
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) { finished = true; break; }
+      bytes += value.byteLength;
+      if (bytes > MAX_MODEL_LIST_BYTES) throw Error('Model list exceeds size limit');
+      text += decoder.decode(value, { stream: true });
+    }
+    try { return JSON.parse(text + decoder.decode()); }
+    catch { throw Error('Invalid model list'); }
+  } finally {
+    if (!finished) { try { await reader.cancel(); } catch {} }
+    reader.releaseLock();
+  }
+}
+
 export function discoverModels(key) {
   key = key.trim();
   if (!key) return Promise.reject(Error('Add a FreeLLMAPI key in Settings.'));
@@ -23,7 +49,7 @@ export function discoverModels(key) {
         cache: 'no-store', redirect: 'error', signal: AbortSignal.timeout(5000)
       });
       if (!response.ok) throw Error([401,403].includes(response.status) ? 'Check your API key' : 'HTTP ' + response.status);
-      const { data } = await response.json();
+      const { data } = (await readModelList(response)) ?? {};
       if (!Array.isArray(data)) throw Error('Invalid model list');
       return [...new Set(data.map(m => m?.id).filter(id => safeModel(id, { freellmapiApiKey:key })))].slice(0,500);
     })().finally(() => inFlight.delete(key));
