@@ -5,7 +5,7 @@ import {
 import { getFrameworks } from '../shared/frameworks.js';
 import { createSelect, escapeHtml } from '../shared/select.js';
 import { createThemeMenu, applyTheme, watchTheme, getTheme } from '../shared/theme-picker.js';
-import { icon, hydrateIcons } from '../shared/icons.js';
+import { isEmoji, icon, hydrateIcons } from '../shared/icons.js';
 import { engineOptions, ENGINE_LABELS, DEFAULT_ENGINE } from '../shared/engines.js';
 import { getLibrary, collectLabels, deriveTitle } from '../shared/library.js';
 import { createSaveSheet } from '../shared/save-sheet.js';
@@ -360,7 +360,7 @@ document.addEventListener('DOMContentLoaded', async () => {
       tab.dataset.framework = fw.id;
       tab.setAttribute('aria-selected', String(selected));
       tab.setAttribute('tabindex', selected ? '0' : '-1');
-      tab.title = fw.tagline || fw.name;
+      tab.title = [isEmoji(fw.icon) ? fw.icon : '', fw.name, fw.tagline].filter(Boolean).join(' ');
       tab.innerHTML =
         `<span class="pc-segmented__icon">${icon(fw.icon, { size: 13 })}</span>` +
         `<span>${escapeHtml(fw.name)}</span>`;

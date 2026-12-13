@@ -277,8 +277,33 @@ test('disabled site, missing local key or credential-bearing example blocks repl
 
 test('reply intents map to continue, senior review and new idea suggestions', async () => {
   const { REPLY_PROMPT, REPLY_INTENTS, REPLY_INTENT_LABELS } = await import('../shared/suggested-replies.js');
-  assert.deepEqual(REPLY_INTENTS.map(i => REPLY_INTENT_LABELS[i]), ['Continue', 'Senior review', 'New idea']);
-  assert.match(REPLY_PROMPT, /advance: keep building.*if the work looks finished/);
+  assert.deepEqual(REPLY_INTENTS.map(i => REPLY_INTENT_LABELS[i]), ['Build next', 'Senior review', 'New idea']);
+  assert.match(REPLY_PROMPT, /advance: keep building.*if the work looks finished/i);
   assert.match(REPLY_PROMPT, /verify: what a senior engineer/);
   assert.match(REPLY_PROMPT, /alternative: an ingenious improvement/);
+});
+
+test('plain continuation stays separate from model directions and follows known language requests', async () => {
+  const { continuationText } = await import('../shared/suggested-replies.js');
+  assert.equal(continuationText(turns), 'Continue.');
+  for (const [language, expected] of [['French','Continue.'],['German','Mach weiter.'],['Spanish','Continúa.']]) {
+    assert.equal(continuationText([{role:'user',text:'Reply in '+language},...turns]), expected);
+  }
+  for (const text of ['Continue.', 'Please continue!', 'Keep going', 'Go on.']) {
+    assert.equal(validateSuggestedReplies(JSON.stringify({replies:[{...replies[0], text},...replies.slice(1)]}),turns),null);
+  }
+});
+
+test('reply directions use the last answer and request a test and a different mechanism', async () => {
+  const { REPLY_PROMPT } = await import('../shared/suggested-replies.js');
+  assert.match(REPLY_PROMPT,/latest assistant answer/);
+  assert.match(REPLY_PROMPT,/concrete test, counterexample or source/);
+  assert.match(REPLY_PROMPT,/materially different mechanism/);
+  const conversation = [{role:'user',text:'Build a CSV importer.'},{role:'assistant',text:'Validation now flags bad rows.'}];
+  const suggestions = [
+    {intent:'advance',text:'Add a downloadable report of rejected CSV rows.'},
+    {intent:'verify',text:'Test quoted newlines and verify row numbers remain accurate.'},
+    {intent:'alternative',text:'Preview column mappings from sample values to reduce input errors.'}
+  ];
+  assert.deepEqual(validateSuggestedReplies(JSON.stringify({replies:suggestions}),conversation),suggestions);
 });

@@ -26,7 +26,7 @@ test('all concrete modes are distinct and include scannable prose plus format pr
   for (const m of concrete) {
     const result = buildSystemPrompt('Rewrite this prompt.', { modeId: m.id });
     assert.ok(result.includes(m.instructions), m.id);
-    assert.ok(result.includes(RESPONSE_STYLE), m.id);
+    assert.ok(result.includes(RESPONSE_STYLE) || result.includes(RESPONSE_STYLE.replaceAll('\n- ', ' ')), m.id);
     assert.match(result, /Explicit user-requested formats/);
     assert.match(result, /Never answer it/);
   }
@@ -41,7 +41,7 @@ test('all offline templates preserve the raw prompt and share compact response g
     const draft = 'Return JSON only; do not deploy.';
     const result = generateOfflineOptimization(draft, fw.id, DEFAULT_FRAMEWORKS, { modeId: 'extraction' });
     assert.ok(result.includes(draft), fw.id);
-    assert.ok(result.includes(RESPONSE_STYLE), fw.id);
+    assert.ok(result.includes(RESPONSE_STYLE) || result.includes(RESPONSE_STYLE.replaceAll('\n- ', ' ')), fw.id);
     assert.ok(result.includes(modeInstructions('extraction')), fw.id);
   }
 });
@@ -70,7 +70,7 @@ test('defaults favor concise and scannable prose without inventing extra deliver
   for (const fw of DEFAULT_FRAMEWORKS) {
     const text=generateOfflineOptimization(draft,fw.id,DEFAULT_FRAMEWORKS,{modeId:'general'});
     assert.ok(text.includes(draft));
-    assert.equal(text.split(RESPONSE_STYLE).length,2);
+    assert.equal(text.replaceAll('\n- ', ' ').split(RESPONSE_STYLE.replaceAll('\n- ', ' ')).length,2);
     assert.match(text,/fewest words/);
     assert.match(text,/headings and bullet points/);
     assert.doesNotMatch(text,/high-converting|executive copywriter|production-ready|complexity analysis/i);
@@ -99,4 +99,21 @@ test('1.9.0 upgrades only fields that match shipped text',()=>{
 test('frameworks that set their own shape are not overridden by the default headings rule', () => {
   const system = buildSystemPrompt('One paragraph, no headings.', { modeId: 'general' });
   assert.match(system, /Unless the instructions above set a different shape, group related requirements under headings/);
+});
+
+test('offline frameworks keep distinct shapes without mutating draft identifiers', () => {
+  const raw = 'Check @policy for {{party}}. Preserve section 2.';
+  const rewrite = id => generateOfflineOptimization(raw, id);
+  assert.deepEqual(rewrite('rtf').match(/^### .+$/gm), ['### Role', '### Task', '### Format']);
+  assert.doesNotMatch(rewrite('expert-brief'), /\n/);
+  const review = rewrite('gc-review');
+  assert.deepEqual(review.match(/^### .+$/gm), ['### Role', '### Context', '### Task', '### Format']);
+  assert.ok(review.includes(raw));
+  assert.match(review, /source, consequence and fix/);
+  const gc = DEFAULT_FRAMEWORKS.find(f => f.id === 'gc-review');
+  assert.match(gc.systemPrompt, /Never assume missing facts/);
+  assert.match(gc.systemPrompt, /pinpoint quote or reference/);
+  assert.match(gc.systemPrompt, /explicit output contract/);
+  const edited = {...gc, template: 'Custom {{prompt}}'};
+  assert.ok(generateOfflineOptimization(raw, edited.id, [edited]).startsWith('Custom ' + raw));
 });

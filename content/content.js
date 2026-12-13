@@ -106,6 +106,10 @@
     .pc-sr-chip.pc-sr-refresh {padding:0 6px;}
     .pc-sr-items { display:flex; gap:4px; }
     .pc-sr-chip { font:inherit; font-size:var(--text-xs); height:30px; max-width:112px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; padding:0 9px; color:var(--accent-fg); background:var(--bg-raised); border:1px solid var(--accent-border); border-radius:var(--radius-full); box-shadow:var(--shadow-2); cursor:pointer; }
+    .pc-sr-chip[data-direction] { height:44px; border-radius:12px; text-align:left; max-width:132px; min-width:106px; font-size:12px; color:var(--text-primary, var(--accent-fg)); }
+    .pc-sr-chip[data-direction]::before { content:attr(data-direction); display:block; color:var(--accent-fg); font-weight:650; font-size:11px; line-height:16px; }
+    .pc-sr-pair, .pc-sr-items { align-items:center; }
+    .pc-sr-chip.pc-sr-refresh { min-width:26px; height:32px; }
     .pc-sr-chip:focus-visible { outline:2px solid var(--border-focus); outline-offset:2px; }
     .pc-sr-chip[aria-pressed="true"] { background:var(--accent-soft); }
     .pc-sr-status { position:absolute; clip-path:inset(50%); width:1px; height:1px; overflow:hidden; }
@@ -1042,7 +1046,7 @@
         tab.dataset.framework = fw.id;
         tab.setAttribute('aria-selected', String(selected));
         tab.setAttribute('tabindex', selected ? '0' : '-1');
-        tab.title = fw.tagline || fw.name;
+        tab.title = [ds?.icons?.isEmoji(fw.icon) ? fw.icon : '', fw.name, fw.tagline].filter(Boolean).join(' ');
         tab.innerHTML =
           `<span class="pc-segmented__icon">${ICON(fw.icon, 13)}</span>` +
           `<span>${escapeHtml(fw.name)}</span>`;

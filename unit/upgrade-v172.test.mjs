@@ -154,14 +154,14 @@ test('v1.7.2 unchanged built-ins upgrade to refreshed defaults and migration is 
 
 test('a new default is offered once: deleting it keeps it deleted', () => {
   const deleted = DEFAULT_FRAMEWORKS.filter(f => f.id !== 'expert-brief');
-  const { frameworks, changed } = appendNewDefaults(deleted, ['expert-brief']);
+  const { frameworks, changed } = appendNewDefaults(deleted, ['expert-brief','gc-review']);
   assert.equal(changed, false);
   assert.deepEqual(frameworks, deleted);
 });
 
 test('every built-in shows an emoji that matches its instructions', () => {
   assert.deepEqual(DEFAULT_FRAMEWORKS.map(f => [f.name, f.icon]),
-    [['Smart Expand', '✨'], ['RTF', '📐'], ['CREATE', '🏗️'], ['Reasoning', '🧠'], ['Concise', '⚡'], ['Expert Brief', '🎯']]);
+    [['Smart Expand', '✨'], ['RTF', '📐'], ['CREATE', '🏗️'], ['Reasoning', '🧠'], ['Concise', '⚡'], ['Expert Brief', '🎯'], ['GC Review', '⚖️']]);
 });
 
 test('v1.7.2 partially edited defaults and custom frameworks survive upgrade', () => {
@@ -193,4 +193,13 @@ test('existing schema-6 settings keep explicit model, consent and credentials', 
   const upgraded = await migrateSettings(saved, new Set());
   for (const [field, value] of Object.entries(saved)) assert.deepEqual(upgraded[field], value, field);
   assert.deepEqual(await migrateSettings(upgraded, new Set()), upgraded);
+});
+
+test('GC Review is added once without resurrecting Expert Brief or overwriting a custom ID', () => {
+  const previous = DEFAULT_FRAMEWORKS.slice(0,5);
+  const first = appendNewDefaults(previous, ['expert-brief']);
+  assert.deepEqual(first.frameworks.map(f => f.id), [...previous.map(f => f.id), 'gc-review']);
+  assert.equal(appendNewDefaults(previous, first.offered).changed, false);
+  const conflict = {id:'gc-review',name:'Personal review',icon:'📖',isDefault:false};
+  assert.deepEqual(appendNewDefaults([...previous,conflict], ['expert-brief']).frameworks.at(-1),conflict);
 });

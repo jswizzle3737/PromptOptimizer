@@ -3358,7 +3358,9 @@ async function runTests() {
         await srClick('.pc-sr-allow');
         await srWait(v=>v.generated===1&&v.enabled==='true'&&v.approvals===1&&!v.consentVisible,'generation after explicit consent');
         await srEval('__srLife.deliver()');
-        await srWait(v=>v.replies.length===3&&v.replies[0]==="Prepare the release checklist.",'three replies');
+        await srWait(v=>v.replies.length===4&&v.replies[0]==="Prepare the release checklist."&&v.replies[3]==="Continue.",'three suggestions and plain continuation');
+        const labels=await srEval('Array.from(__srLife.root.querySelectorAll(".pc-sr-pair button[data-direction]"), b=>b.dataset.direction).join(",")');
+        if(labels!=='Build next,Senior review,New idea')throw Error('Missing reply directions');
         // Focus a chip, then induce an unchanged mutation; the focused button
         // must survive rather than being replaced by an equivalent new node.
         await srEval('(__srLife.root.querySelector(".pc-sr-items button").focus(),__srLife.answer.append(document.createTextNode("")),true)');
@@ -3376,6 +3378,10 @@ async function runTests() {
         await srClick(srFirst);
         const inserted=await srState();
         if(inserted.draft!=='Prepare the release checklist.'||inserted.submits!==0)throw Error('Reply was not inserted safely');
+        await srEval('(__srLife.editor.value="",__srLife.place(),true)');
+        await srClick('.pc-sr-continue');
+        const simple=await srState();
+        if(simple.draft!=='Continue.'||simple.submits||simple.generated!==1)throw Error('Plain continuation must only insert text');
         // Changing geometry alone must not create another request.
         await srEval('(__srLife.place(),true)');await sleep(250);
         if((await srState()).generated!==1)throw Error('Reposition regenerated replies');
