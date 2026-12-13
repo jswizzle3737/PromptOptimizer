@@ -186,6 +186,8 @@
     .gmail-reply__status { background: var(--bg-surface); border-radius: 4px; font-size: 12px; padding: 3px 6px; }
     .gmail-reply__status:empty { display: none; }
     .gmail-reply__panel { background: var(--bg-surface); border: 1px solid var(--border-subtle); border-radius: 8px; padding: 8px 10px; max-width: 640px; }
+    .email-partial-text { white-space:pre-wrap; overflow-wrap:anywhere; max-height:155px; overflow:auto; }
+    .email-partial-actions { display:flex; gap:6px; margin-top:10px; flex-wrap:wrap; }
     .gmail-reply__panel h3 { font: inherit; font-weight: 600; margin: 0 0 4px; }
     .gmail-reply__summary { max-height: 240px; overflow: auto; margin: 0 0 6px; }
     .gmail-reply__summary h4 { font: inherit; font-weight: 600; margin: 6px 0 2px; }
@@ -274,7 +276,12 @@
 
     const noticeSlot = document.createElement('div');
     noticeSlot.className = 'gmail-reply__notice';
-    wrapper.append(mainRow, noticeSlot, reviseRow, panel);
+    const partialPanel = document.createElement('section');
+    partialPanel.className = 'gmail-reply__panel gmail-reply__partial';
+    partialPanel.hidden = true;
+    partialPanel.setAttribute('aria-label', 'Incomplete draft');
+    wrapper.append(mainRow, noticeSlot, partialPanel, reviseRow, panel);
+    let pendingReview = null;
     shadow.append(wrapper);
     editor.before(host);
 
@@ -343,6 +350,11 @@
       notice?.hide();
     }
     const cancelIfChanged = () => {
+      if (pendingReview && !pendingReview.valid()) {
+        pendingReview.clear();
+        pendingReview = null;
+        status.textContent = 'Conversation changed. Partial draft discarded.';
+      }
       if (job && !job.isCurrent()) cancel('The conversation or your text changed. Your edits were kept.');
     };
     const onInput = () => {
@@ -366,8 +378,10 @@
       }
     });
 
-    async function run(task, trigger, extra = {}) {
+    async function run(task, trigger, extra = {}, partial = null) {
       if (job) { cancel('Drafting cancelled.'); return; }
+      pendingReview?.clear();
+      pendingReview = null;
       const now = contextOf(editor);
       if (!now) return;
       if (now.kind === 'reply' && !now.threadRoot && ['reply','summary'].includes(task)) {
@@ -393,7 +407,7 @@
       setBusy(trigger);
       status.textContent = 'Preparing…';
       try {
-        const [{ startRun }, { createSendNotice }, { ENGINE_LABELS }, { EMAIL_LIMITS }] = await modules();
+        const [{ startRun }, { createSendNotice }, { ENGINE_LABELS }, { EMAIL_LIMITS, createPartialReview }] = await modules();
         if (!canContinue()) { cancelIfChanged(); return; }
         const boxText = plainText(editableRange(editor).range.cloneContents());
         const email = extractThread(now.threadRoot, EMAIL_LIMITS.email);
@@ -410,6 +424,7 @@
         if ((task === 'polish' || task === 'revise') && boxText.length > EMAIL_LIMITS.draft &&
             stop('Your draft is too long to rewrite here.')) return;
         if (email) payload.email = email;
+        if (partial) payload.partial = partial.draft;
         if (task === 'reply' || task === 'compose') payload.notes = boxText;
         if (task === 'polish' || task === 'revise') payload.draft = boxText;
 
@@ -443,21 +458,36 @@
           summaryText.focus({ preventScroll: true });
           return;
         }
-        if (!replaceBoxText(editor, result.draft)) {
-          status.textContent = 'Gmail could not insert the text.';
-          return;
-        }
-        const subject = now.subject;
-        if (task === 'compose' && result.subject && subject?.isConnected && !subject.value.trim()) {
-          subject.value = result.subject;
-          subject.dispatchEvent(new Event('input', { bubbles: true }));
-        }
-        if (task === 'revise' && extra.change) changeInput.value = '';
-        showRevise(true);
-        undo.hidden = false;
-        status.textContent = result.truncated
-          ? 'The text was cut off. Review it before sending.'
-          : 'Done. Review it before sending.';
+        if (partial?.subject) result.subject = partial.subject;
+        const commit = result => {
+          if (!isCurrent()) { status.textContent = 'Your edits were kept.'; return; }
+          if (!replaceBoxText(editor, result.draft)) {
+            status.textContent = 'Gmail could not insert the text.';
+            return;
+          }
+          const subject = now.subject;
+          if (task === 'compose' && result.subject && subject?.isConnected && !subject.value.trim()) {
+            subject.value = result.subject;
+            subject.dispatchEvent(new Event('input', { bubbles: true }));
+          }
+          if (task === 'revise' && extra.change) changeInput.value = '';
+          showRevise(true);
+          undo.hidden = false;
+          status.textContent = result.truncated
+            ? 'The text was cut off. Review it before sending.'
+            : 'Done. Review it before sending.';
+        };
+        if (result.truncated) {
+          const review = createPartialReview({
+            slot: partialPanel, button, isCurrent, use: value => { pendingReview = null; commit(value); },
+            retry: () => run(task, trigger, extra),
+            resume: value => run(task, trigger, extra, value),
+            dismiss: () => { pendingReview = null; status.textContent = 'Original draft kept.'; }
+          });
+          pendingReview = { clear:review.clear, valid:isCurrent };
+          status.textContent = 'Incomplete draft. Your original is unchanged.';
+          review.show(result);
+        } else commit(result);
       } catch (error) {
         if (!currentJob.cancelled) status.textContent = friendlyError(error);
       } finally {

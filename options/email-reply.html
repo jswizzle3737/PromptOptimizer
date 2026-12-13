@@ -29,6 +29,11 @@
       <h1>Email replies</h1>
       <p>Draft a reply using your writing samples and style instructions.</p>
     </div>
+    <div id="recovery" class="reply-actions" hidden>
+      <span>Unsaved email work from this browser session</span>
+      <button type="button" id="restore-work" class="pc-btn pc-btn--secondary pc-btn--sm">Restore</button>
+      <button type="button" id="discard-work" class="pc-btn pc-btn--ghost pc-btn--sm">Discard</button>
+    </div>
     <div class="reply-grid">
       <aside class="reply-panel" aria-labelledby="profile-heading">
         <h2 id="profile-heading">Writing style</h2>
@@ -77,6 +82,7 @@
           </div>
           <p id="engine-hint" class="pc-field__hint">Provider requests ask for approval before sending the email and selected samples.</p>
           <div id="reply-approval"></div>
+          <div id="partial-review" aria-label="Incomplete draft" hidden></div>
           <p id="reply-status" role="status" class="reply-status"></p>
         </form>
         <section class="reply-panel" aria-labelledby="result-heading">
@@ -87,7 +93,10 @@
             </button>
           </div>
           <textarea class="pc-textarea" id="reply-result" rows="8" placeholder="Your draft will appear here for you to review and edit."></textarea>
-          <p class="pc-field__hint">Paste your reviewed draft into your email app when it’s ready.</p>
+          <div class="reply-actions">
+            <button type="button" id="clear-work" class="pc-btn pc-btn--secondary pc-btn--sm">Clear email</button>
+            <span class="pc-field__hint" id="recovery-status">Drafts stay in this browser session. Clear email to remove this draft.</span>
+          </div>
         </section>
       </div>
     </div>

@@ -145,7 +145,7 @@ export const DEFAULT_SETTINGS = {
   enableFloatingWidget: true,
   suggestedRepliesEnabled: true,
   repliesChatGPT: true, repliesGemini: true, repliesClaude: true,
-  replyProvider: 'freellmapi', replyLength: 'Medium', replyTone: 'Friendly', replyExample: '',
+  replyProvider: 'freellmapi', replyTimeout: 30, replyLength: 'Medium', replyTone: 'Friendly', replyExample: '',
   quickRepairEnabled: true,
   allowCloudFallback: false,
   fallback1Engine: '',
@@ -268,6 +268,7 @@ export async function migrateSettings(stored, retiredKeyHashes = RETIRED_OPENROU
     replyProvider:['freellmapi','openrouter'], replyLength:['Short','Medium','Detailed'],
     replyTone:['Professional','Casual','Direct','Friendly']
   })) if (!choices.includes(merged[name])) merged[name] = DEFAULT_SETTINGS[name];
+  if (![15, 30, 60, 90].includes(merged.replyTimeout)) merged.replyTimeout = DEFAULT_SETTINGS.replyTimeout;
   merged.replyExample = typeof merged.replyExample === 'string' ? merged.replyExample.trim().slice(0,600) : '';
   merged.quickRepairEnabled = merged.quickRepairEnabled !== false;
 

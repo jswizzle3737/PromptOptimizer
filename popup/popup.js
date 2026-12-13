@@ -166,6 +166,11 @@ document.addEventListener('DOMContentLoaded', async () => {
     sessionSaveTimer = setTimeout(() => { saveSession(); }, 180);
   }
 
+  // Flush before Chrome tears down the short-lived popup.
+  function flushDraft() { if (sessionSaveTimer !== null) saveSession(); }
+  window.addEventListener('pagehide', flushDraft);
+  document.addEventListener('visibilitychange', () => { if (document.hidden) flushDraft(); });
+
   /* -------------------------------------------------------------- Theming */
   const settings = await getSettings();
   const switches = {
@@ -466,6 +471,8 @@ document.addEventListener('DOMContentLoaded', async () => {
   async function clearWorkspace() {
     if (state.busy) return;
     draftRevision++;
+    clearTimeout(sessionSaveTimer);
+    sessionSaveTimer = null;
     el.rawPrompt.value = '';
     el.charCounter.textContent = '0';
     resetOutput();

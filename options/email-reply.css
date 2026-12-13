@@ -80,3 +80,7 @@
   .reply-appbar { padding: 0 12px; gap: 8px; }
   .reply-appbar .pc-brand__mark { display: none; }
 }
+.reply-workspace [hidden] { display:none !important; }
+#recovery, #partial-review { padding:14px; margin-bottom:14px; border:1px solid var(--accent-border); border-radius:12px; background:var(--bg-raised); }
+.email-partial-text { white-space:pre-wrap; overflow-wrap:anywhere; max-height:210px; overflow:auto; }
+.email-partial-actions { display:flex; flex-wrap:wrap; gap:8px; margin-top:12px; }

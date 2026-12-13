@@ -988,6 +988,14 @@ export async function draftEmailReply(input, io = {}) {
   );
   if (!value.text) throw new Error('The engine returned an empty reply.');
   const output = task.kind === 'compose' ? splitSubject(value.text) : { draft: value.text };
+  if (input.partial && task.kind !== 'summary') {
+    const prefix = input.partial.trim();
+    if (prefix && !output.draft.startsWith(prefix)) {
+      const separator = /^[,.;:!?]/.test(output.draft) ? '' : /[.!?]$/.test(prefix) ? '\n\n' : ' ';
+      output.draft = prefix + separator + output.draft;
+    }
+  }
+  if (!output.draft) throw Error('The provider returned no email body. Retry.');
   return { ...output, engine: usedEngine, model, fallbackReason, truncated: value.truncated };
 }
 

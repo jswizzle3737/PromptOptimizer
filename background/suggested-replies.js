@@ -74,7 +74,7 @@ export function createSuggestedRepliesWorker({ requireStorageIsolation, getSetti
     if (!allowedReplySender(port.sender, api.runtime.id)) {
       port.disconnect(); return;
     }
-    let provider, approvedExample, approvedKey;
+    let provider, approvedExample, approvedKey, timeoutMs = REPLY_TIMEOUT;
     let closed = false, preparing = false, prepared = false, consent = false, model = '', controller = null;
     const close = () => {
       if (closed) return;
@@ -107,7 +107,8 @@ export function createSuggestedRepliesWorker({ requireStorageIsolation, getSetti
           provider = config.provider;
           approvedExample = example;
           approvedKey = key;
-          post({ type: 'ready', model, provider, hasExample:Boolean(example) });
+          if ([15,30,60,90].includes(settings.replyTimeout)) timeoutMs = settings.replyTimeout * 1000;
+          post({ type: 'ready', model, provider, timeoutMs, hasExample:Boolean(example) });
         } catch { post({ type: 'unavailable', code: 'STORAGE_BLOCKED' }); }
         finally { preparing = false; }
         return;
@@ -124,15 +125,17 @@ export function createSuggestedRepliesWorker({ requireStorageIsolation, getSetti
       controller = new AbortController();
       const signal = controller.signal;
       active = true;
-      const timer = setTimeout(() => controller?.abort(), REPLY_TIMEOUT);
+      let expired = false;
+      const timer = setTimeout(() => { expired = true; controller?.abort(); }, timeoutMs);
+      const abortCode = () => expired ? 'TIMEOUT' : 'CANCELLED';
       // Recheck after every asynchronous tab lookup. Closing or cancelling
       // while the lookup is pending must never allow a subsequent fetch.
       async function stillCurrent() {
         if (closed) return false;
-        if (signal.aborted) { finish('CANCELLED'); return false; }
+        if (signal.aborted) { finish(abortCode()); return false; }
         if (!(await current(port))) { close(); return false; }
         if (closed) return false;
-        if (signal.aborted) { finish('CANCELLED'); return false; }
+        if (signal.aborted) { finish(abortCode()); return false; }
         return true;
       }
       try {
@@ -152,7 +155,7 @@ export function createSuggestedRepliesWorker({ requireStorageIsolation, getSetti
         // before the storage-change notification has invalidated this port.
         const settings = await getSettings();
         if (closed) return;
-        if (signal.aborted) { finish('CANCELLED'); return; }
+        if (signal.aborted) { finish(abortCode()); return; }
         const config = replyConfig(settings, port.sender.url);
         if (!matchesApproval(config)) { finish('SETTINGS_CHANGED'); return; }
         const { key, example } = config;
@@ -203,7 +206,7 @@ export function createSuggestedRepliesWorker({ requireStorageIsolation, getSetti
         recordUsage(provider, model, started, tokenCount(data));
         finish('OK', { replies });
       } catch {
-        if (!closed) finish(signal.aborted ? 'CANCELLED' : 'ERROR');
+        if (!closed) finish(signal.aborted ? abortCode() : 'CONNECTION');
       } finally { clearTimeout(timer); controller = null; active = false; }
     });
   }

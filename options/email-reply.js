@@ -1,4 +1,4 @@
-import { EMAIL_LIMITS, EMAIL_STYLE_KEY, normalizeEmailStyle } from '../shared/email-draft.js';
+import { createPartialReview, EMAIL_LIMITS, EMAIL_STYLE_KEY, normalizeEmailStyle } from '../shared/email-draft.js';
 import { ENGINES, ENGINE_LABELS } from '../shared/engines.js';
 import { getSettings } from '../shared/storage.js';
 import { applyTheme, watchTheme } from '../shared/theme-picker.js';
@@ -26,10 +26,13 @@ const styleStatus = byId('style-status');
 const replyStatus = byId('reply-status');
 let samples = [];
 let currentRun = null;
+let tracking = false;
+let savedStyle = '';
 
 function status(element, message, isError = false) {
   element.textContent = message;
   element.dataset.error = String(isError);
+  if (element === styleStatus && tracking) saveRecovery();
 }
 
 style.maxLength = EMAIL_LIMITS.instructions;
@@ -79,6 +82,7 @@ try {
   style.value = res.data.instructions;
   samples = res.data.samples;
   renderSamples();
+  savedStyle = styleSnapshot();
   // Delete only a verified equivalent legacy copy. A conflicting or unreadable
   // backup may contain user edits from a different installed version.
   try {
@@ -138,7 +142,10 @@ saveStyle.addEventListener('click', async () => {
   if (!styleLoaded || saveStyle.disabled) return;
   saveStyle.disabled = true;
   try {
-    await writeUserData('saveEmailStyle', { instructions: style.value.trim(), samples });
+    const sent = styleSnapshot();
+    await writeUserData('saveEmailStyle', JSON.parse(sent));
+    savedStyle = sent;
+    if (styleSnapshot() !== sent) { status(styleStatus, 'Unsaved changes'); return; }
     status(styleStatus, 'Writing style saved on this browser. Gmail replies use it too.');
   } catch {
     status(styleStatus, 'Could not save your writing style. Free some browser storage and try again.', true);
@@ -159,66 +166,169 @@ try {
 }
 watchTheme(theme => applyTheme(document.documentElement, theme));
 
+// Browser-session only. Never auto-apply a recovered profile or send its text.
+const recoveryKey = 'promptoptimizer.emailWorkspace.v1';
+const recovery = byId('recovery');
+const clearWork = byId('clear-work');
+const hint = byId('recovery-status');
+function styleSnapshot() { return JSON.stringify({ instructions:style.value.trim(), samples }); }
+let previousDraft = '';
+let savedWork = null;
+let operation = null;
+let editVersion = 0;
+let stale = false;
+function saveRecovery() {
+  if (!tracking || !styleLoaded) return;
+  const dirty = styleSnapshot() !== savedStyle;
+  const data = { email:email.value, notes:notes.value, draft:result.value, stale,
+    profile:dirty ? JSON.parse(styleSnapshot()) : null };
+  const hasWork = data.email || data.notes || data.draft || dirty;
+  const storage = chrome.storage.session;
+  if (!storage) return;
+  const update = hasWork ? storage.set({ [recoveryKey]:data }) : storage.remove(recoveryKey);
+  update.catch(() => { hint.textContent = 'Session backup failed. Copy your work before closing.'; });
+  recovery.hidden = true;
+  savedWork = null;
+}
+if (styleLoaded) {
+  try { savedWork = (await chrome.storage.session.get(recoveryKey))[recoveryKey]; } catch {}
+  recovery.hidden = !savedWork;
+  tracking = true;
+}
+byId('restore-work').onclick = () => {
+  if (!savedWork || currentRun) return;
+  email.value = savedWork.email;
+  notes.value = savedWork.notes;
+  result.value = savedWork.draft;
+  stale = Boolean(savedWork.stale);
+  if (savedWork.profile) {
+    const data = normalizeEmailStyle(savedWork.profile);
+    style.value = data.instructions;
+    samples = data.samples;
+    renderSamples();
+    status(styleStatus, 'Restored unsaved changes. Save to apply them in Gmail.');
+  }
+  recovery.hidden = true;
+  updateDraft();
+  status(replyStatus, stale ? 'Earlier draft. Review changes before copying.' : 'Session restored.');
+};
+byId('discard-work').onclick = () => {
+  savedWork = null;
+  recovery.hidden = true;
+  chrome.storage.session.remove(recoveryKey).catch(() => { hint.textContent = 'Could not remove the saved draft.'; });
+};
+window.addEventListener('beforeunload', event => {
+  if (tracking && styleSnapshot() !== savedStyle) {
+    event.preventDefault();
+    event.returnValue = '';
+  }
+});
+function secondary(label) {
+  const control = document.createElement('button');
+  control.type = 'button';
+  control.className = 'pc-btn pc-btn--secondary pc-btn--sm';
+  control.textContent = label;
+  return control;
+}
+function updateDraft() {
+  copy.disabled = Boolean(currentRun) || stale || !result.value.trim();
+}
+function accept(response) {
+  previousDraft = result.value;
+  result.value = response.draft;
+  stale = false;
+  updateDraft();
+  saveRecovery();
+  status(replyStatus, response.truncated ? 'Partial draft accepted. Review it carefully.' : 'Draft ready to review and edit.');
+}
+const review = createPartialReview({
+  slot: byId('partial-review'), button:secondary,
+  isCurrent: () => !currentRun && operation?.version === editVersion,
+  use: accept, resume: value => run(operation.input, value), retry: () => run(operation.input),
+  dismiss: () => status(replyStatus, 'Original draft kept.')
+});
+function invalidate() {
+  editVersion++;
+  currentRun?.cancel();
+  review.clear();
+  operation = null;
+}
+for (const field of [email, notes]) field.addEventListener('input', () => {
+  invalidate();
+  previousDraft = '';
+  stale = Boolean(result.value.trim());
+  if (stale) status(replyStatus, 'Message changed. This is the earlier draft. Edit it or draft again.');
+  updateDraft();
+  saveRecovery();
+});
+result.addEventListener('input', () => {
+  invalidate();
+  stale = false;
+  status(replyStatus, 'Edited draft');
+  updateDraft();
+  saveRecovery();
+});
+clearWork.onclick = () => {
+  invalidate();
+  email.value = notes.value = result.value = previousDraft = '';
+  stale = false;
+  status(replyStatus, 'Email cleared.');
+  updateDraft();
+  saveRecovery();
+  email.focus();
+};
 function setBusy(busy) {
   draft.disabled = busy;
   cancel.hidden = !busy;
   for (const field of [style, email, notes, result]) field.readOnly = busy;
-  for (const control of [files, engine, ...list.querySelectorAll('input, button')]) control.disabled = busy;
-  copy.disabled = busy || !result.value.trim();
+  for (const control of [files, engine, clearWork, saveStyle, ...list.querySelectorAll('input, button')]) control.disabled = busy;
+  updateDraft();
 }
-
-byId('reply-form').addEventListener('submit', async event => {
-  event.preventDefault();
-  if (currentRun || files.disabled) return;
-  const previous = result.value;
-  const input = {
-    action: 'draft-email',
-    email: email.value,
-    notes: notes.value,
-    instructions: style.value,
-    samples: samples.filter(item => item.selected).map(item => item.text),
-    engine: engine.value
+function emailInput() {
+  return {
+    action: 'draft-email', email:email.value, notes:notes.value, instructions:style.value,
+    samples:samples.filter(item => item.selected).map(item => item.text), engine:engine.value
   };
-  setBusy(true);
-  status(replyStatus, 'Preparing your reply…');
+}
+byId('reply-form').addEventListener('submit', event => {
+  event.preventDefault();
+  run(emailInput());
+});
+async function run(input, partial = null) {
+  if (currentRun || files.disabled || !styleLoaded) return;
+  review.clear();
+  const version = editVersion;
+  operation = { input, version };
+  status(replyStatus, 'Preparing…');
   try {
-    currentRun = startRun(input, {
-      onStart(name) {
-        result.value = '';
-        status(replyStatus, 'Drafting with ' + ENGINE_LABELS[name] + '…');
-      },
+    currentRun = startRun({ ...input, partial:partial?.draft }, {
+      onStart(name) { status(replyStatus, 'Drafting with ' + ENGINE_LABELS[name] + '…'); },
       async onApproval(details) {
         status(replyStatus, 'Waiting for your approval.');
         const approved = await notice.ask(details);
         if (approved) status(replyStatus, 'Drafting with ' + ENGINE_LABELS[details.engine] + '…');
-        return approved;
-      },
-      onToken(delta) { result.value += delta; }
+        return approved && version === editVersion;
+      }
     });
+    setBusy(true);
     const response = await currentRun.promise;
-    result.value = response?.draft ?? previous;
-    status(replyStatus, response
-      ? (response.truncated ? 'The engine cut off this draft. Review it before copying.' : 'Draft ready to review and edit.')
-      : 'Drafting cancelled.');
+    if (version !== editVersion) return;
+    if (!response) { status(replyStatus, 'Cancelled. Original kept.'); return; }
+    if (response.truncated) {
+      review.show(response);
+      status(replyStatus, 'Incomplete response. Original kept.');
+    } else accept(response);
   } catch (error) {
-    result.value = previous;
-    status(replyStatus, error.message + ' You can choose another engine or use shorter excerpts.', true);
+    status(replyStatus, error.message + ' Try another engine or a shorter excerpt.', true);
   } finally {
     currentRun = null;
     notice.hide();
     setBusy(false);
   }
-});
-
-for (const field of [email, notes]) field.addEventListener('input', () => {
-  if (!result.value) return;
-  result.value = '';
-  copy.disabled = true;
-  status(replyStatus, 'Message changed. Draft a new reply.');
-});
+}
 cancel.addEventListener('click', () => currentRun?.cancel());
-result.addEventListener('input', () => { copy.disabled = !result.value.trim(); });
 copy.addEventListener('click', async () => {
+  if (stale || currentRun || !result.value.trim()) return;
   try {
     await navigator.clipboard.writeText(result.value);
     status(replyStatus, 'Reply copied.');

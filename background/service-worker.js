@@ -75,7 +75,7 @@ chrome.storage.onChanged.addListener(async (changes, area) => {
   if (changes.promptcraft_settings) {
     const {oldValue = {}, newValue = {}} = changes.promptcraft_settings;
     if (['openrouterApiKey', 'openrouterModel', 'freellmapiApiKey', 'freellmapiModel',
-      'replyProvider', 'replyTone', 'replyLength', 'replyExample', 'repliesChatGPT',
+      'replyProvider', 'replyTimeout', 'replyTone', 'replyLength', 'replyExample', 'repliesChatGPT',
       'repliesClaude', 'repliesGemini', 'suggestedRepliesEnabled', 'enableFloatingWidget'].some(key => oldValue[key] !== newValue[key])) suggestedReplies.invalidate();
   }
   const relayed = {};
@@ -340,9 +340,12 @@ async function runRequest(payload = {}, sender, io = {}) {
   if (action === 'draft-email' && !isOwnPage(sender, '/options/email-reply.html')) {
     throw new Error('Open Email replies from the extension to draft a reply.');
   }
-  const task = gmail ? (payload.task ?? 'reply') : 'reply';
-  if (gmail && !EMAIL_TASKS.includes(task)) throw new Error('Unknown email task.');
-  const emailScope = gmail ? GMAIL_SCOPES[task] : email;
+  const task = payload.task ?? 'reply';
+  if (email && !EMAIL_TASKS.includes(task)) throw new Error('Unknown email task.');
+  const scope = !gmail && task === 'reply'
+    ? 'This sends the incoming email, your notes and style instructions, and the samples you selected.'
+    : GMAIL_SCOPES[task];
+  const emailScope = email && scope + (payload.partial ? ' This also sends the partial draft to finish.' : '');
   /* The host tunes the rewrite for the target model. Prefer the sender tab's
      own URL (content script) — a popup can only claim a host, the active tab
      is what it actually shows. */
@@ -364,7 +367,7 @@ async function runRequest(payload = {}, sender, io = {}) {
     const profile = task === 'summary' ? null : await readCanonicalEmailStyle(io.signal);
     const samples = (profile?.samples || []).filter(sample => sample?.selected).map(sample => sample.text);
     return draftEmailReply({ task, email: payload.email, notes: payload.notes, draft: payload.draft,
-      revision: payload.revision, change: payload.change, instructions: profile?.instructions, samples }, common);
+      revision: payload.revision, change: payload.change, partial: payload.partial, instructions: profile?.instructions, samples }, common);
   }
   if (email) return draftEmailReply(payload, common);
 

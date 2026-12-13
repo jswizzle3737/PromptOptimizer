@@ -180,7 +180,7 @@ document.addEventListener('DOMContentLoaded', async () => {
 
   function getFormState() {
     return Object.fromEntries(Object.entries(getSettingControls()).map(([key, control]) => {
-      if (key === 'variantCount') return [key, Number(control.value)];
+      if (key === 'variantCount' || key === 'replyTimeout') return [key, Number(control.value)];
       if (control.getValue) return [key, control.getValue()];
       if (control.type === 'checkbox') return [key, control.checked];
       return [key, control.value.trim()];

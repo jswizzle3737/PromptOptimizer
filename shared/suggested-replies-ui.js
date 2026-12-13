@@ -199,7 +199,22 @@ export function mountSuggestedReplies({root,readDraft,insert,canUse,notify}, {
   const expand=document.createElement('button');expand.type='button';expand.className='pc-sr-chip';expand.textContent='4';
   items.id='pc-suggested-reply-items';
   expand.hidden=true;expand.setAttribute('aria-label','Expand suggested replies');expand.setAttribute('aria-controls',items.id);expand.setAttribute('aria-expanded','false');
-  dock.append(toggle,expand,items,status);root.append(dock);
+  // This shortcut uses only the visible conversation on this device. It is
+  // independent of approval, provider availability and generation cooldown.
+  const localContinue = button('Continue', () => {
+    const target = geometry?.target;
+    if (!target || !canUse() || dock.hidden || document.hidden || !document.hasFocus() ||
+        !consentPanel.hidden || adapter.composer() !== target || !isEmptyReplyComposer(target,readDraft)) return;
+    if (adapter.streaming()) { problem('Wait for the response to finish.'); return; }
+    const snapshot = visibleReplySnapshot(adapter);
+    const text = continuationText(snapshot?.context || []);
+    if (pending || timer) { cancel(); lastAttempt=null; state=cache?'ready':'idle'; render(); }
+    if (!insertReplyIntoEmptyComposer(adapter,target,text,readDraft,insert)) problem('Could not insert. Check your draft.');
+    else notify?.('Continuation inserted. Review and send manually.');
+  });
+  localContinue.classList.add('pc-sr-local');
+  localContinue.title='Insert a continuation locally, without a model request';
+  dock.append(toggle,expand,items,localContinue,status);root.append(dock);
   // User-opened, non-modal extension-owned disclosure. Native confirm() can
   // be suppressed by browsers/hosts, and the old mock bypassed that path.
   const consentPanel=document.createElement('section');
@@ -221,6 +236,7 @@ export function mountSuggestedReplies({root,readDraft,insert,canUse,notify}, {
     timer=0,requestTimer=0,handshake=0,surfaceTimer=0,threadObserver=null,surfaceObserver=null,
     state='idle',pending=null,cache=null,lastAttempt=null,stable=null,streaming=false,retryAt=0,collapsed=false,
     renderedState=null,renderedBatch=null,renderedEnabled=false,threadTimer=0,consentModel='';
+  let requestLimit=32000;
   let destination='OpenRouter', preferred=null, drag=null, moved=false;
   toggle.style.touchAction='none';
   toggle.addEventListener('pointerdown',e=>{
@@ -291,7 +307,7 @@ export function mountSuggestedReplies({root,readDraft,insert,canUse,notify}, {
         state='loading';render();
         requestTimer=setTimeout(()=>{
           if(pending?.id===id){cancel();state='ready';render();problem('Timed out. Original suggestions kept.');}
-        },12000);
+        },requestLimit);
         try{port.postMessage({type:'generate',id,route,turns:batch.context,regenerate:reply.intent});}
         catch{close('Connection unavailable.');}
       });
@@ -334,6 +350,7 @@ export function mountSuggestedReplies({root,readDraft,insert,canUse,notify}, {
     for(const layout of ['full','vertical','compact']){
       if(collapsed&&layout!=='compact')continue;
       dock.classList.toggle('is-vertical',layout==='vertical');items.hidden=layout==='compact';
+      localContinue.hidden = !items.hidden && Boolean(items.querySelector('.pc-sr-continue'));
       expand.hidden=!(enabled&&items.hidden&&items.childElementCount);
       expand.setAttribute('aria-expanded',String(!items.hidden));
       const r=chooseReplyDockPosition({anchor,star,width:dock.offsetWidth,height:dock.offsetHeight,bounds:viewport(),blockers,preferred,clear});
@@ -387,7 +404,7 @@ export function mountSuggestedReplies({root,readDraft,insert,canUse,notify}, {
       requestTimer=setTimeout(()=>{
         if(pending?.id!==id)return;
         cancel();state='error';render();announce('Request timed out. Retry.');
-      },12000);
+      },requestLimit);
       try{port.postMessage({type:'generate',id,route,turns:next.context});}
       catch{close('Connection unavailable.');}
     },1500);
@@ -443,6 +460,7 @@ export function mountSuggestedReplies({root,readDraft,insert,canUse,notify}, {
       if(m.type==='ready'){
         if(enabled||consentModel||typeof m.model!=='string'||!m.model)return;
         clearTimeout(handshake);
+        requestLimit = ([15000,30000,60000,90000].includes(m.timeoutMs) ? m.timeoutMs : 30000) + 2000;
         consentModel=m.model;
         destination=m.provider==='freellmapi'?'FreeLLMAPI':'OpenRouter';
         const recipient=destination==='FreeLLMAPI'?'FreeLLMAPI at 127.0.0.1:31415, which may forward requests upstream':'OpenRouter and its model provider';
@@ -473,14 +491,15 @@ export function mountSuggestedReplies({root,readDraft,insert,canUse,notify}, {
           announce('Suggestion updated.');
         }else{
           retryAt=Date.now()+Math.max(0,Number(m.retryMs)||0);
-          problem(m.code==='RATE_LIMIT'?'Cooldown active. Try again in '+Math.ceil(m.retryMs/1000)+' seconds.':'No new safe suggestion. Original kept.');
+          problem(m.code==='TIMEOUT'?'Timed out. Originals kept. Increase the timeout in Suggested replies.':
+            m.code==='CONNECTION'?'Cannot connect to '+destination+'. Originals kept. Retry when connected.':m.code==='RATE_LIMIT'?'Cooldown active. Try again in '+Math.ceil(m.retryMs/1000)+' seconds.':'No new safe suggestion. Original kept.');
         }
         state='ready';render();return;
       }
       if(replies){cache={...prior,replies};state='ready';announce('Three suggestions and a simple continuation ready.');}
       else{cache=null;state=m.code==='RATE_LIMIT'?'rate':['EMPTY','UNSAFE_OR_EMPTY'].includes(m.code)?'empty':'error';
         retryAt=Date.now()+Math.max(0,Number(m.retryMs)||0);
-        const msg={RATE_LIMIT:'Rate limited. Retry after cooldown.',PROVIDER_AUTH:'Provider rejected the key. Check Settings.',PROVIDER_CREDIT:'Provider reports insufficient credits. Choose a free model or check your account.',PROVIDER_MODEL:'The configured reply model is unavailable. Check Settings.',PROVIDER_ERROR:'Provider returned an error. Retry or check Settings.',UNSAFE_OR_EMPTY:'No eligible visible text or possible credential. Scroll to the latest reply and retry.',EMPTY:'The model did not return three valid distinct replies. Retry or choose another model.',CANCELLED:'Request cancelled. Retry when ready.'}[m.code]||'Generation unavailable. Retry or check Settings.';
+        const msg={TIMEOUT:'Reply request timed out. Retry or increase the timeout in Settings.',CONNECTION:destination==='FreeLLMAPI'?'Cannot connect. Check FreeLLMAPI at 127.0.0.1:31415 and retry.':'Cannot reach OpenRouter. Check your connection and retry.',RATE_LIMIT:'Rate limited. Retry after cooldown.',PROVIDER_AUTH:'Provider rejected the key. Check Settings.',PROVIDER_CREDIT:'Provider reports insufficient credits. Choose a free model or check your account.',PROVIDER_MODEL:'The configured reply model is unavailable. Check Settings.',PROVIDER_ERROR:'Provider returned an error. Retry or check Settings.',UNSAFE_OR_EMPTY:'No eligible visible text or possible credential. Scroll to the latest reply and retry.',EMPTY:'The model did not return three valid distinct replies. Retry or choose another model.',CANCELLED:'Request cancelled. Retry when ready.'}[m.code]||'Generation unavailable. Retry or check Settings.';
         problem(msg);}
       render();
     });
