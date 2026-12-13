@@ -41,3 +41,16 @@ test('directions change with answer state and explicit follow-up language', () =
     assert.equal(replyDirection([{text}]).label,label);
   assert.equal(continuationText([{role:'user',text:'Responde en español'}]),'Continúa.');
 });
+
+import { checkEmail, styleFromEdit } from '../shared/email-draft.js';
+test('email review flags open questions, timing and commitments without requiring a provider', () => {
+  const hints = checkEmail('What is the invoice number? Can we meet Tuesday?', 'I will send [document] on Friday. Attached.');
+  for (const clue of ['invoice','tuesday','promise','attachment','missing details','new date']) assert.ok(hints.join(' ').includes(clue), clue);
+  assert.deepEqual(checkEmail('Can you confirm the invoice?', 'Invoice confirmed.'), []);
+});
+test('style learning emits only generic changes', () => {
+  const changes = styleFromEdit('Dear Chris,\nThis is a very long and verbose response!', 'OK, Robin.');
+  assert.ok(changes.length >= 2);
+  assert.doesNotMatch(changes.join(' '), /Chris|Robin/);
+  assert.deepEqual(styleFromEdit('OK','OK'),[]);
+});

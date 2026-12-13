@@ -107,6 +107,15 @@ function visibleText(element, remaining) {
   return value;
 }
 
+export function visibleAnswer(adapter) {
+  if (!adapter || adapter.streaming()) return null;
+  const latest = adapter.turns().at(-1);
+  if (latest?.role !== 'assistant') return null;
+  const text = visibleText(latest.element, 4000);
+  if (!validateReplyContext([{role:'assistant',text}])) return null;
+  return { element:latest.element, signature:text, route:location.href };
+}
+
 export function visibleReplySnapshot(adapter) {
   const turns=adapter.turns(), latest=turns.at(-1);
   if (latest?.role!=='assistant') return null;

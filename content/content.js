@@ -530,6 +530,10 @@
               <span data-icon="brain" data-icon-size="13"></span><span>Ask me first</span>
             </button>
           </div>
+          <div id="pc-answer-slot" hidden>
+            <label><input type="checkbox" id="pc-answer-toggle"> Include visible excerpt of last answer once</label>
+            <textarea id="pc-answer-preview" class="pc-textarea" rows="3" readonly hidden aria-label="Last answer excerpt to share"></textarea>
+          </div>
           <div id="pc-secret-slot"></div>
           <div id="pc-clarify-slot"></div>
 
@@ -645,6 +649,41 @@
     const librarySlot = $('#pc-library-slot');
     const assistRow = $('#pc-assist-row');
     const contextToggle = $('#pc-context-toggle');
+    const adapter = suggestedReplies?.createReplyAdapter(location.hostname);
+    const answerToggle = $('#pc-answer-toggle');
+    const answerPreview = $('#pc-answer-preview');
+    $('#pc-answer-slot').hidden = !adapter;
+    let attachedAnswer = null;
+    function resetAnswer() {
+      answerToggle.checked = false;
+      answerPreview.hidden = true;
+      answerPreview.value = '';
+      attachedAnswer = null;
+    }
+    function readAnswer() {
+      // Omit our own overlay from the synchronous visibility / hit test.
+      const previous = backdrop.style.visibility;
+      try {
+        backdrop.style.visibility = 'hidden';
+        return suggestedReplies?.visibleAnswer(adapter);
+      } catch { return null; }
+      finally { backdrop.style.visibility = previous; }
+    }
+    function answerCurrent() {
+      return attachedAnswer && location.href === attachedAnswer.route &&
+        suggestedReplies.sameReplySnapshot(attachedAnswer, readAnswer());
+    }
+    answerToggle.onchange = e => {
+      if (!e.isTrusted || busy || !answerToggle.checked) return resetAnswer();
+      attachedAnswer = readAnswer();
+      if (!attachedAnswer) {
+        resetAnswer();
+        toast('Show a completed answer without credentials, then try again.', 'neutral');
+        return;
+      }
+      answerPreview.value = attachedAnswer.signature;
+      answerPreview.hidden = false;
+    };
     const askBtn = $('#pc-ask-btn');
     const secretSlot = $('#pc-secret-slot');
     const clarifySlot = $('#pc-clarify-slot');
@@ -1185,6 +1224,7 @@
       currentRun?.cancel();
       clarifyRun?.cancel();
       secretNotice?.hide();
+      resetAnswer();
       isModalOpen = false;
       backdrop.classList.remove('is-open');
       const focusTarget = (insertedTarget?.isConnected && insertedTarget)
@@ -1736,7 +1776,19 @@
         rawInput.focus();
         return;
       }
-      await runRequest({ action: 'optimize', text, variantCount, context: pageContext(text) });
+      if (attachedAnswer && (!answerCurrent() || engine === 'offline')) {
+        resetAnswer();
+        toast('Check the current answer and select a provider before attaching it.', 'neutral');
+        return;
+      }
+      const conversation = attachedAnswer?.signature;
+      answerToggle.disabled = true;
+      try {
+        await runRequest({ action: 'optimize', text, variantCount, context: pageContext(text), conversation });
+      } finally {
+        resetAnswer();
+        answerToggle.disabled = false;
+      }
     }
 
     optimizeBtn.addEventListener('click', runOptimization);
@@ -2177,6 +2229,10 @@
       stopWaitTimer();
       setStatus('Waiting for your approval', 'warning');
       const approved = await secretNotice?.ask(details);
+      if (approved && details.conversation && !answerCurrent()) {
+        toast('Answer changed. Reopen the panel to review it.', 'neutral');
+        return false;
+      }
       if (approved) setStatus('Sending request…', 'neutral');
       return approved;
     }

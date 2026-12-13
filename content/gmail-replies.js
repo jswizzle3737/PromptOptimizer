@@ -244,7 +244,8 @@
     undo.hidden = true;
     const mainRow = document.createElement('div');
     mainRow.className = 'gmail-reply__row';
-    mainRow.append(primary, polish, reviseToggle, summarize, status, undo);
+    const check = button('Check', 'Check the draft locally for missed questions, dates and promises');
+    mainRow.append(primary, polish, reviseToggle, summarize, status, undo, check);
 
     // Revise row
     const reviseRow = document.createElement('div');
@@ -413,7 +414,7 @@
       setBusy(trigger);
       status.textContent = 'Preparing…';
       try {
-        const [{ startRun }, { createSendNotice }, { ENGINE_LABELS }, { EMAIL_LIMITS, createPartialReview }] = await modules();
+        const [{ startRun }, { createSendNotice }, { ENGINE_LABELS }, { EMAIL_LIMITS, createPartialReview, checkEmail }] = await modules();
         if (!canContinue()) { cancelIfChanged(); return; }
         const boxText = plainText(editableRange(editor).range.cloneContents());
         const email = extractThread(now.threadRoot, EMAIL_LIMITS.email);
@@ -482,6 +483,8 @@
           status.textContent = result.truncated
             ? 'The text was cut off. Review it before sending.'
             : 'Done. Review it before sending.';
+          const hints = checkEmail(email, result.draft, payload.notes);
+          if (hints.length) status.textContent += ' ' + hints[0] + (hints.length > 1 ? ' Select Check for more.' : '');
         };
         if (result.truncated) {
           const review = createPartialReview({
@@ -504,6 +507,18 @@
     }
 
     const trusted = handler => event => { if (event.isTrusted) handler(event); };
+    check.addEventListener('click', trusted(async () => {
+      const [,,, { EMAIL_LIMITS, checkEmail }] = await modules();
+      if (job || !enabled || !editor.isConnected) return;
+      const now = contextOf(editor);
+      if (!now || (now.kind === 'reply' && !now.threadRoot)) {
+        status.textContent = 'Open the conversation and check inline.';
+        return;
+      }
+      const body = plainText(editableRange(editor).range.cloneContents());
+      const hints = checkEmail(extractThread(now.threadRoot, EMAIL_LIMITS.email), body);
+      status.textContent = !body.trim() ? 'Type a draft first.' : hints.join(' ') || 'No common issues detected. Review before sending.';
+    }));
     primary.addEventListener('click', trusted(() => run(contextOf(editor)?.kind || 'reply', primary)));
     polish.addEventListener('click', trusted(() => run('polish', polish)));
     summarize.addEventListener('click', trusted(() => run('summary', summarize)));

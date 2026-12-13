@@ -1,4 +1,4 @@
-import { createPartialReview, EMAIL_LIMITS, EMAIL_STYLE_KEY, normalizeEmailStyle } from '../shared/email-draft.js';
+import { checkEmail, styleFromEdit, createPartialReview, EMAIL_LIMITS, EMAIL_STYLE_KEY, normalizeEmailStyle } from '../shared/email-draft.js';
 import { ENGINES, ENGINE_LABELS } from '../shared/engines.js';
 import { getSettings } from '../shared/storage.js';
 import { applyTheme, watchTheme } from '../shared/theme-picker.js';
@@ -74,6 +74,10 @@ function renderSamples() {
 }
 
 const saveStyle = byId('save-style');
+const profileName = byId('profile-name');
+let currentName = 'professional';
+const profiles = new Map();
+let generated = '', checkTimer;
 for (const control of [style, files, saveStyle, draft]) control.disabled = true;
 let styleLoaded = false;
 try {
@@ -82,6 +86,11 @@ try {
   style.value = res.data.instructions;
   samples = res.data.samples;
   renderSamples();
+  const all = await chrome.storage.local.get(['active','professional','personal','technical'].map(k => EMAIL_STYLE_KEY+'.'+k));
+  for (const option of profileName.options) profiles.set(option.value,normalizeEmailStyle(all[EMAIL_STYLE_KEY+'.'+option.value]));
+  currentName = profiles.has(all[EMAIL_STYLE_KEY+'.active']) ? all[EMAIL_STYLE_KEY+'.active'] : 'professional';
+  profileName.value = currentName;
+  profiles.set(currentName, normalizeEmailStyle(res.data));
   savedStyle = styleSnapshot();
   // Delete only a verified equivalent legacy copy. A conflicting or unreadable
   // backup may contain user edits from a different installed version.
@@ -100,7 +109,7 @@ try {
 } catch {
   status(styleStatus, 'Could not load your saved writing style. Reload before editing or saving to avoid losing it.', true);
 } finally {
-  for (const control of [style, files, saveStyle, draft]) control.disabled = !styleLoaded;
+  for (const control of [profileName, style, files, saveStyle, draft]) control.disabled = !styleLoaded;
 }
 
 style.addEventListener('input', () => status(styleStatus, 'Unsaved changes'));
@@ -143,14 +152,16 @@ saveStyle.addEventListener('click', async () => {
   saveStyle.disabled = true;
   try {
     const sent = styleSnapshot();
-    await writeUserData('saveEmailStyle', JSON.parse(sent));
+    profileName.disabled = true;
+    await writeUserData('saveEmailStyle', { ...JSON.parse(sent), name:currentName });
+    profiles.set(currentName, JSON.parse(sent));
     savedStyle = sent;
     if (styleSnapshot() !== sent) { status(styleStatus, 'Unsaved changes'); return; }
     status(styleStatus, 'Writing style saved on this browser. Gmail replies use it too.');
   } catch {
     status(styleStatus, 'Could not save your writing style. Free some browser storage and try again.', true);
   } finally {
-    saveStyle.disabled = false;
+    saveStyle.disabled = profileName.disabled = false;
   }
 });
 
@@ -202,7 +213,7 @@ let stale = false;
 function saveRecovery() {
   if (!tracking || !styleLoaded) return;
   const dirty = styleSnapshot() !== savedStyle;
-  const data = { time: Date.now(), email:email.value, notes:notes.value, draft:result.value, stale,
+  const data = { name: currentName, time: Date.now(), email:email.value, notes:notes.value, draft:result.value, stale,
     profile:dirty ? JSON.parse(styleSnapshot()) : null };
   const hasWork = data.email || data.notes || data.draft || dirty;
   const storage = chrome.storage.session;
@@ -233,6 +244,7 @@ byId('restore-work').onclick = () => {
   notes.value = savedWork.notes;
   result.value = savedWork.draft;
   stale = Boolean(savedWork.stale);
+  if (profiles.has(savedWork.name)) loadProfile(savedWork.name);
   if (savedWork.profile) {
     const data = normalizeEmailStyle(savedWork.profile);
     style.value = data.instructions;
@@ -262,7 +274,55 @@ function secondary(label) {
   control.textContent = label;
   return control;
 }
+function loadProfile(name) {
+  profileName.value = currentName = name;
+  const data = normalizeEmailStyle(profiles.get(name));
+  style.value = data.instructions;
+  samples = data.samples;
+  renderSamples();
+  savedStyle = styleSnapshot();
+  generated = '';
+}
+profileName.onchange = () => {
+  if (styleSnapshot() !== savedStyle && !confirm('Discard unsaved style edits and switch profiles?')) {
+    profileName.value = currentName;
+    return;
+  }
+  invalidate();
+  loadProfile(profileName.value);
+  status(styleStatus, 'Profile loaded. Save to use it in Gmail.');
+  updateDraft();
+};
+function traits() {
+  return canEdit() ? styleFromEdit(generated,result.value).filter(t => !style.value.includes(t)) : [];
+}
+byId('learn-edit').onclick = event => {
+  if (!event.isTrusted || !traits().length) return;
+  const next = [style.value.trim(), ...traits()].filter(Boolean).join('\n');
+  if (next.length > style.maxLength) { status(styleStatus,'Shorten style instructions first.',true); return; }
+  style.value = next;
+  style.dispatchEvent(new Event('input'));
+  style.focus();
+  updateDraft();
+};
 function updateDraft() {
+  clearTimeout(checkTimer);
+  byId('draft-checks').hidden = byId('edit-traits').hidden = true;
+  checkTimer = setTimeout(() => {
+    if (!canEdit()) return;
+    const checks = byId('draft-checks');
+    const hints = checkEmail(email.value,result.value,notes.value);
+    checks.textContent = 'Before sending';
+    for (const hint of hints) {
+      const row = document.createElement('div');
+      row.textContent = '• ' + hint;
+      checks.append(row);
+    }
+    checks.hidden = !hints.length;
+    const changes = traits();
+    byId('trait-list').textContent = 'From your edit · ' + changes.join(' ');
+    byId('edit-traits').hidden = !changes.length;
+  }, 240);
   copy.disabled = Boolean(currentRun) || stale || !result.value.trim();
   summarize.disabled = !styleLoaded || Boolean(currentRun) || !email.value.trim();
   for (const control of editButtons) control.disabled = !canEdit();
@@ -285,6 +345,7 @@ function accept(response) {
     if (versions.length > 10) versions.shift();
   } else clearVersions();
   if (operation?.input.change) change.value = '';
+  generated = response.truncated ? '' : response.draft;
   result.value = response.draft;
   result.focus({ preventScroll:true });
   result.scrollIntoView({block:'nearest'});
@@ -308,6 +369,7 @@ function invalidate() {
 for (const field of [email, notes]) field.addEventListener('input', () => {
   invalidate();
   clearVersions();
+  generated = '';
   if (field === email) clearSummary();
   stale = Boolean(result.value.trim());
   if (stale) status(replyStatus, 'Message changed. This is the earlier draft. Edit it or draft again.');
@@ -323,6 +385,7 @@ result.addEventListener('input', () => {
 });
 clearWork.onclick = () => {
   invalidate();
+  generated = '';
   email.value = notes.value = result.value = change.value = '';
   clearVersions();
   clearSummary();
@@ -336,7 +399,7 @@ function setBusy(busy) {
   draft.disabled = busy;
   cancel.hidden = !busy;
   for (const field of [style, email, notes, result]) field.readOnly = busy;
-  for (const control of [files, engine, clearWork, saveStyle, ...list.querySelectorAll('input, button')]) control.disabled = busy;
+  for (const control of [profileName, files, engine, clearWork, saveStyle, ...list.querySelectorAll('input, button')]) control.disabled = busy;
   updateDraft();
 }
 function emailInput() {
