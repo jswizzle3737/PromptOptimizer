@@ -307,3 +307,16 @@ test('reply directions use the last answer and request a test and a different me
   ];
   assert.deepEqual(validateSuggestedReplies(JSON.stringify({replies:suggestions}),conversation),suggestions);
 });
+
+test('replies reject incomplete or refused responses even if the content looks valid', async () => {
+  for (const extra of [{finish_reason:'length'}, {finish_reason:'content_filter'}, {error:{message:'provider error'}},
+    {message:{content:JSON.stringify({replies}),refusal:'refused'}}]) {
+    const choice = {message:{content:JSON.stringify({replies})}, ...extra};
+    const f = fixture({response:() => Response.json({choices:[choice]})});
+    await enable(f);
+    await f.send(generate);
+    assert.equal(f.posted.at(-1).code, 'PROVIDER_ERROR');
+    assert.equal(f.posted.at(-1).replies, undefined);
+    f.close();
+  }
+});

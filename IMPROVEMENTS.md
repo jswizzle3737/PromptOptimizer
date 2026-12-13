@@ -1,6 +1,6 @@
 # PromptOptimizer — Self-Improvement Plan
 
-_Grounded in the current codebase (v1.1.0) + GC AI competitive research (`.research/`)._
+_Historical plan for v1.1.0. See the [user guide](README.md) for current features. Based on the original codebase + GC AI competitive research (`.research/`)._
 _Priorities: **P0** = do first (high value, low effort), **P1** = differentiators, **P2** = roadmap._
 
 ---

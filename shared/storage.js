@@ -197,7 +197,17 @@ async function sha256Hex(text) {
  */
 export async function migrateSettings(stored, retiredKeyHashes = RETIRED_OPENROUTER_KEY_HASHES) {
   const merged = { ...DEFAULT_SETTINGS, ...(stored || {}) };
-  if (['nano', 'omniroute'].includes(merged.preferredEngine)) merged.preferredEngine = DEFAULT_SETTINGS.preferredEngine;
+  if (!isEngine(merged.preferredEngine)) merged.preferredEngine = DEFAULT_SETTINGS.preferredEngine;
+  for (const name of ['preferredFramework', 'customSystemPrompt']) {
+    if (typeof merged[name] !== 'string') merged[name] = DEFAULT_SETTINGS[name];
+  }
+  for (const provider of Object.keys(PROVIDER_DEFAULTS)) {
+    const credential = provider + 'ApiKey';
+    const model = provider + 'Model';
+    if (typeof merged[credential] !== 'string') merged[credential] = '';
+    const value = typeof merged[model] === 'string' ? merged[model].trim() : '';
+    merged[model] = value || PROVIDER_DEFAULTS[provider].model;
+  }
   for (const field of ['omnirouteApiKey', 'omnirouteBaseUrl', 'omnirouteEnabled', 'omnirouteModel']) delete merged[field];
 
   // v1 → v2: four themes retired. Anything that no longer exists resolves to
@@ -223,10 +233,7 @@ export async function migrateSettings(stored, retiredKeyHashes = RETIRED_OPENROU
   }
 
   // Never reuse a custom gateway URL for the local credential.
-  merged.freellmapiApiKey = typeof merged.freellmapiApiKey === 'string' ? merged.freellmapiApiKey : '';
   merged.freellmapiBaseUrl = PROVIDER_DEFAULTS.freellmapi.baseUrl;
-  const localModel = typeof merged.freellmapiModel === 'string' ? merged.freellmapiModel.trim() : '';
-  merged.freellmapiModel = localModel || PROVIDER_DEFAULTS.freellmapi.model;
   merged.recordHistory = merged.recordHistory !== false;
   merged.includePageContext = merged.includePageContext === true;
   if (![1, 2, 3].includes(merged.variantCount)) merged.variantCount = 1;

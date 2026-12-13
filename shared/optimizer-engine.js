@@ -148,8 +148,15 @@ export function escapeRawPromptTags(text) {
  * `maxTokens` is only passed for connection checks; normal optimizations use
  * MAX_OUTPUT_TOKENS where a limit is mandatory and leave it open otherwise.
  */
-const geminiText = candidate =>
-  (candidate?.content?.parts || []).filter(p => !p.thought).map(p => p.text || '').join('');
+function textParts(parts, include) {
+  if (parts == null) return '';
+  if (!Array.isArray(parts)) throw Error('Provider returned invalid text parts.');
+  return parts.filter(include).map(part => {
+    if (typeof part.text !== 'string') throw Error('Provider returned invalid text.');
+    return part.text;
+  }).join('');
+}
+const geminiText = candidate => textParts(candidate?.content?.parts, p => p && !p.thought && 'text' in p);
 
 // Ported from v1.7.0: known OpenAI reasoning families reject explicit temperature.
 const fixedTemperature = model => /^(?:openai\/)?(?:o\d|gpt-[56])/i.test(String(model || ''));
@@ -217,7 +224,7 @@ const PROVIDERS = {
         ...(stream && { stream: true })
       }
     }),
-    extract: data => (data.content || []).filter(b => b.type === 'text' || b.text).map(b => b.text || '').join(''),
+    extract: data => textParts(data.content, b => b && (b.type === 'text' || (!b.type && 'text' in b))),
     truncated: data => data.stop_reason === 'max_tokens',
     parseEvent: data => ({
       delta: data.type === 'content_block_delta' ? (data.delta?.text || '') : '',
@@ -226,7 +233,7 @@ const PROVIDERS = {
   },
 
   openrouter: chatCompletionsSpec('OpenRouter', 'https://openrouter.ai/api/v1/chat/completions', {
-    'HTTP-Referer': 'https://github.com/promptcraft-extension',
+    'HTTP-Referer': 'https://github.com/jswizzle3737/PromptOptimizer',
     'X-Title': 'PromptOptimizer Chrome Extension'
   }),
 
@@ -366,6 +373,28 @@ function sleep(ms, signal) {
   });
 }
 
+// A gateway can answer a streamed request with ordinary JSON. Apply the same
+// completion rules before displaying text or recording successful usage.
+function checkCompletion(spec, data, streaming = false) {
+  const gemini = spec === PROVIDERS.gemini;
+  const anthropic = spec === PROVIDERS.anthropic;
+  const choice = data.choices?.[0];
+  const reason = gemini ? data.candidates?.[0]?.finishReason :
+    anthropic ? (streaming ? data.delta?.stop_reason : data.stop_reason) : choice?.finish_reason;
+  const valid = gemini ? ['STOP', 'MAX_TOKENS'] :
+    anthropic ? ['end_turn', 'stop_sequence', 'max_tokens'] : ['stop', 'length'];
+  if (gemini && data.promptFeedback?.blockReason) {
+    const block = data.promptFeedback.blockReason;
+    throw Error(spec.name + ' blocked the request' + (block === 'SAFETY' ? ' (SAFETY)' : '') + '.');
+  }
+  if (choice?.error || choice?.message?.refusal || choice?.delta?.refusal ||
+      (reason != null && !valid.includes(reason))) {
+    if (gemini && reason === 'RECITATION') throw Error(spec.name + ' stopped early (RECITATION).');
+    throw Error(spec.name + ' stopped without a usable completion.');
+  }
+  return reason;
+}
+
 /**
  * Read an SSE body, forwarding text deltas. Every provider here sends one JSON
  * object per `data:` line; comment lines (OpenRouter keep-alives) are skipped.
@@ -399,13 +428,7 @@ async function readEventStream(response, spec, onToken, onActivity) {
       throw new Error(`${spec.name} stream error: ${data.error?.message || 'unknown error'}`);
     }
     // Transport EOF alone cannot distinguish a complete response from a dropped connection.
-    const reason = spec === PROVIDERS.gemini ? data.candidates?.[0]?.finishReason :
-      spec === PROVIDERS.anthropic ? data.delta?.stop_reason : data.choices?.[0]?.finish_reason;
-    const validReasons = spec === PROVIDERS.gemini ? ['STOP', 'MAX_TOKENS'] :
-      spec === PROVIDERS.anthropic ? ['end_turn', 'stop_sequence', 'max_tokens'] : ['stop', 'length'];
-    if (reason && !validReasons.includes(reason)) {
-      throw new Error(spec.name + ' stopped without a usable completion.');
-    }
+    const reason = checkCompletion(spec, data, true);
     if (spec === PROVIDERS.anthropic) complete ||= data.type === 'message_stop';
     else complete ||= Boolean(reason);
     tokens = tokenCount(data) ?? tokens;
@@ -542,7 +565,10 @@ export async function sendProviderRequest(engine, params, timeoutMs, io = {}) {
           /event-stream/i.test(response.headers.get('Content-Type') || '');
         if (!isEventStream) {
           const data = await response.json();
-          if (data?.error) throw new Error(spec.name + ' returned an error response.');
+          if (!data || typeof data !== 'object' || Array.isArray(data) || data.error || data.type === 'error') {
+            throw new Error(spec.name + ' returned an error response.');
+          }
+          checkCompletion(spec, data);
           const text = spec.extract(data) ?? '';
           if (typeof text !== 'string') throw new Error(spec.name + ' returned invalid text.');
           if (text.trim()) recordUsage(engine, params.model, started, tokenCount(data));
@@ -583,12 +609,6 @@ async function optimizeWithProvider(engine, { systemPrompt, userMessage, apiKey,
   );
   const text = streamed ? streamed.text : spec.extract(data);
   if (typeof text !== 'string' || !text.trim()) {
-    if (engine === 'gemini' && data) {
-      const block = data.promptFeedback?.blockReason;
-      const finish = data.candidates?.[0]?.finishReason;
-      if (block) throw new Error(`${spec.name} blocked the request (${block}).`);
-      if (finish && finish !== 'STOP') throw new Error(`${spec.name} stopped early (${finish}) with no output.`);
-    }
     throw new Error(`${spec.name} returned an empty response.`);
   }
   return { text, truncated: streamed ? streamed.truncated : Boolean(spec.truncated(data)) };
@@ -610,6 +630,7 @@ export async function verifyProvider(engine, { apiKey, model, baseUrl, timeoutMs
     },
     timeoutMs
   );
+  if (spec.truncated(data)) throw Error(spec.name + ' returned an incomplete connection check.');
   const answer = spec.extract(data);
   if (typeof answer !== 'string' || !answer.trim()) throw new Error(spec.name + ' returned no text. Check the selected model.');
 }

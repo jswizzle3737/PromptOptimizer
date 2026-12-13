@@ -191,11 +191,17 @@ export function createSuggestedRepliesWorker({ requireStorageIsolation, getSetti
         }
         const data = await boundedResponse(response);
         if (!(await stillCurrent())) return;
+        const choice = data?.choices?.[0];
+        if (data?.error || data?.type === 'error' || choice?.error || choice?.message?.refusal ||
+            (choice?.finish_reason != null && choice.finish_reason !== 'stop')) {
+          finish('PROVIDER_ERROR'); return;
+        }
+        const replies = validateSuggestedReplies(choice?.message?.content, turns);
+        if (!replies || replies.some(r => containsConfiguredCredential(r.text, settings))) {
+          finish('EMPTY'); return;
+        }
         recordUsage(provider, model, started, tokenCount(data));
-        const raw = data.choices?.[0]?.message?.content;
-        const replies = validateSuggestedReplies(raw, turns);
-        if (!replies || replies.some(r => containsConfiguredCredential(r.text,settings))) finish('EMPTY');
-        else finish('OK',{replies});
+        finish('OK', { replies });
       } catch {
         if (!closed) finish(signal.aborted ? 'CANCELLED' : 'ERROR');
       } finally { clearTimeout(timer); controller = null; active = false; }

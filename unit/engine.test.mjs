@@ -866,3 +866,18 @@ test('a deleted framework falls back to the actual first framework in results an
   assert.equal(result.variants[0].framework,result.framework);
   assert.equal(new Set(result.variants.map(v=>v.text)).size,3);
 });
+
+test('a successful HTTP status cannot override a rejected or incomplete connection check', async () => {
+  const chat = (finish_reason, refusal) => ({ choices: [{ finish_reason, message: { content: 'partial', refusal } }] });
+  for (const [engine, data] of [
+    ['openrouter', chat('content_filter')],
+    ['freellmapi', chat('length')],
+    ['openai', chat('stop', 'refused')],
+    ['gemini', { candidates: [{ finishReason: 'SAFETY', content: { parts: [{ text: 'partial' }] } }] }],
+    ['anthropic', { content: [{ type: 'text', text: 'partial' }], stop_reason: 'tool_use' }],
+    ['anthropic', { content: [{ type: 'text', text: { malformed: true } }] }]
+  ]) {
+    stubFetch(() => jsonResponse(data));
+    await assert.rejects(verifyProvider(engine, { apiKey: 'fixture' }), /usable completion|incomplete|invalid text/, engine);
+  }
+});

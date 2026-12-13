@@ -368,3 +368,13 @@ test('OpenAI-compatible gateways may finish with a stop reason alone',async()=>{
   assert.equal(result.optimized,'ready');
   assert.equal(result.degraded,false);
 });
+
+test('plain JSON from a streaming gateway cannot leak rejected text into the live preview', async () => {
+  installChromeStub(settings({ preferredEngine: 'freellmapi', freellmapiApiKey: 'fixture' }));
+  stubFetch(() => jsonResponse({choices:[{message:{content:'blocked partial'},finish_reason:'content_filter'}]}));
+  const tokens = [];
+  const result = await optimizePrompt(RAW, {onToken: token => tokens.push(token)});
+  assert.equal(result.degraded, true);
+  assert.match(result.degradedReason, /usable completion/);
+  assert.doesNotMatch(tokens.join('') + result.optimized, /blocked partial/);
+});

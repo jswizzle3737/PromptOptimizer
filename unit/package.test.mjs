@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync, existsSync } from 'node:fs';
+import { readFileSync, existsSync, lstatSync } from 'node:fs';
+import { posix } from 'node:path';
 import { assertIdenticalManifest } from '../release-tools/manifest-integrity.mjs';
 
 const read = p => readFileSync(new URL(`../${p}`, import.meta.url), 'utf8');
@@ -24,11 +25,25 @@ test('every file the manifest or the email style bridge needs is in the ship lis
     ...manifest.web_accessible_resources.flatMap(w => w.resources)
   ];
   for (const p of needed) {
-    assert.ok(files.some(f => p === f || p.startsWith(`${f}/`)), `${p} is not shipped`);
+    assert.ok(files.includes(p), `${p} is not shipped`);
     assert.ok(exists(p), `${p} does not exist`);
   }
-  for (const dev of ['.research', 'design-preview', 'unit', 'docs', 'release-tools', 'test_extension.js']) {
-    assert.ok(!files.includes(dev), `${dev} must not ship`);
+});
+
+test('ship list contains only runtime files and covers relative module and HTML references', () => {
+  const { files } = JSON.parse(read('ship-files.json'));
+  assert.equal(files.length, new Set(files).size);
+  for (const file of files) {
+    assert.ok(lstatSync(new URL('../' + file, import.meta.url)).isFile(), file);
+    assert.match(file, /^(?:manifest\.json|assets\/logo\.png|icons\/icon-\d+\.png|(?:background|content|offscreen|options|popup|shared)\/[\w-]+\.(?:css|html|js))$/);
+    if (!/\.(js|html)$/.test(file)) continue;
+    const references = file.endsWith('.html')
+      ? /\b(?:src|href)=["']([^"']+\.(?:js|css|png))["']/g
+      : /\b(?:from\s*|import\s*(?:\(\s*)?)["'](\.{1,2}\/[^"']+)["']/g;
+    for (const [, relative] of read(file).matchAll(references)) {
+      const dependency = posix.join(posix.dirname(file), relative);
+      assert.ok(files.includes(dependency), file + ' needs ' + dependency);
+    }
   }
 });
 
@@ -44,7 +59,7 @@ test('CI preserves validated artifact identity without a publication path', () =
   const testJob = ci.slice(0, ci.indexOf('\n  chrome-minimum:'));
   const ordered = ['Package the extension', 'Validate manifest and zip', 'Verify installed unpacked-extension upgrade', 'Record validated package identity', 'Upload validated ZIP'].map(name => testJob.indexOf('- name: ' + name));
   assert.ok(ordered.every((index, i) => index >= 0 && (i === 0 || index > ordered[i - 1])));
-  assert.match(testJob, /actions\/upload-artifact@v4/);
+  assert.match(testJob, /actions\/upload-artifact@[a-f0-9]{40} # v7\./);
   assert.match(testJob, /sha256sum "dist\/\$zip_name"/);
   assert.match(testJob, /validated-promptoptimizer-\$GITHUB_RUN_ID-\$GITHUB_RUN_ATTEMPT/);
   assert.match(testJob, /zip_sha256:.*steps\.package_identity\.outputs\.zip_sha256/);
