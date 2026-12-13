@@ -250,12 +250,11 @@ test('OPEN_OPTIONS opens the extension options page from a page request', async 
   assert.ok(names().includes('openOptionsPage'));
 });
 
-test('SET_ENGINE accepts omniroute (enabling the gateway) and rejects unknown engine ids', async () => {
-  const ok = await send({ type: 'SET_ENGINE', payload: { engine: 'omniroute' } }, { tab: { id: 3 } });
+test('SET_ENGINE accepts freellmapi and rejects unknown engine ids', async () => {
+  const ok = await send({ type: 'SET_ENGINE', payload: { engine: 'freellmapi' } }, { tab: { id: 3 } });
   assert.equal(ok.success, true);
-  assert.equal(ok.preferredEngine, 'omniroute');
-  assert.equal(stub.promptcraft_settings.preferredEngine, 'omniroute');
-  assert.equal(stub.promptcraft_settings.omnirouteEnabled, true);
+  assert.equal(ok.preferredEngine, 'freellmapi');
+  assert.equal(stub.promptcraft_settings.preferredEngine, 'freellmapi');
 
   const bad = await send({ type: 'SET_ENGINE', payload: { engine: 'madeup' } }, { tab: { id: 3 } });
   assert.equal(bad.success, false);
@@ -485,7 +484,7 @@ test('optimize port: refine routes to refinePrompt and errors are posted, not th
 });
 
 test('optimize port: custom refine forwards instruction and records history', async () => {
-  stub.promptcraft_settings = { schemaVersion: 5, preferredEngine: 'omniroute', omnirouteEnabled: true };
+  stub.promptcraft_settings = { schemaVersion: 5, preferredEngine: 'freellmapi', freellmapiApiKey: 'K' };
   const originalFetch = globalThis.fetch;
   const requests = [];
   globalThis.fetch = async (url, init) => {
@@ -511,10 +510,10 @@ test('optimize port: custom refine forwards instruction and records history', as
     await settle();
     const done = port.posted.find(m => m.type === 'done');
     assert.ok(done, JSON.stringify(port.posted));
-    assert.equal(done.data.engine, 'omniroute');
+    assert.equal(done.data.engine, 'freellmapi');
     assert.equal(done.data.refinement, 'custom');
     assert.equal(done.data.optimized, 'YAML version of the prompt');
-    assert.match(requests[0].url, /^http:\/\/localhost:20128\/v1\/chat\/completions$/);
+    assert.match(requests[0].url, /^http:\/\/127.0.0.1:31415\/v1\/chat\/completions$/);
     assert.match(requests[0].body.messages[1].content, /<instruction>\nOutput YAML only\n<\/instruction>/);
     assert.equal(stub.promptcraft_history.length, 1);
   } finally {
@@ -575,9 +574,9 @@ test('optimize port: start events carry model ID across ordered same-provider fa
 test('optimize port: repair runs without adding history and forwards 429 retry status', async () => {
   stub.promptcraft_settings = {
     schemaVersion: 5,
-    preferredEngine: 'omniroute',
-    omnirouteEnabled: true,
-    omnirouteBaseUrl: 'http://localhost:20128/v1'
+    preferredEngine: 'freellmapi',
+    freellmapiApiKey: 'K',
+    freellmapiBaseUrl: 'http://127.0.0.1:31415/v1'
   };
   const originalFetch = globalThis.fetch;
   let calls = 0;
@@ -624,7 +623,7 @@ test('OPTIMIZE_PROMPT honors action: repair cleanly', async () => {
 });
 
 test('ports with other names are ignored', async () => {
-  const port = fakePort('nano');
+  const port = fakePort('email-style');
   await fire('connect', port);
   await port.send({ type: 'start', payload: { text: 'x' } });
   await settle();

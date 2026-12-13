@@ -4,7 +4,7 @@ import { installChromeStub, stubFetch, jsonResponse } from './helpers.mjs';
 import {
   optimizePrompt, refinePrompt, clarifyPrompt, repairPrompt,
   buildUserMessage, buildProviderRequest, cleanModelOutput,
-  verifyProvider, checkBuiltInPromptApiStatus, escapeRawPromptTags, sendProviderRequest,
+  verifyProvider, escapeRawPromptTags, sendProviderRequest,
   hasStructuredTokens, isRepairAcceptable, MAX_QUICK_ENHANCE_CHARS, REPAIR_MAX_CHARS, CancelledError
 } from '../shared/optimizer-engine.js';
 
@@ -93,8 +93,8 @@ test('reasoning model requests omit explicit temperature on OpenAI-compatible ro
     ['openai', 'gpt-6-luna'],
     ['openrouter', 'openai/o3'],
     ['openrouter', 'openai/gpt-5-mini'],
-    ['omniroute', 'openai/o4-mini'],
-    ['omniroute', 'gpt-5-mini']
+    ['freellmapi', 'openai/o4-mini'],
+    ['freellmapi', 'gpt-5-mini']
   ];
   for (const [engine, model] of cases) {
     const { init } = buildProviderRequest(engine, { rawPrompt: RAW, apiKey: 'fixture', model });
@@ -102,7 +102,7 @@ test('reasoning model requests omit explicit temperature on OpenAI-compatible ro
     assert.equal(body.model, model);
     assert.equal(Object.hasOwn(body, 'temperature'), false, engine + '/' + model);
   }
-  for (const [engine, model] of [['openai', 'gpt-4o-mini'], ['openrouter', 'anthropic/claude-sonnet'], ['omniroute', 'auto']]) {
+  for (const [engine, model] of [['openai', 'gpt-4o-mini'], ['openrouter', 'anthropic/claude-sonnet'], ['freellmapi', 'auto']]) {
     const { init } = buildProviderRequest(engine, { rawPrompt: RAW, apiKey: 'fixture', model });
     assert.equal(JSON.parse(init.body).temperature, 0.7, engine + '/' + model);
   }
@@ -206,107 +206,6 @@ test('a slow provider still returns its own rewrite, not the offline template', 
   assert.equal(r.engine, 'openai');
   assert.equal(r.degraded, false);
   assert.equal(r.optimized, 'LLM optimized prompt');
-});
-
-/* ------------------------------------------------------------------- Nano */
-
-function fakeNano(availability, { output = 'Nano result', record = {} } = {}) {
-  globalThis.LanguageModel = {
-    availability: async () => availability,
-    create: async opts => {
-      record.createOpts = opts;
-      return {
-        prompt: async (text, o) => { record.promptText = text; record.promptOpts = o; return output; },
-        destroy() { record.destroyed = true; }
-      };
-    }
-  };
-  return record;
-}
-
-test('nano: availability "available" is ready; "downloadable" is not', async () => {
-  fakeNano('available');
-  assert.equal((await checkBuiltInPromptApiStatus()).available, true);
-  fakeNano('downloadable');
-  const s = await checkBuiltInPromptApiStatus();
-  assert.equal(s.available, false);
-  assert.equal(s.status, 'downloadable');
-});
-
-test('nano: instructions go in initialPrompts (systemPrompt is gone), draft is wrapped', async () => {
-  installChromeStub(settings({ preferredEngine: 'nano' }));
-  const rec = fakeNano('available');
-  /* Judge and retry off: this test inspects the rewrite session's own
-     parameters, and both would create additional sessions after it. */
-  const r = await optimizePrompt(RAW, { nanoJudge: false, scoreRetry: false });
-  assert.equal(r.degraded, false);
-  assert.equal(r.engine, 'nano');
-  assert.equal(r.optimized, 'Nano result');
-  assert.ok(!('systemPrompt' in rec.createOpts), 'removed option must not be sent');
-  assert.equal(rec.createOpts.initialPrompts[0].role, 'system');
-  assert.match(rec.createOpts.initialPrompts[0].content, /<raw_prompt>/, 'system rule explains the tags');
-  assert.match(rec.promptText, /<raw_prompt>/);
-  assert.equal(rec.destroyed, true);
-});
-
-for (const [state, pattern] of [
-  ['downloadable', /download/i],
-  ['downloading', /download/i],
-  ['unavailable', /unavailable|flags/i]
-]) {
-  test(`nano: "${state}" degrades with a plain reason`, async () => {
-    installChromeStub(settings({ preferredEngine: 'nano' }));
-    fakeNano(state);
-    const r = await optimizePrompt(RAW);
-    assert.equal(r.degraded, true);
-    assert.equal(r.requestedEngine, 'nano');
-    assert.match(r.degradedReason, pattern);
-  });
-}
-
-test('nano: no LanguageModel at all degrades as unsupported', async () => {
-  installChromeStub(settings({ preferredEngine: 'nano' }));
-  const r = await optimizePrompt(RAW);
-  assert.equal(r.degraded, true);
-  assert.match(r.degradedReason, /not (available|supported)|unsupported/i);
-});
-
-test('nano: disabled execution flag calls availability() once and surfaces flag instructions while TypeError still falls back', async () => {
-  installChromeStub(settings({ preferredEngine: 'nano' }));
-  let calls = 0;
-  globalThis.LanguageModel = {
-    availability: async opts => {
-      calls++;
-      assert.deepEqual(opts?.expectedInputs, [{ type: 'text', languages: ['en'] }]);
-      assert.deepEqual(opts?.expectedOutputs, [{ type: 'text', languages: ['en'] }]);
-      const err = new Error('The feature flag gating model execution was disabled.');
-      err.name = 'NotSupportedError';
-      throw err;
-    }
-  };
-  const status = await checkBuiltInPromptApiStatus();
-  assert.equal(calls, 1, 'NotSupportedError must not trigger a second bare availability() call');
-  assert.equal(status.available, false);
-  assert.equal(status.status, 'error');
-  assert.match(status.error, /feature flag gating model execution/i);
-
-  const r = await optimizePrompt(RAW);
-  assert.equal(r.degraded, true);
-  assert.match(r.degradedReason, /model execution flag is disabled/i);
-  assert.match(r.degradedReason, /#prompt-api-for-gemini-nano/);
-  assert.match(r.degradedReason, /#optimization-guide-on-device-model/);
-
-  let fallbackCalls = 0;
-  globalThis.LanguageModel = {
-    availability: async opts => {
-      fallbackCalls++;
-      if (opts !== undefined) throw new TypeError('Unsupported options');
-      return 'available';
-    }
-  };
-  const legacyStatus = await checkBuiltInPromptApiStatus();
-  assert.equal(fallbackCalls, 2);
-  assert.equal(legacyStatus.available, true);
 });
 
 /* ---------------------------------------------------- connection testing */
@@ -422,16 +321,16 @@ test('sendProviderRequest retries on network error', async () => {
 
 /* ------------------------------------------------------------- fallback */
 
-test('an unavailable Nano falls back to the explicitly configured provider', async () => {
-  installChromeStub(settings({ preferredEngine: 'nano', openaiApiKey: 'K', openaiModel: 'm', allowCloudFallback: true, fallback1Engine: 'openai' }));
+test('unconfigured Anthropic falls back to the explicitly configured provider', async () => {
+  installChromeStub(settings({ preferredEngine: 'anthropic', openaiApiKey: 'K', openaiModel: 'm', allowCloudFallback: true, fallback1Engine: 'openai' }));
   stubFetch(() => jsonResponse({ choices: [{ message: { content: 'From OpenAI' } }] }));
 
   const r = await optimizePrompt(RAW);
 
   assert.equal(r.engine, 'openai');
-  assert.equal(r.requestedEngine, 'nano');
+  assert.equal(r.requestedEngine, 'anthropic');
   assert.equal(r.degraded, false);
-  assert.match(r.fallbackReason, /not supported/);
+  assert.match(r.fallbackReason, /key is missing/);
   assert.equal(r.optimized, 'From OpenAI');
 });
 
@@ -451,7 +350,7 @@ test('a failing provider falls back to the named provider', async () => {
 });
 
 test('unlisted providers with saved keys are skipped even when the fallback switch is on', async () => {
-  installChromeStub(settings({ preferredEngine: 'nano', allowCloudFallback: true, openaiApiKey: 'K' }));
+  installChromeStub(settings({ preferredEngine: 'anthropic', allowCloudFallback: true, openaiApiKey: 'K' }));
   const calls = stubFetch(() => { throw new Error('no provider should be called'); });
 
   const r = await optimizePrompt(RAW);
@@ -462,73 +361,71 @@ test('unlisted providers with saved keys are skipped even when the fallback swit
   assert.equal(calls.length, 0);
 });
 
-/* ------------------------------------------------------------ OmniRoute */
+/* ------------------------------------------------------------ FreeLLMAPI */
 
-test('omniroute: supports keyless localhost default, Bearer key, custom baseUrl, and validates URL', () => {
-  const keyless = buildProviderRequest('omniroute', {
+test('freellmapi: builds local Bearer requests and rejects other destinations', () => {
+  const keyless = buildProviderRequest('freellmapi', {
     systemPrompt: SYSTEM, rawPrompt: RAW
   });
-  assert.equal(keyless.url, 'http://localhost:20128/v1/chat/completions');
+  assert.equal(keyless.url, 'http://127.0.0.1:31415/v1/chat/completions');
   assert.ok(!('Authorization' in keyless.init.headers), 'keyless request must not send Authorization header');
   assert.equal(JSON.parse(keyless.init.body).model, 'auto');
 
-  const keyed = buildProviderRequest('omniroute', {
+  const keyed = buildProviderRequest('freellmapi', {
     systemPrompt: SYSTEM,
     rawPrompt: RAW,
     apiKey: ' gw-secret ',
     model: 'auto/coding:free',
-    baseUrl: 'http://localhost:20128/custom///'
+    baseUrl: 'http://127.0.0.1:31415/v1///'
   });
-  assert.equal(keyed.url, 'http://localhost:20128/custom/chat/completions');
+  assert.equal(keyed.url, 'http://127.0.0.1:31415/v1/chat/completions');
   assert.equal(keyed.init.headers.Authorization, 'Bearer gw-secret');
   assert.equal(JSON.parse(keyed.init.body).model, 'auto/coding:free');
 
-  assert.throws(
-    () => buildProviderRequest('omniroute', { systemPrompt: SYSTEM, rawPrompt: RAW, baseUrl: 'ftp://invalid' }),
-    /Base URL is invalid/i
-  );
+  for (const baseUrl of ['ftp://invalid', 'https://example.org/v1', 'http://127.0.0.1:9999/v1']) {
+    assert.throws(() => buildProviderRequest('freellmapi', { apiKey: 'fixture-only', rawPrompt: RAW, baseUrl }), /Base URL is invalid/i);
+  }
 });
 
-test('omniroute: optimizes keyless when chosen explicitly and participates in fallback only when enabled', async () => {
-  installChromeStub(settings({ preferredEngine: 'omniroute', omnirouteEnabled: false, omnirouteApiKey: '' }));
+test('freellmapi: optimizes when chosen explicitly and participates in fallback only when enabled', async () => {
+  installChromeStub(settings({ preferredEngine: 'freellmapi', freellmapiApiKey: 'K' }));
   const calls = stubFetch(() => jsonResponse({ choices: [{ message: { content: 'Routed output' } }] }));
   const explicit = await optimizePrompt(RAW);
-  assert.equal(explicit.engine, 'omniroute');
+  assert.equal(explicit.engine, 'freellmapi');
   assert.equal(explicit.degraded, false);
   assert.equal(explicit.optimized, 'Routed output');
   assert.equal(calls.length, 1);
 
-  installChromeStub(settings({ preferredEngine: 'nano', omnirouteEnabled: false, omnirouteApiKey: '' }));
-  const skipped = stubFetch(() => { throw new Error('unconfigured omniroute should not be called as fallback'); });
+  installChromeStub(settings({ preferredEngine: 'anthropic', freellmapiApiKey: '' }));
+  const skipped = stubFetch(() => { throw new Error('unconfigured freellmapi should not be called as fallback'); });
   const rSkipped = await optimizePrompt(RAW);
   assert.equal(rSkipped.engine, 'offline');
   assert.equal(rSkipped.degraded, true);
   assert.equal(skipped.length, 0);
 
-  installChromeStub(settings({ preferredEngine: 'nano', allowCloudFallback: true, fallback1Engine: 'omniroute' }));
+  installChromeStub(settings({ preferredEngine: 'anthropic', allowCloudFallback: true, freellmapiApiKey: 'K', fallback1Engine: 'freellmapi' }));
   stubFetch(() => jsonResponse({ choices: [{ message: { content: 'Fallback via gateway' } }] }));
   const rFallback = await optimizePrompt(RAW);
-  assert.equal(rFallback.engine, 'omniroute');
-  assert.equal(rFallback.requestedEngine, 'nano');
+  assert.equal(rFallback.engine, 'freellmapi');
+  assert.equal(rFallback.requestedEngine, 'anthropic');
   assert.equal(rFallback.optimized, 'Fallback via gateway');
 });
 
 /* --------------------------------------------------- privacy & diagnostics */
 
-test('allowCloudFallback: false keeps Nano strictly offline even with saved cloud keys', async () => {
+test('allowCloudFallback: false keeps unconfigured Anthropic strictly offline even with saved cloud keys', async () => {
   installChromeStub(settings({
-    preferredEngine: 'nano',
+    preferredEngine: 'anthropic',
     allowCloudFallback: false,
     openaiApiKey: 'K',
     geminiApiKey: 'G',
-    omnirouteEnabled: true
   }));
   const calls = stubFetch(() => { throw new Error('cloud endpoint must not be called'); });
 
   const r = await optimizePrompt(RAW);
 
   assert.equal(r.engine, 'offline');
-  assert.equal(r.requestedEngine, 'nano');
+  assert.equal(r.requestedEngine, 'anthropic');
   assert.equal(r.degraded, true);
   assert.equal(calls.length, 0);
 });
@@ -561,44 +458,6 @@ test('sendProviderRequest handles HTTP-date Retry-After header and Gemini block/
   assert.match(stopped.degradedReason, /stopped early \(RECITATION\)/i);
 });
 
-/* ----------------------------------------------------------- Nano quota */
-
-test('nano: trims oversized page_context to fit inputQuota and turns QuotaExceededError into a clear message', async () => {
-  installChromeStub(settings({ preferredEngine: 'nano' }));
-  const seenPrompts = [];
-  globalThis.LanguageModel = {
-    availability: async () => 'available',
-    create: async () => ({
-      inputQuota: 500,
-      measureInputUsage: async msg => msg.length,
-      prompt: async msg => {
-        seenPrompts.push(msg);
-        return 'Act as an engineer. Context: trimmed. Format: Markdown. Verify assumptions. Requirements:\n1. Handle edge cases.';
-      },
-      destroy() {}
-    })
-  };
-  const r = await optimizePrompt(RAW, { context: 'A'.repeat(1200), nanoJudge: false, scoreRetry: false });
-  assert.equal(r.degraded, false);
-  assert.ok(seenPrompts[0].length <= 425, `prompt length ${seenPrompts[0].length} should fit inside safe budget`);
-
-  globalThis.LanguageModel = {
-    availability: async () => 'available',
-    create: async () => ({
-      prompt: async () => {
-        const err = new Error('Too big');
-        err.name = 'QuotaExceededError';
-        throw err;
-      },
-      destroy() {}
-    })
-  };
-  const quotaErr = await optimizePrompt(RAW, { nanoJudge: false, scoreRetry: false });
-  assert.equal(quotaErr.degraded, true);
-  assert.match(quotaErr.degradedReason, /on-device context limit/i);
-});
-
-/* ----------------------------------------------------- ordered fallback chain */
 
 test('same-provider fallback retries the same engine with Fallback 1 model override', async () => {
   installChromeStub(settings({
@@ -618,7 +477,6 @@ test('same-provider fallback retries the same engine with Fallback 1 model overr
   });
   const starts = [];
   const r = await optimizePrompt(RAW, {
-    nanoJudge: false,
     scoreRetry: false,
     onStart: (engine, model) => starts.push([engine, model])
   });
@@ -653,7 +511,7 @@ test('fallback chain deduplicates identical (engine, model) slots and skips unli
     }
     return jsonResponse({ candidates: [{ content: { parts: [{ text: 'From Gemini 2.5 Pro' }] } }] });
   });
-  const r1 = await optimizePrompt(RAW, { nanoJudge: false, scoreRetry: false });
+  const r1 = await optimizePrompt(RAW, { scoreRetry: false });
   assert.equal(r1.engine, 'gemini');
   assert.equal(r1.model, 'gemini-2.5-pro');
   assert.equal(calls.length, 2);
@@ -676,7 +534,7 @@ test('fallback chain deduplicates identical (engine, model) slots and skips unli
     }
     return jsonResponse({ candidates: [{ content: { parts: [{ text: 'Auto Gemini output' }] } }] });
   });
-  const r2 = await optimizePrompt(RAW, { nanoJudge: false, scoreRetry: false });
+  const r2 = await optimizePrompt(RAW, { scoreRetry: false });
   assert.equal(r2.engine, 'offline');
   assert.deepEqual(
     calls2.map(c => (c.url.includes('api.openai.com') ? JSON.parse(c.init.body).model : 'gemini')),
@@ -702,7 +560,7 @@ test('cross-provider Fallback 1 -> Fallback 2 order overrides PROVIDERS declarat
     }
     return jsonResponse({ choices: [{ message: { content: 'OpenAI second fallback won' } }] });
   });
-  const r = await optimizePrompt(RAW, { nanoJudge: false, scoreRetry: false });
+  const r = await optimizePrompt(RAW, { scoreRetry: false });
   assert.equal(r.engine, 'openai');
   assert.equal(r.model, 'gpt-4o-mini');
   assert.equal(calls.length, 3);
@@ -747,49 +605,47 @@ test('offline circuit breaker in Fallback 1 or Fallback 2 halts later slots and 
   assert.ok(calls2[1].url.includes('api.anthropic.com'));
 });
 
-test('explicit OmniRoute slot runs keyless and disabled fallback blocks all gateway requests', async () => {
-  // Explicit remote OmniRoute works even when omnirouteEnabled: false and keyless.
+test('explicit FreeLLMAPI slot uses authentication and disabled fallback blocks all gateway requests', async () => {
   installChromeStub(settings({
-    preferredEngine: 'nano',
+    preferredEngine: 'anthropic',
     allowCloudFallback: true,
-    omnirouteEnabled: false,
-    omnirouteBaseUrl: 'https://gateway.example.com/v1',
-    fallback1Engine: 'omniroute',
+    freellmapiBaseUrl: 'http://127.0.0.1:31415/v1',
+    freellmapiApiKey: 'K', fallback1Engine: 'freellmapi',
     fallback1Model: 'auto/coding:free'
   }));
-  const calls1 = stubFetch(() => jsonResponse({ choices: [{ message: { content: 'OmniRoute gateway response' } }] }));
-  const r1 = await optimizePrompt(RAW, { nanoJudge: false, scoreRetry: false });
+  const calls1 = stubFetch(() => jsonResponse({ choices: [{ message: { content: 'FreeLLMAPI gateway response' } }] }));
+  const r1 = await optimizePrompt(RAW, { scoreRetry: false });
   assert.equal(r1.degraded, false);
-  assert.equal(r1.engine, 'omniroute');
+  assert.equal(r1.engine, 'freellmapi');
   assert.equal(r1.model, 'auto/coding:free');
   assert.equal(calls1.length, 1);
-  assert.equal(calls1[0].url, 'https://gateway.example.com/v1/chat/completions');
+  assert.equal(calls1[0].url, 'http://127.0.0.1:31415/v1/chat/completions');
   assert.equal(JSON.parse(calls1[0].init.body).model, 'auto/coding:free');
 
   // A local gateway may relay the prompt remotely, so it also requires opt-in.
   installChromeStub(settings({
-    preferredEngine: 'nano',
+    preferredEngine: 'anthropic',
     allowCloudFallback: false,
     openaiApiKey: 'K',
-    omnirouteBaseUrl: 'http://localhost:20128/v1',
-    omnirouteModel: 'auto',
+    freellmapiBaseUrl: 'http://127.0.0.1:31415/v1',
+    freellmapiModel: 'auto',
     fallback1Engine: 'openai',
     fallback1Model: 'gpt-4o-mini',
-    fallback2Engine: 'omniroute',
+    fallback2Engine: 'freellmapi',
     fallback2Model: 'auto/fast:free'
   }));
-  const calls2 = stubFetch(() => jsonResponse({ choices: [{ message: { content: 'Local OmniRoute fallback' } }] }));
-  const r2 = await optimizePrompt(RAW, { nanoJudge: false, scoreRetry: false });
+  const calls2 = stubFetch(() => jsonResponse({ choices: [{ message: { content: 'Local FreeLLMAPI fallback' } }] }));
+  const r2 = await optimizePrompt(RAW, { scoreRetry: false });
   assert.equal(r2.degraded, true);
   assert.equal(r2.engine, 'offline');
   assert.equal(calls2.length, 0);
 
-  // allowCloudFallback: false from Nano skips explicit remote OmniRoute fallback too.
+  // allowCloudFallback: false from unconfigured Anthropic skips explicit local FreeLLMAPI fallback too.
   installChromeStub(settings({
-    preferredEngine: 'nano',
+    preferredEngine: 'anthropic',
     allowCloudFallback: false,
-    omnirouteBaseUrl: 'https://remote.example.com/v1',
-    fallback1Engine: 'omniroute',
+    freellmapiBaseUrl: 'https://remote.example.com/v1',
+    freellmapiApiKey: 'K', fallback1Engine: 'freellmapi',
     fallback1Model: 'auto'
   }));
   const calls3 = stubFetch(() => { throw new Error('remote endpoint must not be called'); });
@@ -869,7 +725,6 @@ test('refinePrompt, clarifyPrompt, and scoreRetry preserve fallback model overri
   });
   const retryStarts = [];
   const retried = await optimizePrompt(RAW, {
-    nanoJudge: false,
     scoreRetry: true,
     onToken: () => {},
     onStart: (e, m) => retryStarts.push([e, m])

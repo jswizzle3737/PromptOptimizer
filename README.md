@@ -6,7 +6,7 @@
 
 <p align="center">
   <b>Transform raw, lazy prompts into high-performance, structured instructions for every major AI model.</b><br>
-  Runs 100% privately on-device with Chrome's built-in <b>Gemini Nano</b>, or connects to your own API keys for <b>Claude</b>, <b>GPT-4o</b>, <b>Gemini</b>, <b>DeepSeek</b>, and <b>OpenRouter</b>.
+  Connects to your local <b>FreeLLMAPI</b> server, or connects to your own API keys for <b>Claude</b>, <b>GPT-4o</b>, <b>Gemini</b>, <b>DeepSeek</b>, and <b>OpenRouter</b>.
 </p>
 
 <p align="center">
@@ -144,7 +144,7 @@ PromptOptimizer guards your sensitive credentials before drafts ever touch a rem
 - **Local Storage**: Stores up to 500 prompts with tags and instant search, completely confined to your local browser storage.
 
 ### 5. 🌊 Real-Time Streaming & Refinement
-- **Full Streaming**: Real-time token streaming for on-device Gemini Nano and cloud engines with instant **Cancel** support.
+- **Full Streaming**: Real-time token streaming for FreeLLMAPI and cloud engines with instant **Cancel** support.
 - **Cut-Off Detection**: Automatically senses when an LLM truncates at its token limit and provides a 1-click **Continue** continuation.
 - **One-Tap Refinements**: Instantly ask the engine to make the prompt *Shorter*, *More formal*, or *Add concrete examples*.
 - **"Ask Me First" Clarifications**: Generates up to 3 diagnostic questions highlighting missing details before finalizing the prompt.
@@ -161,7 +161,7 @@ For Gmail, open the toolbar popup while Gmail is active and turn on the **Gmail 
 
 | Engine | Type | Privacy | Latency | Key Required? |
 | :--- | :---: | :---: | :---: | :---: |
-| **Chrome Gemini Nano** | On-Device | 🔒 100% Private (Zero telemetry) | ⚡ Instant (<100ms) | No (Built-in to Chrome) |
+| **FreeLLMAPI** | Local gateway | Depends on configured upstream | Model dependent | Yes, local API key |
 | **Anthropic Claude** | Cloud API | 🔑 Secure Direct API | ⚡ Streaming | BYOK (Claude 3.5 Sonnet / Haiku) |
 | **OpenAI** | Cloud API | 🔑 Secure Direct API | ⚡ Streaming | BYOK (GPT-4o / GPT-4o-mini) |
 | **Google Gemini Cloud** | Cloud API | 🔑 Secure Direct API | ⚡ Streaming | BYOK (Gemini 1.5 Pro / Flash) |
@@ -202,37 +202,25 @@ Every theme is handcrafted with custom tokens, tailored typography, and **100% W
 
 ## 🚀 Installation Guide
 
-### Option 1: Load Unpacked in Chrome (Developer Mode)
+### Install in Chrome 140 or later
 
-1. Clone or download this repository:
-   ```bash
-   git clone https://github.com/jswizzle3737/PromptOptimizer.git
-   ```
-2. Open Google Chrome and navigate to `chrome://extensions/`.
-3. In the top-right corner, toggle **Developer mode** to **ON**.
-4. Click **Load unpacked** in the top-left corner.
-5. Select the `prompt-optimizer-extension` folder.
-6. Pin **PromptOptimizer** to your browser toolbar for instant access!
+1. [Download the packaged extension](https://github.com/jswizzle3737/PromptOptimizer/releases/download/v1.9.0/promptoptimizer-1.9.0.zip) and extract it into a permanent folder.
+2. Open `chrome://extensions` and enable **Developer mode**.
+3. Choose **Load unpacked** and select the extracted folder containing `manifest.json`. Pin PromptOptimizer to the toolbar.
+4. To update an unpacked installation, replace the files in the same folder and click **Reload**. Refresh open chat tabs. Removing the extension erases local settings.
 
----
+### Connect FreeLLMAPI
 
-### Option 2: Enable Chrome's Built-in Gemini Nano (Free On-Device AI)
+Start FreeLLMAPI at `http://127.0.0.1:31415` on the computer running Chrome. In Settings → API keys, paste your local key, fetch models, select a supported model, then test and save. The extension uses the OpenAI-compatible `/v1/models` and `/v1/chat/completions` endpoints. The server may forward requests upstream.
 
-PromptOptimizer can run completely offline without needing any API keys or subscriptions using Chrome's built-in AI:
+The popup shows local connectivity and models when FreeLLMAPI is selected. Choose a model from the dropdown if the server does not support `auto`. Offline templates work without a key.
 
-1. In Chrome (version 138+ recommended), navigate to:
-   ```text
-   chrome://flags/#prompt-api-for-gemini-nano
-   ```
-   Set to: **Enabled**
-2. In the same flags screen, find:
-   ```text
-   chrome://flags/#optimization-guide-on-device-model
-   ```
-   Set to: **Enabled BypassPerfRequirement**
-3. Click **Relaunch** at the bottom of the window.
-4. Navigate to `chrome://components/`, locate **Optimization Guide On Device Model**, and click **Check for update**.
-5. Once downloaded, PromptOptimizer will automatically detect Nano and run 100% locally on your machine!
+### Quick controls
+
+- **Replies** shows the chat control on supported sites when **Floating button** is on. Settings → Guidelines lets you choose ChatGPT, Gemini or Claude, set length and tone, add examples and select FreeLLMAPI or OpenRouter. The model comes from the selected provider’s settings.
+- Click **Replies** in a chat and review the disclosure. After approval, visible excerpts and your optional writing example go to the selected provider. Suggestions never send themselves. Drag the button, press Escape to collapse, or use ↻ beside a suggestion to replace only that choice. A 15-second cooldown limits repeated requests.
+- **Quick repair** controls the automatic first step of the floating optimizer. **Fix grammar** in the popup checks a draft separately. Save prompts with a **Favorite** label to find them in Favorites.
+- Usage statistics and JSON preference backups are in Settings under Guidelines. Backups exclude credentials, provider destinations, samples and chat text. Export prompts and frameworks separately.
 
 ---
 
@@ -248,7 +236,7 @@ prompt-optimizer-extension/
 │   └── logo.png               # Brand logomark
 ├── background/
 │   ├── service-worker.js      # Streaming port dispatcher, context menus, shortcuts
-│   └── nano-bridge.js         # Offscreen document bridge for Gemini Nano Prompt API
+│   └── email-style-bridge.js  # Read saved email style
 ├── content/
 │   ├── content.js             # Shadow DOM floating widget & keyboard listeners
 │   └── content.css            # Root container styles (isolated from host page)
@@ -256,7 +244,7 @@ prompt-optimizer-extension/
 ├── options/                   # Settings, API key manager, and library explorer
 ├── offscreen/                 # Document runtime hosting the Prompt API for the service worker
 ├── shared/
-│   ├── optimizer-engine.js    # Multi-engine orchestrator (Streaming, Nano, Fallbacks)
+│   ├── optimizer-engine.js    # Multi-engine orchestrator (Streaming, Fallbacks)
 │   ├── assist.js              # Refine, Ask-Me-First, and Secret Protection UI
 │   ├── clarify.js             # Clarification questionnaire parser
 │   ├── secrets.js             # Client-side credential & key detection heuristics
@@ -293,7 +281,7 @@ node package.mjs
 ## 🔒 Privacy & Security Perimeter
 
 - **No Remote Telemetry**: PromptOptimizer does not track analytics, telemetry, or user behavior.
-- **Air-Gapped Option**: With Gemini Nano or Offline Templates enabled, zero bytes ever leave your machine.
+- **Air-Gapped Option**: With Offline Templates enabled, zero bytes ever leave your machine.
 - **BYOK (Bring Your Own Key)**: When using cloud providers, requests are dispatched directly from your browser to the official provider endpoint (Google, OpenAI, Anthropic, OpenRouter) using your stored keys.
 - **Secure Storage**: Keys are stored exclusively within Chrome's local extension storage and are never logged or exported.
 

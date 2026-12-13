@@ -8,19 +8,14 @@
 
 export const ENGINES = [
   {
-    value: 'nano', icon: 'cpu',
-    label: 'Chrome Nano', desc: 'On-device',
-    fullLabel: 'Chrome built-in Nano', fullDesc: 'On-device, private'
-  },
-  {
     value: 'offline', icon: 'shield',
     label: 'Offline', desc: 'No API required',
     fullLabel: 'Offline frameworks', fullDesc: 'No API required'
   },
   {
-    value: 'omniroute', icon: 'branch',
-    label: 'OmniRoute', desc: 'Router gateway',
-    fullLabel: 'OmniRoute Gateway', fullDesc: 'OpenAI-compatible router (local or remote)'
+    value: 'freellmapi', icon: 'branch',
+    label: 'FreeLLMAPI', desc: 'Local gateway',
+    fullLabel: 'FreeLLMAPI Gateway', fullDesc: 'Local OpenAI-compatible server'
   },
   {
     value: 'openrouter', icon: 'branch',
@@ -44,7 +39,7 @@ export const ENGINES = [
   }
 ];
 
-export const DEFAULT_ENGINE = 'nano';
+export const DEFAULT_ENGINE = 'freellmapi';
 
 export const ENGINE_LABELS = Object.fromEntries(ENGINES.map(e => [e.value, e.label]));
 

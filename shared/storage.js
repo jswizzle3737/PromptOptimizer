@@ -32,7 +32,7 @@ export function clampMaxHistory(value, fallback = 20) {
 }
 
 /**
- * Normalise an OpenAI-compatible base URL (OmniRoute gateway).
+ * Normalise an OpenAI-compatible base URL (FreeLLMAPI gateway).
  * Strips trailing slashes and appends `/v1` only when no explicit path prefix
  * is present, returning '' for empty or non-HTTP(S) input.
  */
@@ -63,7 +63,7 @@ export const PROVIDER_DEFAULTS = {
   openai: { model: 'gpt-4o-mini' },
   anthropic: { model: 'claude-sonnet-5-5' },
   openrouter: { model: 'openrouter/free' },
-  omniroute: { model: 'auto', baseUrl: 'http://localhost:20128/v1' }
+  freellmapi: { model: 'auto', baseUrl: 'http://127.0.0.1:31415/v1' }
 };
 
 /**
@@ -71,10 +71,8 @@ export const PROVIDER_DEFAULTS = {
  * enter any custom model ID in the paired text field.
  */
 export const PROVIDER_MODEL_PRESETS = {
-  omniroute: [
-    { id: 'auto', name: 'Auto Router (best available route)' },
-    { id: 'auto/coding:free', name: 'Auto Coding (free combo)' },
-    { id: 'auto/reasoning:free', name: 'Auto Reasoning (free combo)' }
+  freellmapi: [
+    { id: 'auto', name: 'Auto (server default)' },
   ],
   gemini: [
     { id: 'gemini-3.5-flash-lite', name: 'Gemini 3.5 Flash-Lite (Default / Fast)' },
@@ -141,9 +139,12 @@ export const RETIRED_OPENROUTER_KEY_HASHES = new Set([
 
 export const DEFAULT_SETTINGS = {
   schemaVersion: SCHEMA_VERSION,
-  preferredEngine: 'nano',
+  preferredEngine: 'freellmapi',
   preferredFramework: 'smart-expand',
   enableFloatingWidget: true,
+  suggestedRepliesEnabled: true,
+  repliesChatGPT: true, repliesGemini: true, repliesClaude: true,
+  replyProvider: 'freellmapi', replyLength: 'Medium', replyTone: 'Friendly', replyExample: '',
   quickRepairEnabled: true,
   allowCloudFallback: false,
   fallback1Engine: '',
@@ -158,10 +159,9 @@ export const DEFAULT_SETTINGS = {
   anthropicModel: PROVIDER_DEFAULTS.anthropic.model,
   openrouterApiKey: '',
   openrouterModel: PROVIDER_DEFAULTS.openrouter.model,
-  omnirouteEnabled: false,
-  omnirouteBaseUrl: PROVIDER_DEFAULTS.omniroute.baseUrl,
-  omnirouteApiKey: '',
-  omnirouteModel: PROVIDER_DEFAULTS.omniroute.model,
+  freellmapiBaseUrl: PROVIDER_DEFAULTS.freellmapi.baseUrl,
+  freellmapiApiKey: '',
+  freellmapiModel: PROVIDER_DEFAULTS.freellmapi.model,
   modeId: DEFAULT_MODE,
   preferredTarget: '',
   optimizationIntensity: DEFAULT_INTENSITY,
@@ -195,6 +195,8 @@ async function sha256Hex(text) {
  */
 export async function migrateSettings(stored, retiredKeyHashes = RETIRED_OPENROUTER_KEY_HASHES) {
   const merged = { ...DEFAULT_SETTINGS, ...(stored || {}) };
+  if (['nano', 'omniroute'].includes(merged.preferredEngine)) merged.preferredEngine = DEFAULT_SETTINGS.preferredEngine;
+  for (const field of ['omnirouteApiKey', 'omnirouteBaseUrl', 'omnirouteEnabled', 'omnirouteModel']) delete merged[field];
 
   // v1 → v2: four themes retired. Anything that no longer exists resolves to
   // the default so no surface can be left unthemed.
@@ -218,22 +220,15 @@ export async function migrateSettings(stored, retiredKeyHashes = RETIRED_OPENROU
     }
   }
 
-  // v3 → v4: OmniRoute gateway configuration, cloud fallback privacy control,
-  // and clamped history capacity.
-  merged.omnirouteApiKey = typeof merged.omnirouteApiKey === 'string' ? merged.omnirouteApiKey : '';
-  merged.omnirouteBaseUrl = normalizeBaseUrl(merged.omnirouteBaseUrl) || PROVIDER_DEFAULTS.omniroute.baseUrl;
-  const omModel = typeof merged.omnirouteModel === 'string' ? merged.omnirouteModel.trim() : '';
-  merged.omnirouteModel = omModel || PROVIDER_DEFAULTS.omniroute.model;
-  merged.omnirouteEnabled = Boolean(
-    merged.omnirouteEnabled ||
-    merged.omnirouteApiKey.trim() ||
-    merged.preferredEngine === 'omniroute'
-  );
+  // Never reuse a custom gateway URL for the local credential.
+  merged.freellmapiApiKey = typeof merged.freellmapiApiKey === 'string' ? merged.freellmapiApiKey : '';
+  merged.freellmapiBaseUrl = PROVIDER_DEFAULTS.freellmapi.baseUrl;
+  const localModel = typeof merged.freellmapiModel === 'string' ? merged.freellmapiModel.trim() : '';
+  merged.freellmapiModel = localModel || PROVIDER_DEFAULTS.freellmapi.model;
   merged.maxHistoryItems = clampMaxHistory(merged.maxHistoryItems, DEFAULT_SETTINGS.maxHistoryItems);
 
   // v4 → v5: Ordered fallback slots (Fallback 1, Fallback 2). Clear unknown
-  // engines and drop any model override paired with '', 'nano', or 'offline'.
-  // Never mutate omnirouteEnabled here — explicit fallback slots handle it directly.
+  // engines and drop any model override paired with empty or offline slots.
   for (const idx of [1, 2]) {
     const eKey = `fallback${idx}Engine`;
     const mKey = `fallback${idx}Model`;
@@ -241,7 +236,7 @@ export async function migrateSettings(stored, retiredKeyHashes = RETIRED_OPENROU
     const validEngine = rawEngine && isEngine(rawEngine) ? rawEngine : '';
     merged[eKey] = validEngine;
     const rawModel = typeof merged[mKey] === 'string' ? merged[mKey].trim() : '';
-    merged[mKey] = !validEngine || validEngine === 'nano' || validEngine === 'offline' ? '' : rawModel;
+    merged[mKey] = !validEngine || validEngine === 'offline' ? '' : rawModel;
     // Explicit retired OpenRouter overrides cannot inherit a possibly paid primary.
     if (validEngine === 'openrouter' && RETIRED_MODEL_DEFAULTS.openrouterModel.includes(rawModel)) {
       merged[mKey] = 'openrouter/free';
@@ -251,10 +246,17 @@ export async function migrateSettings(stored, retiredKeyHashes = RETIRED_OPENROU
   // Earlier versions enabled cloud fallback by default, even with empty slots.
   // Keep an existing opt-in only when the user chose a provider in a slot.
   const hasNamedCloudFallback = [merged.fallback1Engine, merged.fallback2Engine]
-    .some(engine => engine && engine !== 'nano' && engine !== 'offline');
+    .some(engine => engine && engine !== 'offline');
   merged.allowCloudFallback = merged.allowCloudFallback === true &&
     (stored?.schemaVersion === SCHEMA_VERSION || hasNamedCloudFallback);
 
+  merged.suggestedRepliesEnabled = merged.suggestedRepliesEnabled !== false;
+  for (const flag of ['repliesChatGPT','repliesGemini','repliesClaude']) merged[flag] = merged[flag] !== false;
+  for (const [name, choices] of Object.entries({
+    replyProvider:['freellmapi','openrouter'], replyLength:['Short','Medium','Detailed'],
+    replyTone:['Professional','Casual','Direct','Friendly']
+  })) if (!choices.includes(merged[name])) merged[name] = DEFAULT_SETTINGS[name];
+  merged.replyExample = typeof merged.replyExample === 'string' ? merged.replyExample.trim().slice(0,600) : '';
   merged.quickRepairEnabled = merged.quickRepairEnabled !== false;
 
   Object.assign(merged, optimizationPatch(merged));

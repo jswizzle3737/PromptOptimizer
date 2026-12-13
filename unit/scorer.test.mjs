@@ -2,7 +2,7 @@ import { test, beforeEach, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { installChromeStub } from './helpers.mjs';
 import {
-  scorePrompt, judgeWithNano, setNanoJudgeBackend, contractTraitIds, rankVariants, SCORING_TRAITS
+  scorePrompt, contractTraitIds, rankVariants, SCORING_TRAITS
 } from '../shared/scorer.js';
 import { generateOfflineOptimization, DEFAULT_FRAMEWORKS } from '../shared/frameworks.js';
 import { optimizePrompt } from '../shared/optimizer-engine.js';
@@ -13,12 +13,10 @@ const originalLanguageModel = globalThis.LanguageModel;
 beforeEach(() => {
   globalThis.chrome = originalChrome;
   globalThis.LanguageModel = originalLanguageModel;
-  setNanoJudgeBackend(null);
 });
 afterEach(() => {
   globalThis.chrome = originalChrome;
   globalThis.LanguageModel = originalLanguageModel;
-  setNanoJudgeBackend(null);
 });
 
 /* Fixed corpus: the raw prompts every offline output must beat. This is the
@@ -103,85 +101,6 @@ test('CONTRACT: every offline output beats its raw draft', () => {
   }
 });
 
-/* --------------------------------------------------------- nano judge */
-
-function fakeJudgeQueue(replies) {
-  let call = 0;
-  const record = { prompts: [], destroyed: 0, created: 0 };
-  globalThis.LanguageModel = {
-    availability: async () => 'available',
-    create: async () => {
-      record.created++;
-      return {
-        prompt: async text => {
-          record.prompts.push(text);
-          return replies[Math.min(call++, replies.length - 1)];
-        },
-        destroy() { record.destroyed++; }
-      };
-    }
-  };
-  return record;
-}
-
-test('judgeWithNano parses a well-formed verdict', async () => {
-  fakeJudgeQueue(['{"score": 88, "note": "solid"}']);
-  const r = await judgeWithNano('draft', 'Act as an expert. Output format: markdown.');
-  assert.deepEqual(r, { score: 88 });
-});
-
-test('judgeWithNano routes through registered backend when LanguageModel is absent', async () => {
-  delete globalThis.LanguageModel;
-  setNanoJudgeBackend({
-    status: async () => ({ available: true, status: 'available' }),
-    prompt: async ({ systemPrompt, userMessage }) => {
-      assert.match(systemPrompt, /prompt-quality reviewer/);
-      assert.match(userMessage, /<raw_prompt>\ndraft\n<\/raw_prompt>/);
-      return { text: '{"score": 91}' };
-    }
-  });
-  const verdict = await judgeWithNano('draft', 'Act as an expert.');
-  assert.deepEqual(verdict, { score: 91 });
-});
-
-test('judgeWithNano degrades to null on any failure, and always destroys the session', async () => {
-  let record = fakeJudgeQueue(['banana — no json here']);
-  assert.equal(await judgeWithNano('d', 'r'), null, 'unparseable reply');
-  assert.equal(record.destroyed, 1);
-
-  record = fakeJudgeQueue(['{"score": 999}']);
-  assert.deepEqual(await judgeWithNano('d', 'r'), { score: 100 }, 'an out-of-range verdict clamps, not rejects');
-
-  record = fakeJudgeQueue(['{"score": 42}']);
-  globalThis.LanguageModel.availability = async () => 'downloadable';
-  assert.equal(await judgeWithNano('d', 'r'), null, 'model not available');
-  assert.equal(record.created, 0, 'no session is created when unavailable');
-
-  globalThis.LanguageModel = {
-    availability: async () => 'available',
-    create: async () => { throw new Error('boom'); }
-  };
-  assert.equal(await judgeWithNano('d', 'r'), null, 'create() throwing');
-
-  let availCalls = 0;
-  let createOpts = null;
-  globalThis.LanguageModel = {
-    availability: async opts => {
-      availCalls++;
-      assert.deepEqual(opts?.expectedInputs, [{ type: 'text', languages: ['en'] }]);
-      assert.deepEqual(opts?.expectedOutputs, [{ type: 'text', languages: ['en'] }]);
-      const err = new Error('The feature flag gating model execution was disabled.');
-      err.name = 'NotSupportedError';
-      throw err;
-    },
-    create: async opts => { createOpts = opts; throw new Error('should not reach'); }
-  };
-  assert.equal(await judgeWithNano('d', 'r'), null);
-  assert.equal(availCalls, 1, 'NotSupportedError must not retry zero-arg availability()');
-  assert.equal(createOpts, null);
-});
-
-/* ------------------------------------------------------ variant ranking */
 
 test('rankVariants sorts best-first and breaks ties deterministically', () => {
   const ranked = rankVariants([
@@ -229,99 +148,17 @@ test('variantCount is clamped to 1-3', async () => {
   assert.deepEqual(junk.variants, []);
 });
 
-/* ------------------------------------------------- nano scoring + retry */
-
-function fakeNanoQueue(outputs) {
-  let call = 0;
-  const record = { created: 0, prompts: [], destroyed: 0 };
-  globalThis.LanguageModel = {
-    availability: async () => 'available',
-    create: async () => {
-      record.created++;
-      return {
-        prompt: async text => {
-          record.prompts.push(text);
-          return outputs[Math.min(call++, outputs.length - 1)];
-        },
-        destroy() { record.destroyed++; }
-      };
-    }
-  };
-  return record;
-}
-
-const GOOD_REWRITE =
-  'Act as a Principal Software Engineer and System Architect.\n\n' +
-  '**Objective:**\nfix the bug\n\n' +
-  '**Requirements & Constraints:**\n1. Provide an in-depth solution.\n' +
-  '2. Address edge cases and potential failure modes.\n\n' +
-  '**Deliverable Format:**\n- Structure with clear Markdown headers.';
-
-test('a Nano rewrite scoring below the threshold is retried once, and the better result wins', async () => {
-  offlineSettings();
-  const record = fakeNanoQueue(['Nano result', GOOD_REWRITE]);
-  const r = await optimizePrompt('fix the bug', { engine: 'nano', frameworkId: 'smart-expand' });
-
-  /* Session sequence: rewrite (low score) → on-device judge (degrades, the
-     queue's text carries no verdict) → retry rewrite. */
-  assert.equal(record.created, 3);
-  assert.match(record.prompts[1], /Raw draft/, 'the middle call is the judge');
-  assert.equal(r.optimized, GOOD_REWRITE, 'the retry that scores higher is kept');
-  assert.equal(r.score.after, 100);
-  assert.ok(r.score.before < r.score.after);
-  assert.equal(record.destroyed, 3, 'every session is destroyed');
-});
-
-test('a Nano rewrite that already satisfies its contract is not retried', async () => {
-  offlineSettings();
-  const record = fakeNanoQueue([GOOD_REWRITE]);
-  const r = await optimizePrompt('fix the bug', { engine: 'nano', frameworkId: 'smart-expand' });
-  assert.equal(record.created, 1, 'no retry above the threshold');
-  assert.equal(r.optimized, GOOD_REWRITE);
-});
-
-test('scoreRetry: false disables the retry even for a poor rewrite', async () => {
-  offlineSettings();
-  const record = fakeNanoQueue(['Nano result']);
-  const r = await optimizePrompt('fix the bug', { engine: 'nano', frameworkId: 'smart-expand', scoreRetry: false });
-  /* The judge still runs (nanoJudge defaults on) but its reply parses to
-     nothing, so the honest rule score stands. */
-  assert.equal(record.created, 2);
-  assert.equal(r.optimized, 'Nano result');
-  assert.ok(r.score.after < 55, 'the low score is reported honestly');
-  assert.equal(r.score.method, 'rules');
-});
-
-test('a failed retry never degrades the first result', async () => {
-  offlineSettings();
-  let call = 0;
-  globalThis.LanguageModel = {
-    availability: async () => 'available',
-    create: async () => ({
-      prompt: async () => {
-        call++;
-        if (call === 2) throw new Error('session died mid-retry');
-        return 'Nano result';
-      },
-      destroy() {}
-    })
-  };
-  const r = await optimizePrompt('fix the bug', { engine: 'nano', frameworkId: 'smart-expand' });
-  assert.equal(r.degraded, false, 'a retry failure is not an engine failure');
-  assert.equal(r.optimized, 'Nano result');
-});
-
 test('a cloud rewrite is scored by rules and never retried by default', async () => {
   installChromeStub({ promptcraft_settings: { schemaVersion: 3, preferredEngine: 'openai', openaiApiKey: 'K', openaiModel: 'm' } });
   let calls = 0;
   globalThis.fetch = async () => {
     calls++;
-    return new Response(JSON.stringify({ choices: [{ message: { content: 'Nano-like short reply' } }] }), {
+    return new Response(JSON.stringify({ choices: [{ message: { content: 'Short reply' } }] }), {
       status: 200, headers: { 'Content-Type': 'application/json' }
     });
   };
   const r = await optimizePrompt('fix the bug', { engine: 'openai', frameworkId: 'smart-expand' });
   assert.equal(calls, 1, 'no surprise second cloud call');
-  assert.equal(r.score.method, 'rules', 'no Nano judge for cloud results');
+  assert.equal(r.score.method, 'rules', 'rules for cloud results');
   assert.equal(r.degraded, false);
 });

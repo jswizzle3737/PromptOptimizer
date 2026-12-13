@@ -1,3 +1,4 @@
+import { STATS, discoverModels, safeModel } from '../shared/local-tools.js';
 import {
   getSettings, getHistory, getSites, takePendingPrompt, PROVIDER_DEFAULTS
 } from '../shared/storage.js';
@@ -14,8 +15,7 @@ import {
   createResultActions, createClarifySheet, createSendNotice, createLibraryPicker,
   createUndoStack, bindEditableResult
 } from '../shared/assist.js';
-import { checkBuiltInPromptApiStatus, verifyProvider } from '../shared/optimizer-engine.js';
-import { NANO_SESSION_OPTIONS } from '../shared/nano.js';
+import { verifyProvider } from '../shared/optimizer-engine.js';
 import { scorePrompt, contractTraitIds, reviewPromptIntent, intentReviewSummary } from '../shared/scorer.js';
 import { getTargetProfile, TARGET_PROFILES } from '../shared/target-profiles.js';
 import { createAdvancedControls, createResultTabs } from '../shared/pco-controls.js';
@@ -77,8 +77,6 @@ document.addEventListener('DOMContentLoaded', async () => {
     resultActionsSlot: document.getElementById('result-actions-slot'),
     setupCard: document.getElementById('setup-card'),
     setupText: document.getElementById('setup-text'),
-    setupCheckBtn: document.getElementById('setup-check-btn'),
-    setupDownloadBtn: document.getElementById('setup-download-btn'),
     setupProviderSlot: document.getElementById('setup-provider-slot'),
     setupKey: document.getElementById('setup-key'),
     setupKeyLink: document.getElementById('setup-key-link'),
@@ -170,6 +168,86 @@ document.addEventListener('DOMContentLoaded', async () => {
 
   /* -------------------------------------------------------------- Theming */
   const settings = await getSettings();
+  const switches = {
+    suggestedRepliesEnabled: document.getElementById('replies-toggle'),
+    enableFloatingWidget: document.getElementById('widget-toggle'),
+    quickRepairEnabled: document.getElementById('repair-toggle')
+  };
+  for (const [key,control] of Object.entries(switches)) {
+    control.checked = settings[key] !== false;
+    control.disabled = false;
+    control.onchange = async () => {
+      const enabled = control.checked;
+      control.disabled = true;
+      try {
+        await writeUserData('saveSettings', { [key]: enabled });
+        if (enabled && key === 'suggestedRepliesEnabled') toast(switches.enableFloatingWidget.checked ?
+          'Replies on. Approve generation in each chat.' : 'Enable the floating button to see Replies.');
+      } catch (error) {
+        control.checked = !enabled;
+        toast(error.message,'danger');
+      } finally { control.disabled = false; }
+    };
+  }
+
+  const localPanel = document.getElementById('local-panel');
+  const health = document.getElementById('local-state');
+  const check = document.getElementById('local-check');
+  const models = document.getElementById('local-model');
+  const grammar = document.getElementById('fix-grammar');
+  let generation = 0, poll;
+  async function refreshLocal() {
+    clearTimeout(poll);
+    const revision = ++generation;
+    localPanel.hidden = state.engine !== 'freellmapi';
+    if (localPanel.hidden || document.hidden) return;
+    const s = await getSettings();
+    const usage = (await chrome.storage.local.get(STATS))[STATS];
+    if (revision !== generation) return;
+    const key = s.freellmapiApiKey.trim();
+    const current = safeModel(s.freellmapiModel,s) ? s.freellmapiModel : 'auto';
+    function list(ids) {
+      const last = usage?.lastLocalModel;
+      const options = new Set([current, ...(safeModel(last,s)?[last]:[]), ...ids, 'auto']);
+      models.replaceChildren(...Array.from(options,id=>new Option(id+(id===last?' · last used':''),id)));
+      models.value = current;
+    }
+    list([]);
+    models.disabled = !key;
+    check.disabled = !!key;
+    check.textContent = key ? 'Retry' : 'Set up';
+    health.dataset.state = 'pending';
+    health.textContent = key ? 'Connecting…' : 'Key needed';
+    if (!key) return;
+    try {
+      const ids = await discoverModels(key);
+      if (revision !== generation) return;
+      list(ids);
+      health.textContent = 'Connected';
+      health.title = 'FreeLLMAPI · '+ids.length+' models advertised';
+      health.dataset.state = 'ok';
+      check.textContent = 'Refresh';
+    } catch(error) {
+      if (revision !== generation) return;
+      health.dataset.state = 'offline';
+      health.textContent = 'Offline';
+      health.title = error.message;
+    } finally {
+      if (revision === generation) {
+        check.disabled = false;
+        poll = setTimeout(refreshLocal,health.dataset.state==='ok'?30000:10000);
+      }
+    }
+  }
+  check.onclick = () => check.textContent==='Set up' ? chrome.runtime.openOptionsPage() : refreshLocal();
+  models.onchange = async () => {
+    models.disabled = true;
+    try { await writeUserData('saveSettings',{freellmapiModel:models.value}); }
+    catch(error){ toast(error.message,'danger'); }
+    finally { refreshLocal(); }
+  };
+  document.addEventListener('visibilitychange', refreshLocal);
+
   state.theme = settings.theme || 'dark';
   applyTheme(document.documentElement, state.theme);
 
@@ -199,13 +277,15 @@ document.addEventListener('DOMContentLoaded', async () => {
     placement: 'up',
     label: 'Optimization engine',
     /* Persisted: the engine picked here is the one the in-page panel uses on
-       every other site — a per-run choice silently reverted to Nano there. */
+       every other site — a per-run choice silently reverted to the default there. */
     onChange: async v => {
       state.engine = v;
+      refreshLocal();
       await writeUserData('saveSettings', { preferredEngine: v });
     }
   });
   state.engine = engineSelect.getValue();
+  refreshLocal();
   el.engineSlot.appendChild(engineSelect.element);
 
   /* Variant count: how many alternative rewrites each optimization produces.
@@ -243,6 +323,9 @@ document.addEventListener('DOMContentLoaded', async () => {
   chrome.storage.onChanged.addListener((changes, area) => {
     if (area !== 'local' || !changes.promptcraft_settings?.newValue) return;
     const next = changes.promptcraft_settings.newValue;
+    for (const [key,control] of Object.entries(switches)) control.checked=next[key]!==false;
+    const old = changes.promptcraft_settings.oldValue || {};
+    if (next.freellmapiApiKey!==old.freellmapiApiKey || next.freellmapiModel!==old.freellmapiModel) refreshLocal();
     advanced.update(next);
     preferredTarget = next.preferredTarget;
     refreshTargetBadge();
@@ -518,7 +601,7 @@ document.addEventListener('DOMContentLoaded', async () => {
       ? `${icon('close', { size: 14 })}<span>Cancel</span>`
       : `${icon('wand', { size: 14 })}<span>Optimize</span>`;
     el.optimizeBtn.title = busy ? 'Stop this request' : 'Optimize prompt (Ctrl+Enter)';
-    el.askFirstBtn.disabled = busy;
+    el.askFirstBtn.disabled = grammar.disabled = busy;
     editableCtrl.setEditable(Boolean(state.latest && !busy));
     resultActions.update({ ...actionState(), busy });
   }
@@ -551,8 +634,6 @@ document.addEventListener('DOMContentLoaded', async () => {
     el.techChips.hidden = false;
   }
 
-  /* Framework coverage chip: rule-based rubric before → after, optionally refined by the
-     on-device judge. Advisory only — never blocks a result. */
   function renderQualityChip(score) {
     const after = score?.ruleScore ?? score?.after;
     if (typeof after !== 'number') {
@@ -798,10 +879,6 @@ document.addEventListener('DOMContentLoaded', async () => {
       toast('Fell back to the offline template', 'danger');
       refreshSetupCard();
     } else {
-      if (data.engine === 'nano') {
-        nanoStatus = { available: true, status: 'available' };
-        el.setupCard.hidden = true;
-      }
       if (data.fallbackReason) {
         /* Another configured provider or fallback model answered for the chosen one. */
         const requested = ENGINE_LABELS[data.requestedEngine] || data.requestedEngine;
@@ -985,6 +1062,29 @@ document.addEventListener('DOMContentLoaded', async () => {
     });
   }
 
+  grammar.onclick = async () => {
+    const text = el.rawPrompt.value.trim();
+    if (state.busy) return;
+    if (!text) { el.rawPrompt.focus(); toast('Enter a prompt first'); return; }
+    setBusy(true);
+    setStatus('Checking grammar…','neutral');
+    try {
+      currentRun = startRun({action:'repair',text,engine:state.engine},{onApproval:reviewSend});
+      const result = await currentRun.promise;
+      if (!result) {setStatus('Cancelled','neutral');return;}
+      if (!result.changed) {
+        setStatus('Draft unchanged','neutral');
+        toast(result.error || ({offline:'Select an AI engine',too_long:'Use up to 2,000 characters',
+          structured_tokens:'Structured references preserved',drift_rejected:'Correction changed too much'}[result.skipped] || 'No correction needed'));
+        return;
+      }
+      pushUndoSnapshot();
+      applyResult({...result,optimized:result.repaired},text);
+      setStatus('Grammar checked','success');
+    } catch(error) {setStatus('Check failed','danger');toast(error.message,'danger');}
+    finally {secretNotice.hide();currentRun=null;setBusy(false);}
+  };
+
   el.optimizeBtn.addEventListener('click', () => {
     if (state.busy) { currentRun?.cancel(); return; }
     optimize();
@@ -1056,9 +1156,16 @@ document.addEventListener('DOMContentLoaded', async () => {
   /* ------------------------------------------------------------- Library */
   /* Saved prompts, with a fill-in form for {{variables}}. The chosen text
      becomes the result on screen, ready to copy. */
+  let favoritesOnly = false;
   const libraryPicker = createLibraryPicker({
     idPrefix: 'popup-lib',
-    getEntries: getLibrary,
+    getEntries: async () => {
+      const entries=await getLibrary();
+      if (!favoritesOnly) return entries;
+      const favorites=entries.filter(e=>e.labels?.some(l=>/^favou?rites?$/i.test(l)));
+      if (!favorites.length) toast('Save a prompt with the label Favorite to find it here.');
+      return favorites;
+    },
     onClose: () => {
       el.libraryToggle.setAttribute('aria-pressed', 'false');
       el.libraryToggle.classList.remove('is-active');
@@ -1089,19 +1196,23 @@ document.addEventListener('DOMContentLoaded', async () => {
   });
   el.librarySlot.appendChild(libraryPicker.element);
 
-  function setLibraryOpen(open) {
+  document.getElementById('open-history').onclick=()=>setHistoryOpen(true);
+  document.getElementById('open-favorites').onclick=()=>setLibraryOpen(true,true);
+  document.getElementById('open-library').onclick=()=>setLibraryOpen(true);
+  function setLibraryOpen(open, favorites=false) {
+    favoritesOnly=favorites;
     if (!open) { libraryPicker.close(); return; }
     setHistoryOpen(false);
     libraryPicker.open();
+    el.librarySlot.scrollIntoView({block:'nearest'});
     el.libraryToggle.setAttribute('aria-pressed', 'true');
     el.libraryToggle.classList.add('is-active');
   }
   el.libraryToggle.addEventListener('click', () => setLibraryOpen(!libraryPicker.isOpen()));
 
   /* ------------------------------------------------------------ Engine setup */
-  /* When nothing but the offline template can run (Nano missing, no key), say
-     so up front and let the user fix it here instead of hunting in Options. */
   const KEY_LINKS = {
+    freellmapi: '../options/options.html#sec-keys',
     openrouter: 'https://openrouter.ai/keys',
     gemini: 'https://aistudio.google.com/apikey',
     openai: 'https://platform.openai.com/api-keys',
@@ -1109,74 +1220,25 @@ document.addEventListener('DOMContentLoaded', async () => {
   };
   const setupProvider = createSelect({
     options: engineOptions().filter(o => KEY_LINKS[o.value]).map(o => ({ ...o, desc: o.value === 'openrouter' ? 'Free models' : '' })),
-    value: 'openrouter',
+    value: 'freellmapi',
     label: 'Provider',
-    onChange: v => { el.setupKeyLink.href = KEY_LINKS[v]; }
+    onChange: v => { el.setupKeyLink.href = KEY_LINKS[v]; el.setupKeyLink.textContent = v === 'freellmapi' ? 'Provider settings' : 'Get a key'; }
   });
-  el.setupKeyLink.href = KEY_LINKS.openrouter;
+  el.setupKeyLink.href = KEY_LINKS.freellmapi;
+  el.setupKeyLink.textContent = 'Provider settings';
   el.setupProviderSlot.appendChild(setupProvider.element);
 
-  let nanoStatus = null;
-  async function refreshSetupCard({ probe = false } = {}) {
+  async function refreshSetupCard() {
     const s = await getSettings();
     const hasKey = Object.keys(KEY_LINKS).some(id => String(s[`${id}ApiKey`] || '').trim());
-    const omniReady = Boolean(s.omnirouteEnabled || String(s.omnirouteApiKey || '').trim());
-    if (s.preferredEngine === 'offline' || hasKey || omniReady || s.setupDismissed) {
+    if (s.preferredEngine === 'offline' || hasKey || s.setupDismissed) {
       el.setupCard.hidden = true;
-      return;
-    }
-
-    if (typeof globalThis.LanguageModel === 'undefined') {
-      nanoStatus = { available: false, status: 'unsupported' };
-    } else if (probe) {
-      nanoStatus = await checkBuiltInPromptApiStatus();
-    }
-
-    if (nanoStatus?.available) {
-      el.setupCard.hidden = true;
-      await writeUserData('saveSettings', { setupDismissed: true });
       return;
     }
 
     el.setupCard.hidden = false;
-    if (!nanoStatus) {
-      el.setupCheckBtn.hidden = false;
-      el.setupDownloadBtn.hidden = true;
-      el.setupText.textContent =
-        'Check whether Chrome\'s on-device model is ready, add an API key (OpenRouter has free models), or configure OmniRoute in Options.';
-      return;
-    }
-
-    el.setupCheckBtn.hidden = true;
-    el.setupDownloadBtn.hidden = nanoStatus.status !== 'downloadable';
-    if (nanoStatus.status === 'downloadable') {
-      el.setupText.textContent =
-        'Chrome can run a private on-device model, but it is not downloaded yet. Download it once, add an API key, or configure OmniRoute in Options.';
-    } else if (nanoStatus.status === 'downloading') {
-      el.setupText.textContent =
-        'Chrome\'s on-device model is currently downloading. Check chrome://components, add an API key, or configure OmniRoute in Options.';
-    } else if (nanoStatus.status === 'error' && /feature flag|gating model execution/i.test(nanoStatus.error || '')) {
-      el.setupText.textContent =
-        'Chrome\'s on-device model execution flag is disabled. Enable the flags in Options, add an API key below, or configure OmniRoute.';
-    } else {
-      el.setupText.textContent =
-        'Chrome\'s on-device model is not available in this browser, so rewrites use a basic template. Add a key from any provider (OpenRouter has free models) or configure OmniRoute in Options.';
-    }
+    el.setupText.textContent = 'Enter your FreeLLMAPI key or choose another provider.';
   }
-
-  el.setupCheckBtn.addEventListener('click', async () => {
-    el.setupCheckBtn.disabled = true;
-    el.setupCheckBtn.lastElementChild.textContent = 'Checking…';
-    try {
-      await refreshSetupCard({ probe: true });
-      if (nanoStatus?.available) {
-        toast('On-device Gemini Nano is ready', 'success');
-      }
-    } finally {
-      el.setupCheckBtn.disabled = false;
-      el.setupCheckBtn.lastElementChild.textContent = 'Check Chrome Nano';
-    }
-  });
 
   el.setupSaveBtn.addEventListener('click', async () => {
     const provider = setupProvider.getValue();
@@ -1192,6 +1254,7 @@ document.addEventListener('DOMContentLoaded', async () => {
       await verifyProvider(provider, { apiKey: key, model: PROVIDER_DEFAULTS[provider]?.model });
       await writeUserData('saveSettings', { [`${provider}ApiKey`]: key, preferredEngine: provider });
       state.engine = provider;
+      refreshLocal();
       engineSelect.setValue(provider, { silent: true });
       el.setupKey.value = '';
       el.setupCard.hidden = true;
@@ -1209,52 +1272,6 @@ document.addEventListener('DOMContentLoaded', async () => {
     await writeUserData('saveSettings', { setupDismissed: true });
   });
 
-  /* Downloading Nano needs a user gesture: this click. */
-  el.setupDownloadBtn.addEventListener('click', async () => {
-    const LM = globalThis.LanguageModel;
-    if (!LM || typeof LM.create !== 'function') return;
-    el.setupDownloadBtn.disabled = true;
-    setStatus('Downloading on-device model…', 'neutral');
-    try {
-      const session = await LM.create({
-        ...NANO_SESSION_OPTIONS,
-        monitor(m) {
-          m.addEventListener('downloadprogress', ev => {
-            const loaded = Number(ev?.loaded ?? 0);
-            const total = Number(ev?.total ?? 0);
-            const pct = total > 0 ? Math.round((loaded / total) * 100) : Math.round(loaded * 100);
-            const clamped = Math.max(0, Math.min(100, pct));
-            el.setupDownloadBtn.lastElementChild.textContent = `Downloading… ${clamped}%`;
-            setStatus(`Downloading on-device model… ${clamped}%`, 'neutral');
-          });
-        }
-      });
-      try { session?.destroy?.(); } catch {}
-      nanoStatus = { available: true, status: 'available' };
-      await writeUserData('saveSettings', { preferredEngine: 'nano', setupDismissed: true });
-      state.engine = 'nano';
-      engineSelect.setValue('nano', { silent: true });
-      setStatus('On-device model ready', 'success');
-      toast('On-device model ready', 'success');
-      await refreshSetupCard();
-    } catch (err) {
-      const msg = err?.message || String(err);
-      setStatus('Download failed', 'danger');
-      toast(
-        /feature flag|gating model execution/i.test(msg)
-          ? 'Browser model execution flag is disabled — check Settings'
-          : `Download failed: ${msg}`,
-        'danger'
-      );
-      if (/feature flag|gating model execution/i.test(msg)) {
-        nanoStatus = { available: false, status: 'error', error: msg };
-        await refreshSetupCard();
-      }
-    } finally {
-      el.setupDownloadBtn.disabled = false;
-      el.setupDownloadBtn.lastElementChild.textContent = 'Download Chrome\'s on-device model';
-    }
-  });
 
   /* ---------------------------------------------------------------- Copy */
   el.copyBtn.addEventListener('click', async () => {

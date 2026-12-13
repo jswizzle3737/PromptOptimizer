@@ -100,7 +100,7 @@ test('engines: unique values, known icons, default is offered', () => {
   for (const e of ENGINES) assert.ok(hasIcon(e.icon), `${e.value} icon "${e.icon}" is not in the icon set`);
   assert.ok(isEngine(DEFAULT_ENGINE));
   assert.ok(!isEngine('openrouter-free'));
-  assert.equal(ENGINE_LABELS.nano, 'Chrome Nano');
+  assert.equal(ENGINE_LABELS.freellmapi, 'FreeLLMAPI');
 });
 
 test('engineOptions: compact and full wordings both cover every engine', () => {

@@ -8,9 +8,9 @@
 
 import {
   optimizePrompt, refinePrompt, clarifyPrompt, repairPrompt, draftEmailReply,
-  setNanoBackend, setNanoJudgeBackend, CancelledError
+  CancelledError
 } from '../shared/optimizer-engine.js';
-import { nanoBridge, readSavedEmailStyle } from './nano-bridge.js';
+import { readSavedEmailStyle } from './email-style-bridge.js';
 import { GMAIL_ORIGIN, EMAIL_TASKS, EMAIL_STYLE_KEY, normalizeEmailStyle } from '../shared/email-draft.js';
 import { isEngine } from '../shared/engines.js';
 import { detectSecrets } from '../shared/secrets.js';
@@ -46,7 +46,7 @@ async function requireStorageIsolation() {
 }
 const suggestedReplies = createSuggestedRepliesWorker({ requireStorageIsolation, getSettings });
 const PUBLIC_SETTINGS = ['theme', 'preferredEngine', 'preferredFramework', 'variantCount',
-  'includePageContext', 'enableFloatingWidget', 'quickRepairEnabled', 'modeId', 'preferredTarget', 'optimizationIntensity'];
+  'includePageContext', 'repliesChatGPT', 'repliesGemini', 'repliesClaude', 'suggestedRepliesEnabled', 'enableFloatingWidget', 'quickRepairEnabled', 'modeId', 'preferredTarget', 'optimizationIntensity'];
 function publicSettings(value) {
   return Object.fromEntries(PUBLIC_SETTINGS.filter(key => value && Object.hasOwn(value, key) &&
     ['boolean', 'number', 'string'].includes(typeof value[key])).map(key => [key, value[key]]));
@@ -73,7 +73,9 @@ chrome.storage.onChanged.addListener(async (changes, area) => {
   if (area !== 'local' || !(await storageIsolationReady)) return;
   if (changes.promptcraft_settings) {
     const {oldValue = {}, newValue = {}} = changes.promptcraft_settings;
-    if (['openrouterApiKey','openrouterModel','enableFloatingWidget'].some(key => oldValue[key] !== newValue[key])) suggestedReplies.invalidate();
+    if (['openrouterApiKey', 'openrouterModel', 'freellmapiApiKey', 'freellmapiModel',
+      'replyProvider', 'replyTone', 'replyLength', 'replyExample', 'repliesChatGPT',
+      'repliesClaude', 'repliesGemini', 'suggestedRepliesEnabled', 'enableFloatingWidget'].some(key => oldValue[key] !== newValue[key])) suggestedReplies.invalidate();
   }
   const relayed = {};
   for (const key of ['promptcraft_settings', 'promptcraft_frameworks', SITES_KEY]) {
@@ -88,12 +90,6 @@ chrome.storage.onChanged.addListener(async (changes, area) => {
     if (tab.id != null) chrome.tabs.sendMessage(tab.id, { type: 'STATE_CHANGED', changes: relayed }).catch(() => {});
   }
 });
-
-// The Prompt API lives in documents, not workers: run Nano (and judge) offscreen.
-if (chrome.offscreen) {
-  setNanoBackend(nanoBridge);
-  setNanoJudgeBackend(nanoBridge);
-}
 
 const SITE_SCRIPT_PREFIX = 'promptcraft-site-';
 const activeSiteRuns = new Map();
@@ -117,7 +113,7 @@ chrome.runtime.onInstalled.addListener(async () => {
 
   /* Deliberately NOT opening the Options page on install.
      A settings console is not a welcome — it greets a first-time user with API
-     keys and chrome:// flags before they know what the tool does. First-run
+     keys before they know what the tool does. First-run
      guidance lives inline in the popup, and Options is reached only when the
      user chooses an engine that needs a key. */
 
@@ -576,9 +572,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
           if (!isEngine(engineId)) {
             throw new Error(`Unknown engine "${engineId}".`);
           }
-          const patch = engineId === 'omniroute'
-            ? { preferredEngine: engineId, omnirouteEnabled: true }
-            : { preferredEngine: engineId };
+          const patch = { preferredEngine: engineId };
           const saved = await writeUserData(() => saveSettings(patch));
           sendResponse({ success: true, preferredEngine: saved.preferredEngine });
           break;

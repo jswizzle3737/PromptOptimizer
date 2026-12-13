@@ -9,7 +9,7 @@ const migrate = settings => migrateSettings(settings, new Set());
 test('automatic OpenRouter default stays free; paid preset remains explicitly selectable', async () => {
   assert.equal(PROVIDER_DEFAULTS.openrouter.model, 'openrouter/free');
   assert.ok(OPENROUTER_MODEL_PRESETS.some(m => m.id === paidPreset && /may incur charges/i.test(m.name)));
-  assert.equal(DEFAULT_SETTINGS.preferredEngine, 'nano');
+  assert.equal(DEFAULT_SETTINGS.preferredEngine, 'freellmapi');
   assert.equal(DEFAULT_SETTINGS.openrouterApiKey, '');
   assert.equal(DEFAULT_SETTINGS.allowCloudFallback, false);
   const implicit = await migrate({ schemaVersion: 6, preferredEngine: 'openrouter', openrouterApiKey: fixtureKey });
@@ -53,10 +53,10 @@ test('retired fallback override stays free even when the primary is an explicit 
 
 test('explicit current free/custom/paid choices and unrelated fallback providers survive migration', async () => {
   for (const model of ['openrouter/free', 'custom/example:free', 'custom/paid', paidPreset]) {
-    const saved = { schemaVersion: 6, preferredEngine: 'nano', openrouterModel: model,
+    const saved = { schemaVersion: 6, preferredEngine: 'freellmapi', openrouterModel: model,
       openrouterApiKey: fixtureKey, allowCloudFallback: false,
       fallback1Engine: 'openrouter', fallback1Model: model,
-      fallback2Engine: 'omniroute', fallback2Model: retired[0] };
+      fallback2Engine: 'freellmapi', fallback2Model: retired[0] };
     const result = await migrate(saved);
     for (const [key, value] of Object.entries(saved)) assert.equal(result[key], value, key);
     assert.deepEqual(await migrate(result), result);

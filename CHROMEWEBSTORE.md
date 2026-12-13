@@ -18,7 +18,7 @@ PromptOptimizer rewrites rough, ambiguous drafts into structured prompts built f
 Features:
 - An Optimize button beside the chat box on ChatGPT, Claude, Google Gemini, Perplexity, DeepSeek, and Mistral. On any other site, turn it on for that site only from the toolbar popup.
 - Five prompt frameworks: Smart Expand, RTF (Role-Task-Format), CREATE, Reasoning (step-by-step with self-checking), and Concise. Edit them, or add your own.
-- Choose where the rewrite happens: Chrome's on-device model (nothing leaves your computer), built-in offline templates (no network at all), or a cloud provider with your own API key: Google Gemini, OpenAI, Anthropic Claude, or OpenRouter.
+- Choose where the rewrite happens: your local FreeLLMAPI gateway, built-in offline templates (no network at all), or a cloud provider with your own API key: Google Gemini, OpenAI, Anthropic Claude, or OpenRouter.
 - One click puts the optimized prompt back into the chat box you started from, or copies it.
 - Works on any page without extra permissions: press Alt+O, or right-click selected text or a text field and choose "Optimize with PromptOptimizer". Alt+O can be remapped at chrome://extensions/shortcuts.
 - A library of saved prompts: save any result with a name and labels, then search, filter by label, edit, and copy them from the options page.
@@ -33,7 +33,7 @@ How to use:
 5. Click Insert to replace your draft with the improved prompt, or Copy.
 
 Privacy & Security:
-PromptOptimizer has no servers, analytics, or tracking. History, settings, and API keys are stored in your browser. Chrome's on-device model and Offline templates process prompts locally. If you choose a cloud provider or gateway, it receives the text required for the action, including page context when enabled. Fallback providers are off by default. If you enable them and choose a provider, you review its destination before each send. The extension reads drafts when you invoke it and ignores password and other credential fields.
+PromptOptimizer has no servers, analytics, or tracking. History, settings, and API keys are stored in your browser. Offline templates process prompts locally. If you choose a cloud provider or gateway, it receives the text required for the action, including page context when enabled. Fallback providers are off by default. If you enable them and choose a provider, you review its destination before each send. The extension reads drafts when you invoke it and ignores password and other credential fields.
 
 **Category** [REQUIRED]
 Productivity
@@ -69,7 +69,8 @@ English
 | `contextMenus` | permissions | Adds the "Optimize with PromptOptimizer" item to the right-click menu when text is selected or a text field is right-clicked. |
 | `activeTab` | permissions | When the user presses the keyboard shortcut or uses the right-click menu on a page that is not one of the listed AI sites, this temporary access lets the optimizer panel open on that one page. It is never used in the background. |
 | `scripting` | permissions | Opens the optimizer panel on the current page in the situation above, and on sites the user has turned the button on for. Only the extension's own panel is injected. |
-| `offscreen` | permissions | Hosts Chrome's built-in on-device language model (the Prompt API), which Chrome exposes to documents but not to extension service workers. The offscreen document runs only that model; it loads no remote content and has no UI. |
+| `offscreen` | permissions | Reads saved email style from extension local storage for Gmail replies. |
+| `http://127.0.0.1/*` | host permissions | FreeLLMAPI model discovery and generation on port 31415. |
 | Content script on `chatgpt.com`, `chat.openai.com`, `claude.ai`, `gemini.google.com`, `www.perplexity.ai`, `chat.deepseek.com`, `chat.mistral.ai` | content_scripts (host access) | Shows the Optimize button beside the chat box and, only when the user asks, reads the draft in that box and writes the optimized prompt back. These are the AI chat sites the extension is built for. The script ignores password and credential fields. |
 | `https://*/*`, `http://*/*` | optional_host_permissions | Not requested at install. Requested for one site at a time, only when the user clicks "Turn on" for that site in the popup, so the Optimize button can appear there. The user can turn it off again, which removes the permission. |
 | `https://generativelanguage.googleapis.com/*` | host_permissions | Lets the extension call the Google Gemini API directly when the user selects Gemini and supplies their own key. |

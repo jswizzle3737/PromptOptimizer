@@ -101,6 +101,8 @@
     .pc-suggested-replies { position: fixed; display: flex; align-items:center; gap:4px; z-index:2147483646; pointer-events:auto; max-width:calc(100vw - 16px); }
     .pc-suggested-replies[hidden], .pc-sr-items[hidden], .pc-sr-chip[hidden] { display:none !important; }
     .pc-suggested-replies.is-vertical, .pc-suggested-replies.is-vertical .pc-sr-items { flex-direction:column; align-items:stretch; }
+    .pc-sr-pair {display:inline-flex;gap:2px;}
+    .pc-sr-chip.pc-sr-refresh {padding:0 6px;}
     .pc-sr-items { display:flex; gap:4px; }
     .pc-sr-chip { font:inherit; font-size:var(--text-xs); height:30px; max-width:112px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; padding:0 9px; color:var(--accent-fg); background:var(--bg-raised); border:1px solid var(--accent-border); border-radius:var(--radius-full); box-shadow:var(--shadow-2); cursor:pointer; }
     .pc-sr-chip:focus-visible { outline:2px solid var(--border-focus); outline-offset:2px; }
@@ -682,7 +684,7 @@
     let lastContextTarget = null;
 
     const ENGINE_LABELS = ds?.engines?.ENGINE_LABELS || {};
-    const DEFAULT_ENGINE = ds?.engines?.DEFAULT_ENGINE || 'nano';
+    const DEFAULT_ENGINE = ds?.engines?.DEFAULT_ENGINE || 'freellmapi';
 
     const FALLBACK_PROFILES = [
       { id: 'claude', name: 'Claude', hosts: ['claude.ai'] },
@@ -2651,6 +2653,8 @@
     let positionRafId = 0;
     let lastStarRender = null;
 
+    const showReplies = settings => suggestedReplies?.repliesAllowed(settings, location.hostname) === true;
+    let repliesEnabled = false;
     const replies = suggestedReplies?.mountSuggestedReplies({
       root, readDraft: getElementValue,
       insert: (target, text) => {
@@ -2660,7 +2664,7 @@
         if (currentTargetElement !== target || !target.isConnected || getElementValue(target).trim()) return false;
         return writeQuickText(target,text,{onlyIfEmpty:true}) && textsMatchSemantically(getElementValue(target),text);
       },
-      canUse: () => siteAvailable && widgetEnabled && !isModalOpen && !isQuickBusy(),
+      canUse: () => repliesEnabled && siteAvailable && widgetEnabled && !isModalOpen && !isQuickBusy(),
       notify: message => toast(message, 'neutral')
     });
 
@@ -2835,7 +2839,7 @@
       const chosen = candidates.find(c => !rectOverlapsAny(c.left, c.top, starSize, controlRects)) ||
         { left: fallbackLeft, top: fallbackTop };
 
-      replies?.position(targetEl, visRect, {left:chosen.left,top:chosen.top,right:chosen.left+starSize,bottom:chosen.top+starSize}, controlRects);
+      if (repliesEnabled) replies?.position(targetEl, visRect, {left:chosen.left,top:chosen.top,right:chosen.left+starSize,bottom:chosen.top+starSize}, controlRects);
       if (
         lastStarRender &&
         lastStarRender.target === targetEl &&
@@ -3080,6 +3084,11 @@
       }
       if (next?.variantCount != null) setVariantCount(next.variantCount);
       if (typeof next?.includePageContext === 'boolean') contextToggle.checked = next.includePageContext;
+      if (next && showReplies(next) !== repliesEnabled) {
+        repliesEnabled = showReplies(next);
+        if (!repliesEnabled) replies?.hide();
+        else if (siteAvailable && widgetEnabled) autoDetectAndPosition();
+      }
       if (next && (next.enableFloatingWidget !== false) !== widgetEnabled) {
         widgetEnabled = next.enableFloatingWidget !== false;
         if (widgetEnabled) {
@@ -3100,6 +3109,7 @@
         stored = await readPageState(['settings', 'frameworks', 'sites']);
       } catch {}
       const settings = stored.promptcraft_settings || {};
+      repliesEnabled = showReplies(settings);
       widgetEnabled = settings.enableFloatingWidget !== false;
       quickRepairCached = settings.quickRepairEnabled !== false;
       quickEngineCached = settings.preferredEngine || DEFAULT_ENGINE;

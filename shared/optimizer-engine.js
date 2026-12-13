@@ -1,5 +1,5 @@
+import { recordUsage, tokenCount } from './local-tools.js';
 import { getFrameworks, generateOfflineOptimization, analyzePromptSignals } from './frameworks.js';
-import { checkLocalNanoStatus, runLocalNano } from './nano.js';
 import { getOfflineClarifyQuestions, parseQuestions } from './clarify.js';
 import { buildEmailDraftTask, splitSubject } from './email-draft.js';
 
@@ -13,16 +13,15 @@ function resolveTargetProfile(settings, host) {
   return TARGET_PROFILES.find(p => p.id === settings.preferredTarget) || getTargetProfile(host);
 }
 import {
-  scorePrompt, judgeWithNano, setNanoJudgeBackend, contractTraitIds, rankVariants, NANO_JUDGE_RULE_THRESHOLD, reviewPromptIntent
+  scorePrompt, contractTraitIds, rankVariants, reviewPromptIntent
 } from './scorer.js';
 
-export { setNanoJudgeBackend };
 
 /** A hung request must end in a visible fallback, not an endless spinner.
     Long rewrites from larger models routinely take 20-30s, so keep headroom. */
 export const REQUEST_TIMEOUT_MS = 45000;
 
-/** Below this rule score a Nano rewrite is retried once with the gaps named. */
+/** Below this rule score a rewrite is retried once with the gaps named. */
 export const SCORE_RETRY_THRESHOLD = 55;
 
 /** Guardrails for one-click in-place enhancement and Step-1 typo repair. */
@@ -155,33 +154,6 @@ export function escapeRawPromptTags(text) {
 }
 
 /* ------------------------------------------------------------------------ */
-/* Chrome built-in Prompt API (Gemini Nano)                                  */
-/* ------------------------------------------------------------------------ */
-
-/**
- * Where Nano runs when this module has no LanguageModel of its own (the service
- * worker). The worker registers the offscreen-document bridge here. Shape:
- * { status(): Promise<status>, prompt(args): Promise<{ text, truncated }> }.
- */
-let nanoBackend = null;
-export function setNanoBackend(backend) { nanoBackend = backend; }
-
-const useBackend = () => !globalThis.LanguageModel && nanoBackend;
-
-/** Availability, asked wherever Nano would actually run. */
-export async function checkBuiltInPromptApiStatus() {
-  if (useBackend()) {
-    try { return await nanoBackend.status(); } catch (err) { return { available: false, status: 'error', error: err.message }; }
-  }
-  return checkLocalNanoStatus();
-}
-
-async function optimizeWithBuiltInNano(systemPrompt, userMessage, timeoutMs, io = {}) {
-  const args = { systemPrompt, userMessage, timeoutMs, signal: io.signal, onToken: io.onToken };
-  return useBackend() ? nanoBackend.prompt(args) : runLocalNano(args);
-}
-
-/* ------------------------------------------------------------------------ */
 /* Cloud providers (BYOK)                                                    */
 /* ------------------------------------------------------------------------ */
 
@@ -273,19 +245,19 @@ const PROVIDERS = {
     'X-Title': 'PromptOptimizer Chrome Extension'
   }),
 
-  omniroute: {
-    name: 'OmniRoute',
+  freellmapi: {
+    name: 'FreeLLMAPI',
     request: ({ systemPrompt, userMessage, apiKey, model, baseUrl, maxTokens, stream }) => {
-      const base = normalizeBaseUrl(baseUrl || PROVIDER_DEFAULTS.omniroute.baseUrl);
-      if (!base) {
-        throw new Error('OmniRoute Base URL is invalid. Enter an http:// or https:// URL in Options.');
+      const base = normalizeBaseUrl(baseUrl || PROVIDER_DEFAULTS.freellmapi.baseUrl);
+      if (base !== PROVIDER_DEFAULTS.freellmapi.baseUrl) {
+        throw new Error('FreeLLMAPI Base URL is invalid. Use http://127.0.0.1:31415.');
       }
       const key = String(apiKey || '').trim();
       return {
         url: `${base}/chat/completions`,
         headers: key ? { Authorization: `Bearer ${key}` } : {},
         body: {
-          model: String(model || '').trim() || PROVIDER_DEFAULTS.omniroute.model,
+          model: String(model || '').trim() || PROVIDER_DEFAULTS.freellmapi.model,
           messages: chatMessages(systemPrompt, userMessage),
           ...(!fixedTemperature(model) && { temperature: TEMPERATURE }),
           ...(maxTokens && { max_tokens: maxTokens }),
@@ -420,6 +392,7 @@ async function readEventStream(response, spec, onToken, onActivity) {
   let text = '';
   let truncated = false;
   let finished = false;
+  let tokens = null;
 
   const handleLine = line => {
     if (!line.startsWith('data:')) return;
@@ -430,6 +403,7 @@ async function readEventStream(response, spec, onToken, onActivity) {
     if (data.error || data.type === 'error') {
       throw new Error(`${spec.name} stream error: ${data.error?.message || 'unknown error'}`);
     }
+    tokens = tokenCount(data) ?? tokens;
     const ev = spec.parseEvent(data);
     if (ev.delta) { text += ev.delta; onToken(ev.delta); }
     if (ev.truncated) truncated = true;
@@ -447,7 +421,7 @@ async function readEventStream(response, spec, onToken, onActivity) {
     }
     buffer += decoder.decode();
     if (buffer) handleLine(buffer);
-    return { text, truncated };
+    return { text, truncated, tokens };
   } finally {
     if (!finished) {
       try { await reader.cancel(); } catch { /* already closed */ }
@@ -466,7 +440,7 @@ async function readEventStream(response, spec, onToken, onActivity) {
 export async function sendProviderRequest(engine, params, timeoutMs, io = {}) {
   const spec = PROVIDERS[engine];
   if (!spec) throw new Error(`Unknown engine "${engine}".`);
-  if (engine !== 'omniroute' && !String(params.apiKey || '').trim()) {
+  if (!String(params.apiKey || '').trim()) {
     throw new Error(`${spec.name} API key is missing. Add it in Extension Options.`);
   }
   // Providers and gateways may echo a submitted credential in diagnostic text.
@@ -489,6 +463,7 @@ export async function sendProviderRequest(engine, params, timeoutMs, io = {}) {
     userMessage: params.userMessage ?? params.rawPrompt
   });
 
+  const started = Date.now();
   for (let attempt = 0; attempt <= MAX_RETRIES; attempt++) {
     if (signal?.aborted) throw new CancelledError();
 
@@ -531,7 +506,7 @@ export async function sendProviderRequest(engine, params, timeoutMs, io = {}) {
         await sleep(delay, signal);
         continue;
       }
-      if (engine === 'omniroute') {
+      if (engine === 'freellmapi') {
         throw new Error(`${spec.name} gateway unreachable at ${redact(url)} (${detail}). Verify the gateway is running and permitted in Extension Options.`);
       }
       throw new Error(`${spec.name} could not be reached after ${MAX_RETRIES + 1} attempts: ${detail}`);
@@ -559,12 +534,15 @@ export async function sendProviderRequest(engine, params, timeoutMs, io = {}) {
           /event-stream/i.test(response.headers.get('Content-Type') || '');
         if (!isEventStream) {
           const data = await response.json();
+          if (spec.extract(data)) recordUsage(engine, params.model, started, tokenCount(data));
           if (!streaming) return { spec, data };
           const text = spec.extract(data) || '';
           if (text) onToken(text);
           return { spec, streamed: { text, truncated: Boolean(spec.truncated(data)) } };
         }
-        return { spec, streamed: await readEventStream(response, spec, onToken, arm) };
+        const streamed = await readEventStream(response, spec, onToken, arm);
+        if (streamed.text) recordUsage(engine, params.model, started, streamed.tokens);
+        return { spec, streamed };
       }
     } catch (err) {
       const e = failure(err);
@@ -655,7 +633,7 @@ function parseVariants(text) {
 }
 
 function resolveEngineModel(engine, settings, modelOverride = '') {
-  if (engine === 'nano' || engine === 'offline') return '';
+  if (engine === 'offline') return '';
   const override = typeof modelOverride === 'string' ? modelOverride.trim() : '';
   return override || String(settings[`${engine}Model`] || '').trim() || PROVIDER_DEFAULTS[engine]?.model || '';
 }
@@ -667,47 +645,19 @@ function resolveEngineModel(engine, settings, modelOverride = '') {
  */
 async function runEngineOnce(engine, task, timeoutMs, settings, io = {}, modelOverride = '') {
   const model = resolveEngineModel(engine, settings, modelOverride);
-  const out = engine === 'nano'
-    ? await optimizeWithBuiltInNano(task.systemPrompt, task.userMessage, timeoutMs, io)
-    : await optimizeWithProvider(engine, {
-      systemPrompt: task.systemPrompt,
-      userMessage: task.userMessage,
-      apiKey: settings[`${engine}ApiKey`],
-      model,
-      baseUrl: settings[`${engine}BaseUrl`]
-    }, timeoutMs, io);
+  const out = await optimizeWithProvider(engine, {
+    systemPrompt: task.systemPrompt,
+    userMessage: task.userMessage,
+    apiKey: settings[`${engine}ApiKey`],
+    model,
+    baseUrl: settings[`${engine}BaseUrl`]
+  }, timeoutMs, io);
   return { text: cleanModelOutput(out.text), truncated: Boolean(out.truncated) };
 }
 
-/**
- * Score a rewrite: rule rubric against the framework's contract, plus an
- * on-device Nano judge when the Nano engine produced it and the rules are not
- * already confident. Never throws.
- */
-async function scoreOptimized({ engine, rawPrompt, optimized, frameworkId, options, timeoutMs }) {
-  const traitIds = contractTraitIds(frameworkId);
-  const rules = scorePrompt(optimized, { traitIds });
-  const score = { ...rules, method: 'rules' };
 
-  if (
-    engine === 'nano' &&
-    options.nanoJudge !== false &&
-    typeof rules.score === 'number' &&
-    rules.score < NANO_JUDGE_RULE_THRESHOLD
-  ) {
-    const judged = await judgeWithNano(rawPrompt, optimized, Math.min(timeoutMs, 15000));
-    if (judged && typeof rules.score === 'number') {
-      return {
-        score: Math.round(judged.score * 0.5 + rules.score * 0.5),
-        method: 'nano+rules',
-        judgeScore: judged.score,
-        ruleScore: rules.score,
-        hit: rules.hit,
-        missed: rules.missed
-      };
-    }
-  }
-  return score;
+function scoreOptimized(optimized, frameworkId) {
+  return { ...scorePrompt(optimized, { traitIds: contractTraitIds(frameworkId) }), method: 'rules' };
 }
 
 /** Before/after score pair for a finished result. */
@@ -717,8 +667,6 @@ function buildScore(rawPrompt, optimized, frameworkId, scoredAfter) {
     before: before.score,
     after: scoredAfter.score,
     method: scoredAfter.method,
-    judgeScore: scoredAfter.judgeScore,
-    ruleScore: scoredAfter.ruleScore,
     missed: scoredAfter.missed,
     intent: reviewPromptIntent(rawPrompt, optimized)
   };
@@ -745,7 +693,7 @@ function offlineVariants(trimmed, frameworks, frameworkId, variantCount, targetN
 
 /**
  * Run an LLM engine once (or once per requested variant), score the result,
- * and — for Nano, by default — retry once when the rewrite misses its
+ * and optionally retry once when the rewrite misses its
  * framework contract. Throws on engine failure so callers keep their own
  * degraded-result handling.
  */
@@ -776,13 +724,10 @@ async function produceLLMResult({ engine, model = '', trimmed, task, timeoutMs, 
     }
   }
 
-  let after = await scoreOptimized({ engine, rawPrompt: trimmed, optimized: optimizedText, frameworkId, options, timeoutMs });
+  let after = scoreOptimized(optimizedText, frameworkId);
 
-  /* One retry when the rewrite misses its contract. Nano only by default — a
-     cloud retry doubles latency and cost without asking. Never with variants,
-     which already exist to offer alternatives, nor after a cut-off. */
-  const retryAllowed =
-    (engine === 'nano' && options.scoreRetry !== false) || options.scoreRetry === true;
+  /* One retry when the rewrite misses its contract. */
+  const retryAllowed = options.scoreRetry === true;
   if (
     settings.optimizationIntensity !== 'light' &&
     (!settings.modeId || settings.modeId === 'general') &&
@@ -811,9 +756,7 @@ async function produceLLMResult({ engine, model = '', trimmed, task, timeoutMs, 
           model
         );
         if (retry.text) {
-          const retryScore = await scoreOptimized({
-            engine, rawPrompt: trimmed, optimized: retry.text, frameworkId, options, timeoutMs
-          });
+          const retryScore = scoreOptimized(retry.text, frameworkId);
           const initialIntent = reviewPromptIntent(trimmed, optimizedText);
           const retryIntent = reviewPromptIntent(trimmed, retry.text);
           if (typeof retryScore.score === 'number' && retryScore.score > after.score &&
@@ -864,10 +807,7 @@ async function produceLLMResult({ engine, model = '', trimmed, task, timeoutMs, 
  * @param {(engine: string, model?: string) => void} [options.onStart] - Called when an engine
  *   starts, again for each fallback engine or model: discard any streamed text then.
  * @param {boolean} [options.scoreRetry] - Retry once when a rewrite scores below
- *   SCORE_RETRY_THRESHOLD. Default: Nano engines only (a cloud retry doubles
- *   latency and cost without asking).
- * @param {boolean} [options.nanoJudge] - Let Gemini Nano also judge the rewrite
- *   when the rule score is uncertain. Default: on for Nano-engine results.
+ *   SCORE_RETRY_THRESHOLD. Disabled by default.
  * @returns {Promise<{optimized, engine, model?, requestedEngine, requestedModel?, framework, degraded, degradedReason?, fallbackReason?, truncated?, techniques: Array<{label:string, detail:string}>, target: {id:string, name:string}|null, score: {before: number|null, after: number|null, method: string, missed?: Array}, variants: Array<{label: string, text: string, score: number|null, framework?: string}>}>}
  */
 export async function optimizePrompt(rawPrompt, options = {}) {
@@ -955,10 +895,8 @@ function fallbackTargets(failed, primaryModel, settings) {
   for (const idx of [1, 2]) {
     const engine = settings['fallback' + idx + 'Engine'];
     if (engine === 'offline') break;
-    if (engine !== 'nano') {
-      if (!PROVIDERS[engine] || !settings.allowCloudFallback) continue;
-      if (engine !== 'omniroute' && !String(settings[engine + 'ApiKey'] || '').trim()) continue;
-    }
+    if (!PROVIDERS[engine] || !settings.allowCloudFallback) continue;
+    if (!String(settings[engine + 'ApiKey'] || '').trim()) continue;
     const model = resolveEngineModel(engine, settings, settings['fallback' + idx + 'Model']);
     const key = JSON.stringify([engine, model]);
     if (seen.has(key)) continue;
@@ -970,7 +908,7 @@ function fallbackTargets(failed, primaryModel, settings) {
 
 // Only the selected engine and explicitly named fallback slots can send a request.
 async function runWithFallback(engine, settings, run, io = {}) {
-  if (engine !== 'nano' && !PROVIDERS[engine]) throw new Error(`Unknown engine "${engine}".`);
+  if (!PROVIDERS[engine]) throw new Error(`Unknown engine "${engine}".`);
   const cancelled = () => io.signal?.aborted;
   const requestedModel = resolveEngineModel(engine, settings);
   try {
@@ -1135,7 +1073,7 @@ export async function refinePrompt(rawPrompt, options = {}) {
   const settings = await getSettings();
   const engine = options.engine || settings.preferredEngine || DEFAULT_ENGINE;
   if (engine === 'offline') {
-    throw new Error('Refining needs an AI engine. Pick Chrome Nano, or add an API key in Options.');
+    throw new Error('Refining needs an AI engine. Add an API key in Options.');
   }
   const frameworkId = options.frameworkId || settings.preferredFramework || 'smart-expand';
   const targetProfile = resolveTargetProfile(settings, options.host);

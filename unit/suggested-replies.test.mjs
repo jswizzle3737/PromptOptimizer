@@ -30,7 +30,7 @@ function fixture({storage={},deny=false,settings={},active=true,sessionDeny=fals
   const api={runtime:{id:'fixture'},tabs:{get:tabRead || (async()=>({active,url:sender.url}))},
     storage:{session:{setAccessLevel:async()=>{if(sessionDeny)throw Error('session denied');},get:async k=>({[k]:storage[k]}),set:async value=>Object.assign(storage,value)}}};
   const worker=createSuggestedRepliesWorker({api,now:()=>100000,requireStorageIsolation:async()=>{if(deny)throw Error('storage');},
-    getSettings:async()=>({openrouterApiKey:'fixture-key',openrouterModel:'deepseek/deepseek-v4.1-flash-1017',...settings}),
+    getSettings:async()=>({replyProvider:'openrouter',openrouterApiKey:'fixture-key',openrouterModel:'deepseek/deepseek-v4.1-flash-1017',...settings}),
     request:async(url,init)=>{requests.push({url,init});if(response)return response(url,init);return new Response(JSON.stringify({choices:[{message:{content:JSON.stringify({replies})}}]}),{status:200});}});
   const port={name:REPLY_PORT,sender,onDisconnect:{addListener:fn=>disconnect=fn},onMessage:{addListener:fn=>message=fn},postMessage:m=>posted.push(m),disconnect(){if(closed)return;closed=true;disconnect?.();}};
   worker.connect(port);
@@ -171,19 +171,19 @@ test('changed provider model cannot inherit the previous conversation approval',
 
 
 test('nonstandard saved credentials for other providers cannot leave through replies',async()=>{
-  const settings={omnirouteApiKey:'custom-fixture-gateway-secret'};
+  const settings={freellmapiApiKey:'custom-fixture-gateway-secret'};
   const f=fixture({settings});await enable(f);
-  await f.send({...generate,turns:[{role:'assistant',text:'The gateway credential is '+settings.omnirouteApiKey}]});
+  await f.send({...generate,turns:[{role:'assistant',text:'The gateway credential is '+settings.freellmapiApiKey}]});
   assert.equal(f.requests.length,0);
   assert.equal(f.posted.at(-1).code,'UNSAFE_OR_EMPTY');f.close();
-  const g=fixture({settings:{...settings,openrouterModel:settings.omnirouteApiKey}});
+  const g=fixture({settings:{...settings,openrouterModel:settings.freellmapiApiKey}});
   await g.send({type:'prepare'});
   assert.equal(g.posted.at(-1).code,'SETTINGS');
-  assert.ok(!JSON.stringify(g.posted).includes(settings.omnirouteApiKey));g.close();
-  const h=fixture({settings,response:async()=>new Response(JSON.stringify({choices:[{message:{content:JSON.stringify({replies:[{...replies[0],text:'Use '+settings.omnirouteApiKey},...replies.slice(1)]})}}]}))});
+  assert.ok(!JSON.stringify(g.posted).includes(settings.freellmapiApiKey));g.close();
+  const h=fixture({settings,response:async()=>new Response(JSON.stringify({choices:[{message:{content:JSON.stringify({replies:[{...replies[0],text:'Use '+settings.freellmapiApiKey},...replies.slice(1)]})}}]}))});
   await enable(h);await h.send(generate);
   assert.equal(h.posted.at(-1).code,'EMPTY');
-  assert.ok(!JSON.stringify(h.posted).includes(settings.omnirouteApiKey));h.close();
+  assert.ok(!JSON.stringify(h.posted).includes(settings.freellmapiApiKey));h.close();
 });
 
 
@@ -223,6 +223,54 @@ test('provider authorization, credit and model errors are actionable without exp
     await enable(f);await f.send(generate);
     assert.equal(f.requests.length,1);assert.equal(f.posted.at(-1).code,code);
     assert.doesNotMatch(JSON.stringify(f.posted),/private provider diagnostics|fixture-key/);
+    f.close();
+  }
+});
+
+test('popup switch blocks preparation and prevents generation after prior approval', async () => {
+  const settings = { suggestedRepliesEnabled: false };
+  const disabled = fixture({ settings });
+  await enable(disabled);
+  await disabled.send(generate);
+  assert.ok(!disabled.posted.some(m => m.type === 'ready' || m.type === 'enabled'));
+  assert.equal(disabled.requests.length, 0);
+
+  settings.suggestedRepliesEnabled = true;
+  const active = fixture({ settings });
+  await enable(active);
+  assert.ok(active.posted.some(m => m.type === 'enabled'));
+  settings.suggestedRepliesEnabled = false;
+  await active.send(generate);
+  assert.equal(active.requests.length, 0);
+});
+
+test('FreeLLMAPI replies disclose destination and sample, honor style, and never fall through to OpenRouter',async()=>{
+  const settings={replyProvider:'freellmapi',freellmapiApiKey:'local-fixture',
+    freellmapiModel:'local/model',replyTone:'Direct',replyLength:'Short',replyExample:'Keep it simple.'};
+  const f=fixture({settings});
+  await f.send({type:'prepare'});
+  assert.deepEqual(f.posted.at(-1),{type:'ready',model:'local/model',provider:'freellmapi',hasExample:true});
+  await f.send({type:'approve',approved:true,model:'local/model',route:sender.url});
+  await f.send({...generate,regenerate:'verify'});
+  assert.equal(f.requests.length,1);
+  const [{url,init}]=f.requests;
+  assert.equal(url,'http://127.0.0.1:31415/v1/chat/completions');
+  assert.equal(init.headers.Authorization,'Bearer local-fixture');
+  assert.equal(init.redirect,'error');
+  assert.match(init.body,/Direct.*8 words.*Keep it simple.*fresh alternative for the verify/);
+  assert.ok(!JSON.stringify(f.posted).includes('Keep it simple'));
+  settings.replyProvider='openrouter';
+  await f.send(generate);
+  assert.equal(f.requests.length,1);
+  f.close();
+});
+
+test('disabled site, missing local key or credential-bearing example blocks replies',async()=>{
+  for(const settings of [{repliesChatGPT:false},{replyProvider:'freellmapi'},{replyExample:'My key is fixture-key'}]){
+    const f=fixture({settings});
+    await enable(f); await f.send(generate);
+    assert.equal(f.posted[0].type,'unavailable');
+    assert.equal(f.requests.length,0);
     f.close();
   }
 });
