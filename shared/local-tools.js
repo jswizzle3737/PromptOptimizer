@@ -61,7 +61,7 @@ export function recordUsage(engine, model, started, tokens) {
 const fields = {
   theme:THEMES.map(t=>t.id), modeId:MODES.map(m=>m.id),
   maxHistoryItems:Array.from({length:96},(_,i)=>i+5),
-  enableFloatingWidget:'boolean', quickRepairEnabled:'boolean', suggestedRepliesEnabled:'boolean',
+  recordHistory:'boolean', enableFloatingWidget:'boolean', quickRepairEnabled:'boolean', suggestedRepliesEnabled:'boolean',
   repliesChatGPT:'boolean', repliesGemini:'boolean', repliesClaude:'boolean', showDiffView:'boolean',
   replyTone:['Professional','Casual','Direct','Friendly'], replyLength:['Short','Medium','Detailed'],
   variantCount:[1,2,3], optimizationIntensity:['light','balanced','aggressive']

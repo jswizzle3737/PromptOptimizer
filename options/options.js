@@ -3,7 +3,7 @@ import { detectSecrets } from '../shared/secrets.js';
 import {
   getSettings, OPENROUTER_FREE_MODELS, OPENROUTER_MODEL_PRESETS, PROVIDER_DEFAULTS,
   PROVIDER_MODEL_PRESETS, clampMaxHistory,
-  getHistory, isFreeOpenRouterModel
+  getHistory, getSites, SITES_KEY, isFreeOpenRouterModel
 } from '../shared/storage.js';
 import { verifyProvider } from '../shared/optimizer-engine.js';
 import { engineOptions, DEFAULT_ENGINE, ENGINE_LABELS } from '../shared/engines.js';
@@ -15,7 +15,7 @@ import {
 } from '../shared/library.js';
 import { getFrameworks } from '../shared/frameworks.js';
 import { createSelect, escapeHtml } from '../shared/select.js';
-import { createThemePicker, applyTheme, watchTheme, getTheme } from '../shared/theme-picker.js';
+import { THEMES, createThemePicker, applyTheme, watchTheme, getTheme } from '../shared/theme-picker.js';
 import { icon, hydrateIcons, ICON_NAMES, isEmoji, iconValue } from '../shared/icons.js';
 
 const CUSTOM_MODEL = '__custom__';
@@ -100,8 +100,10 @@ document.addEventListener('DOMContentLoaded', async () => {
   };
 
   const settings = await getSettings();
-  const replyControls = Object.fromEntries(Array.from($('reply-preferences').querySelectorAll('input,select,textarea'), c=>[c.id,c]));
-  for (const [name,c] of Object.entries(replyControls)) {
+  const extraControls = Object.fromEntries(Array.from(document.querySelectorAll(
+    '#reply-preferences input, #reply-preferences select, #reply-preferences textarea, #variantCount, #includePageContext, #suggestedRepliesEnabled, #recordHistory'
+  ), c => [c.id, c]));
+  for (const [name,c] of Object.entries(extraControls)) {
     if (c.type==='checkbox') c.checked=settings[name];
     else c.value=settings[name];
     c.addEventListener('input',syncDirtyState);
@@ -152,7 +154,7 @@ document.addEventListener('DOMContentLoaded', async () => {
       preferredEngine: engineSelect,
       preferredFramework: frameworkSelect,
       ...advanced.selects,
-      ...replyControls,
+      ...extraControls,
       fallback1Engine: fallback1.engineSelect,
       fallback1Model: el.fallback1Model,
       fallback2Engine: fallback2.engineSelect,
@@ -178,6 +180,7 @@ document.addEventListener('DOMContentLoaded', async () => {
 
   function getFormState() {
     return Object.fromEntries(Object.entries(getSettingControls()).map(([key, control]) => {
+      if (key === 'variantCount') return [key, Number(control.value)];
       if (control.getValue) return [key, control.getValue()];
       if (control.type === 'checkbox') return [key, control.checked];
       return [key, control.value.trim()];
@@ -187,6 +190,17 @@ document.addEventListener('DOMContentLoaded', async () => {
   function syncDirtyState() {
     if (savedSnapshot === null) return;
     isDirty = Object.entries(getFormState()).some(([key, value]) => savedSnapshot[key] !== value);
+    $('discard-edits').hidden = !isDirty;
+    $('widget-note').hidden = el.widgetToggle.checked ||
+      !(extraControls.suggestedRepliesEnabled.checked || el.quickRepairToggle.checked);
+    const engine = engineSelect.getValue();
+    const hasKey = $(engine + '-api-key')?.value.trim();
+    $('provider-summary').textContent = engine === 'offline' ? 'Offline · No key required' :
+      (ENGINE_LABELS[engine] || engine) + (hasKey ? ' · Key entered' : ' · Key needed');
+    const count = ['repliesChatGPT','repliesGemini','repliesClaude'].filter(key => extraControls[key].checked).length;
+    $('replies-summary').textContent = !extraControls.suggestedRepliesEnabled.checked ? 'Off' :
+      !el.widgetToggle.checked ? 'Paused' : !count ? 'No sites selected' :
+      extraControls.replyTone.value + ' · ' + count + (count === 1 ? ' site' : ' sites');
     el.saveStatus.classList.toggle('is-dirty', isDirty);
     el.saveStatusDot.classList.toggle('pc-status-dot--warning', isDirty);
     el.saveStatusDot.classList.toggle('pc-status-dot--success', !isDirty);
@@ -211,20 +225,38 @@ document.addEventListener('DOMContentLoaded', async () => {
     value: theme,
     placement: 'down',
     onChange: async id => {
-      theme = id;
-      applyTheme(document.documentElement, id);
-      await writeUserData('saveSettings', { theme: id });
-      toast(`${getTheme(id).name} applied`);
+      const previous = theme;
+      renderTheme(id);
+      try {
+        await writeUserData('saveSettings', { theme: id });
+        if (theme === id) toast(`${getTheme(id).name} applied`);
+      } catch (err) {
+        if (theme === id) renderTheme(previous);
+        toast('Could not save design. ' + err.message, 'danger');
+      }
     }
   });
   el.themeSlot.appendChild(themePicker.element);
 
-  watchTheme(id => {
-    if (id === theme) return;
+  const gallery = $('theme-gallery');
+  for (const design of THEMES) {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.dataset.theme = design.id;
+    button.title = design.desc;
+    button.setAttribute('aria-label', design.name + ', ' + design.mode);
+    button.innerHTML = `<span class="design-art" aria-hidden="true"></span><span>${escapeHtml(design.name)}</span>${icon('check', { size: 14 })}`;
+    button.onclick = () => themePicker.setValue(design.id);
+    gallery.append(button);
+  }
+  function renderTheme(id) {
     theme = id;
     applyTheme(document.documentElement, id);
     themePicker.setValue(id, { silent: true });
-  });
+    for (const button of gallery.children) button.setAttribute('aria-pressed', String(button.dataset.theme === id));
+  }
+  renderTheme(theme);
+  watchTheme(renderTheme);
 
   /* ------------------------------------------------------------- Controls */
   const MODEL_FIELDS = {
@@ -271,8 +303,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     onChange: () => syncDirtyState()
   });
   el.frameworkSlot.appendChild(frameworkSelect.element);
-  const advancedSlot = document.createElement('div');
-  el.frameworkSlot.closest('.pc-field').after(advancedSlot);
+  const advancedSlot = $('advanced-controls');
   const advanced = createAdvancedControls({ container: advancedSlot, value: settings, onChange: () => syncDirtyState() });
 
   /* An optimizer type's icon: one picker in which an emoji and a stroke icon
@@ -1473,6 +1504,20 @@ document.addEventListener('DOMContentLoaded', async () => {
   // Live sync across tabs/popup/content
   chrome.storage.onChanged.addListener((changes, area) => {
     if (area !== 'local') return;
+    if (changes[SITES_KEY]) renderSites();
+    // Reflect popup changes without overwriting an edit in progress.
+    const next = changes.promptcraft_settings?.newValue;
+    if (next && savedSnapshot) {
+      const controls = getSettingControls();
+      const form = getFormState();
+      for (const name of ['suggestedRepliesEnabled','enableFloatingWidget','quickRepairEnabled','includePageContext','variantCount']) {
+        if (next[name] == null || form[name] !== savedSnapshot[name]) continue;
+        savedSnapshot[name] = next[name];
+        if (name === 'variantCount') controls[name].value = next[name];
+        else controls[name].checked = next[name];
+      }
+      syncDirtyState();
+    }
     if (changes[STATS]) showUsage(changes[STATS].newValue);
     if (changes[LIBRARY_KEY]) refreshLibrary();
     if (changes[HISTORY_KEY]) refreshHistory();
@@ -1486,30 +1531,148 @@ document.addEventListener('DOMContentLoaded', async () => {
   await Promise.all([refreshLibrary(), refreshHistory()]);
 
   /* --------------------------------------------------------- Navigation */
-  const navItems = Array.from(document.querySelectorAll('.pc-nav__item'));
-  const sections = navItems
-    .map(a => document.querySelector(a.getAttribute('href')))
-    .filter(Boolean);
-
-  navItems.forEach(a => {
-    a.addEventListener('click', e => {
-      e.preventDefault();
-      const target = document.querySelector(a.getAttribute('href'));
-      target?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  const navItems = [...document.querySelectorAll('.pc-nav__item[href^="#"]')];
+  const sections = navItems.map(a => $(a.hash.slice(1)));
+  function syncSection() {
+    const edge = document.querySelector('.pc-appbar').getBoundingClientRect().bottom + 36;
+    const active = window.innerHeight + window.scrollY >= document.documentElement.scrollHeight - 1
+      ? sections.at(-1) : sections.findLast(section => section.getBoundingClientRect().top <= edge) || sections[0];
+    navItems.forEach(a => {
+      const current = a.hash === '#' + active.id;
+      a.classList.toggle('is-active', current);
+      if (current) a.setAttribute('aria-current', 'location');
+      else a.removeAttribute('aria-current');
     });
-  });
-
-  if ('IntersectionObserver' in window) {
-    const observer = new IntersectionObserver(entries => {
-      entries.forEach(entry => {
-        if (!entry.isIntersecting) return;
-        navItems.forEach(a => {
-          a.classList.toggle('is-active', a.getAttribute('href') === `#${entry.target.id}`);
-        });
-      });
-    }, { rootMargin: '-80px 0px -60% 0px', threshold: 0 });
-    sections.forEach(s => observer.observe(s));
   }
+  window.addEventListener('scroll', syncSection, { passive: true });
+  window.addEventListener('resize', syncSection);
+  syncSection();
+
+  // Index static labels only. Never read form values, history, examples or credentials.
+  const index = [
+    ['Floating button', 'enable-floating-widget', 'star widget chat trigger'],
+    ['Suggested replies switch', 'suggestedRepliesEnabled', 'show hide on off'],
+    ['Quick repair', 'quick-repair-enabled', 'typos spelling grammar dictation'],
+    ['Appearance', 'sec-appearance', 'theme dark light contrast colors ' + THEMES.map(t => t.name).join(' ')],
+    ['Default engine', 'preferred-engine-slot', 'provider offline'],
+    ['Default framework', 'preferred-framework-slot', 'preset optimizer'],
+    ['Optimization controls', 'advanced-controls', 'mode intensity target'],
+    ['Rewrites per optimization', 'variantCount', 'variants alternatives'],
+    ['Include page context', 'includePageContext', 'privacy selection url'],
+    ['Fallback models', 'fallback-1-row', 'backup providers'],
+    ['Allow cloud fallback', 'allow-cloud-fallback', 'privacy permission'],
+    ...['freellmapi','openrouter','openai','gemini','anthropic'].map(id =>
+      [ENGINE_LABELS[id] + ' API key & model', id + '-api-key', 'test connection ' +
+        ({freellmapi:'local gateway fetch',openrouter:'free paid fetch',openai:'gpt',anthropic:'anthropic claude',gemini:'google'}[id])]),
+    ['Custom instructions', 'custom-system-prompt', 'global system prompt guidelines rules'],
+    ['Suggested replies', 'sec-replies', 'tone length examples sites provider chatgpt claude gemini'],
+    ['Email replies', 'email-reply.html', 'gmail style writing'],
+    ['Frameworks', 'sec-frameworks', 'create edit import export template'],
+    ['Library', 'sec-library', 'saved prompts favorites import export'],
+    ['Site access', 'sec-sites', 'remove revoke permissions websites'],
+    ['Usage & backup', 'sec-backup', 'preferences stats restore export import tokens'],
+    ['Save new history', 'recordHistory', 'pause recording privacy off'],
+    ['History limit', 'max-history', 'entries kept'],
+    ['History', 'sec-history', 'clear search delete']
+  ];
+  const search = $('find-setting');
+  const results = $('setting-results');
+  const searchBox = search.closest('.settings-search');
+  function closeSearch() {
+    results.hidden = true;
+    search.value = '';
+  }
+  function jump(id) {
+    const node = $(id);
+    const target = node.closest('.pc-keyrow') || node.closest('.control-row') || node;
+    if (id === 'advanced-controls') node.querySelector('details').open = true;
+    if (!target.matches('input,select,textarea,button,[tabindex]')) target.tabIndex = -1;
+    target.focus({ preventScroll: true });
+    target.scrollIntoView({ block: target.classList.contains('pc-section') ? 'start' : 'center' });
+    syncSection();
+  }
+  search.addEventListener('input', () => {
+    const query = search.value.trim().toLowerCase();
+    results.replaceChildren();
+    results.hidden = !query;
+    if (!query) return;
+    for (const [name, id, terms] of index) {
+      if (!query.split(/\s+/).every(word => (name + ' ' + terms).toLowerCase().includes(word))) continue;
+      const link = document.createElement('a');
+      link.textContent = name;
+      if (id === 'email-reply.html') {
+        link.href = id;
+        link.target = '_blank';
+        link.rel = 'noopener';
+      } else link.href = '#' + id;
+      link.addEventListener('click', closeSearch);
+      results.append(link);
+    }
+    if (!results.childElementCount) results.textContent = 'No matching settings. Try “model” or “history”.';
+  });
+  searchBox.addEventListener('keydown', e => {
+    if (e.key === 'Escape') { closeSearch(); search.focus(); return; }
+    if (results.hidden) return;
+    if (e.key === 'Enter' && e.target === search) results.firstElementChild?.click();
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+      e.preventDefault();
+      (e.key === 'ArrowUp' ? e.target === search ? results.lastElementChild : e.target.previousElementSibling || search :
+        e.target === search ? results.firstElementChild : e.target.nextElementSibling || search)?.focus();
+    }
+  });
+  searchBox.addEventListener('focusout', e => {
+    if (!searchBox.contains(e.relatedTarget)) closeSearch();
+  });
+  document.addEventListener('keydown', e => {
+    if (e.key === '/' && !e.ctrlKey && !e.metaKey && !e.altKey && el.modalBackdrop.hidden &&
+        libEl.backdrop.hidden && !e.target.closest('input,textarea,select,[contenteditable]')) {
+      e.preventDefault();
+      search.focus();
+    }
+  });
+  document.addEventListener('click', e => {
+    const link = e.target.closest('.pc-shell a[href^="#"], #setting-results a[href^="#"]');
+    if (!link || e.ctrlKey || e.metaKey || e.shiftKey || !$(link.hash.slice(1))) return;
+    e.preventDefault();
+    if (location.hash !== link.hash) window.history.pushState(null, '', link.hash);
+    jump(link.hash.slice(1));
+  });
+  if (location.hash && $(location.hash.slice(1))) jump(location.hash.slice(1));
+
+  async function renderSites() {
+    const sites = await getSites();
+    const list = $('extra-sites');
+    list.textContent = sites.length ? '' : 'No extra sites enabled.';
+    for (const origin of sites) {
+      const row = document.createElement('div');
+      const remove = document.createElement('button');
+      row.textContent = origin;
+      remove.className = 'pc-btn pc-btn--secondary pc-btn--sm';
+      remove.textContent = 'Remove access';
+      remove.setAttribute('aria-label', 'Remove access to ' + origin);
+      remove.onclick = async () => {
+        if (!confirm('Disable the optimizer on ' + origin + '?')) return;
+        remove.disabled = true;
+        try {
+          const reply = await chrome.runtime.sendMessage({ type: 'DISABLE_SITE', origin });
+          if (!reply?.success) throw Error(reply?.error || 'Could not disable site');
+          await renderSites();
+          toast('Site disabled');
+        } catch (err) {
+          remove.disabled = false;
+          toast(err.message, 'danger');
+        }
+      };
+      row.append(remove);
+      list.append(row);
+    }
+  }
+  renderSites();
+  $('discard-edits').onclick = () => {
+    if (!confirm('Discard all unsaved changes? Saved themes and library edits will stay.')) return;
+    isDirty = false;
+    location.reload();
+  };
 
   /* --------------------------------------------------------------- Save */
   el.saveBtn.addEventListener('click', async () => {
@@ -1519,6 +1682,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     if (!Object.keys(patch).length) return;
 
     el.saveBtn.disabled = true;
+    $('discard-edits').disabled = true;
     el.saveBtn.innerHTML = '<span class="pc-spinner"></span><span>Saving…</span>';
     try {
       if (patch.replyExample && (detectSecrets(patch.replyExample).length || Object.entries(submitted).some(
@@ -1551,6 +1715,7 @@ document.addEventListener('DOMContentLoaded', async () => {
       toast(`Save failed: ${err.message}`, 'danger');
     } finally {
       el.saveBtn.disabled = false;
+      $('discard-edits').disabled = false;
       el.saveBtn.innerHTML = `${icon('save', { size: 14 })}<span>Save changes</span>`;
     }
   });

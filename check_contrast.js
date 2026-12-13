@@ -60,18 +60,20 @@ const AA_LARGE = 3.0;
 
 /* Pairs that carry meaning. [foreground token, background token, threshold, label] */
 const PAIRS = [
-  ['--text-primary',   '--bg-surface', AA_NORMAL, 'body text on card'],
-  ['--text-secondary', '--bg-surface', AA_NORMAL, 'secondary text on card'],
-  ['--text-tertiary',  '--bg-surface', AA_NORMAL, 'tertiary text on card'],
-  ['--text-tertiary',  '--bg-raised',  AA_NORMAL, 'tertiary text on raised'],
-  ['--text-tertiary',  '--bg-canvas',  AA_NORMAL, 'tertiary text on canvas'],
-  ['--text-tertiary',  '--bg-sunken',  AA_NORMAL, 'tertiary text on sunken'],
-  ['--accent-fg',      '--bg-surface', AA_NORMAL, 'accent text on card'],
+  ...['--bg-surface', '--bg-raised', '--bg-sunken', '--bg-canvas'].flatMap(bg => [
+    ['--text-primary',   bg, 7, 'body text'],
+    ['--text-secondary', bg, 7, 'secondary text'],
+    ['--text-tertiary',  bg, 7, 'hint text'],
+    ['--border-control', bg, AA_LARGE, 'control edge'],
+    ['--border-focus',   bg, AA_LARGE, 'focus ring'],
+    ['--accent-fg',      bg, AA_NORMAL, 'accent text']
+  ]),
+  ['--text-on-accent', '--accent-hover', AA_NORMAL, 'primary hover'],
+  ['--text-on-accent', '--accent-active', AA_NORMAL, 'primary active'],
   ['--text-on-accent', '--accent',     AA_NORMAL, 'primary button label'],
   ['--success-fg',     '--bg-surface', AA_NORMAL, 'success text'],
   ['--warning-fg',     '--bg-surface', AA_NORMAL, 'warning text'],
-  ['--danger-fg',      '--bg-surface', AA_NORMAL, 'danger text'],
-  ['--border-focus',   '--bg-surface', AA_LARGE,  'focus ring on card']
+  ['--danger-fg',      '--bg-surface', AA_NORMAL, 'danger text']
 ];
 
 /* A design that omits a token silently inherits Ink's value, which is how a
@@ -102,6 +104,7 @@ for (const name of THEME_IDS) {
     const fg = tokens[fgTok];
     const bg = tokens[bgTok];
     if (!fg || !bg) {
+      failures++;
       console.log(`  ?? ${label}: missing ${!fg ? fgTok : bgTok}`);
       continue;
     }

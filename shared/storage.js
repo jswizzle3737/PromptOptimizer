@@ -175,6 +175,7 @@ export const DEFAULT_SETTINGS = {
   setupDismissed: false,
   theme: DEFAULT_THEME,
   maxHistoryItems: 20,
+  recordHistory: true,
   /** Set once the first-run guide has been dismissed. */
   onboardingComplete: false
 };
@@ -225,6 +226,9 @@ export async function migrateSettings(stored, retiredKeyHashes = RETIRED_OPENROU
   merged.freellmapiBaseUrl = PROVIDER_DEFAULTS.freellmapi.baseUrl;
   const localModel = typeof merged.freellmapiModel === 'string' ? merged.freellmapiModel.trim() : '';
   merged.freellmapiModel = localModel || PROVIDER_DEFAULTS.freellmapi.model;
+  merged.recordHistory = merged.recordHistory !== false;
+  merged.includePageContext = merged.includePageContext === true;
+  if (![1, 2, 3].includes(merged.variantCount)) merged.variantCount = 1;
   merged.maxHistoryItems = clampMaxHistory(merged.maxHistoryItems, DEFAULT_SETTINGS.maxHistoryItems);
 
   // v4 → v5: Ordered fallback slots (Fallback 1, Fallback 2). Clear unknown
@@ -307,6 +311,7 @@ export async function addHistoryEntry(entry) {
   return serializeHistoryWrite(async () => {
     // Independent reads — fetch together so they overlap instead of serialising.
     const [history, settings] = await Promise.all([getHistory(), getSettings()]);
+    if (!settings.recordHistory) return null;
     const max = clampMaxHistory(settings.maxHistoryItems, 20);
 
     const newEntry = {

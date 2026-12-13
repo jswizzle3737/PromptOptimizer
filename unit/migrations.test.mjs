@@ -317,3 +317,25 @@ test('retired engines reset without transferring credentials or enabling new fal
     assert.ok(!JSON.stringify(result).includes('old-token'));
   }
 });
+
+test('pausing history protects existing entries and stops new records until resumed', async () => {
+  installChromeStub({});
+  assert.equal((await getSettings()).recordHistory, true);
+  await addHistoryEntry({ original: 'keep', optimized: 'one' });
+  const before = await getHistory();
+  await saveSettings({ recordHistory: false });
+  await addHistoryEntry({ original: 'private', optimized: 'two' });
+  assert.deepEqual(await getHistory(), before);
+  await saveSettings({ recordHistory: true });
+  await addHistoryEntry({ original: 'new', optimized: 'three' });
+  assert.deepEqual((await getHistory()).map(item => item.original), ['new', 'keep']);
+});
+
+test('malformed preferences never enable page sharing or extra rewrites', async () => {
+  const malformed = await migrateSettings({ includePageContext: 'false', variantCount: 4 });
+  assert.equal(malformed.includePageContext, false);
+  assert.equal(malformed.variantCount, 1);
+  const valid = await migrateSettings({ includePageContext: true, variantCount: 3 });
+  assert.equal(valid.includePageContext, true);
+  assert.equal(valid.variantCount, 3);
+});

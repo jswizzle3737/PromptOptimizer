@@ -2,7 +2,7 @@
  * PromptOptimizer Design System — Theme
  * Theme metadata, legacy-id migration, and the controls that switch it.
  *
- * Ten designs, chosen in Options. This list is the single source of truth for
+ * Fifteen designs, chosen in Options. This list is the single source of truth for
  * which designs exist: theme.css must define each id below (check_contrast.js
  * fails if it does not), and nothing else may re-list them.
  *

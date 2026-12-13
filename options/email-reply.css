@@ -65,3 +65,18 @@
   .reply-panel { padding: var(--space-3); }
   .reply-actions .pc-field { flex-basis: 100%; }
 }
+
+:root { --text-xs: 13px; --text-sm: 14px; --text-base: 15px; }
+.reply-panel { border-color: var(--border-default); }
+.reply-panel h2 { font-size: 18px; }
+.reply-appbar .pc-brand { display: flex; gap: 10px; align-items: center; }
+.reply-appbar .pc-brand__mark {
+  display: grid; place-items: center; width: 36px; height: 36px;
+  background: var(--accent); color: var(--text-on-accent); border-radius: var(--radius-md);
+}
+.reply-appbar .pc-brand__name { display: block; font-weight: 600; }
+.reply-appbar .pc-brand__sub { font-size: 13px; color: var(--text-secondary); }
+@media (max-width: 480px) {
+  .reply-appbar { padding: 0 12px; gap: 8px; }
+  .reply-appbar .pc-brand__mark { display: none; }
+}
