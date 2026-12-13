@@ -530,6 +530,10 @@
               <span data-icon="brain" data-icon-size="13"></span><span>Ask me first</span>
             </button>
           </div>
+          <div id="pc-answer-slot" hidden>
+            <label><input type="checkbox" id="pc-answer-toggle"> Include visible excerpt of last answer once</label>
+            <textarea id="pc-answer-preview" class="pc-textarea" rows="3" readonly hidden aria-label="Last answer excerpt to share"></textarea>
+          </div>
           <div id="pc-secret-slot"></div>
           <div id="pc-clarify-slot"></div>
 
@@ -645,6 +649,41 @@
     const librarySlot = $('#pc-library-slot');
     const assistRow = $('#pc-assist-row');
     const contextToggle = $('#pc-context-toggle');
+    const adapter = suggestedReplies?.createReplyAdapter(location.hostname);
+    const answerToggle = $('#pc-answer-toggle');
+    const answerPreview = $('#pc-answer-preview');
+    $('#pc-answer-slot').hidden = !adapter;
+    let attachedAnswer = null;
+    function resetAnswer() {
+      answerToggle.checked = false;
+      answerPreview.hidden = true;
+      answerPreview.value = '';
+      attachedAnswer = null;
+    }
+    function readAnswer() {
+      // Omit our own overlay from the synchronous visibility / hit test.
+      const previous = backdrop.style.visibility;
+      try {
+        backdrop.style.visibility = 'hidden';
+        return suggestedReplies?.visibleAnswer(adapter);
+      } catch { return null; }
+      finally { backdrop.style.visibility = previous; }
+    }
+    function answerCurrent() {
+      return attachedAnswer && location.href === attachedAnswer.route &&
+        suggestedReplies.sameReplySnapshot(attachedAnswer, readAnswer());
+    }
+    answerToggle.onchange = e => {
+      if (!e.isTrusted || busy || !answerToggle.checked) return resetAnswer();
+      attachedAnswer = readAnswer();
+      if (!attachedAnswer) {
+        resetAnswer();
+        toast('Show a completed answer without credentials, then try again.', 'neutral');
+        return;
+      }
+      answerPreview.value = attachedAnswer.signature;
+      answerPreview.hidden = false;
+    };
     const askBtn = $('#pc-ask-btn');
     const secretSlot = $('#pc-secret-slot');
     const clarifySlot = $('#pc-clarify-slot');
@@ -1036,6 +1075,7 @@
         } catch {}
       }
 
+      if (settings.autoFramework) frameworks = [{id:'auto', name:'Auto', icon:'🧭', tagline:'Choose a framework for this draft'}, ...frameworks];
       if (!frameworks.some(f => f.id === activeFramework)) {
         activeFramework = settings.preferredFramework || frameworks[0]?.id || 'smart-expand';
       }
@@ -1184,6 +1224,7 @@
       currentRun?.cancel();
       clarifyRun?.cancel();
       secretNotice?.hide();
+      resetAnswer();
       isModalOpen = false;
       backdrop.classList.remove('is-open');
       const focusTarget = (insertedTarget?.isConnected && insertedTarget)
@@ -1735,7 +1776,19 @@
         rawInput.focus();
         return;
       }
-      await runRequest({ action: 'optimize', text, variantCount, context: pageContext(text) });
+      if (attachedAnswer && (!answerCurrent() || engine === 'offline')) {
+        resetAnswer();
+        toast('Check the current answer and select a provider before attaching it.', 'neutral');
+        return;
+      }
+      const conversation = attachedAnswer?.signature;
+      answerToggle.disabled = true;
+      try {
+        await runRequest({ action: 'optimize', text, variantCount, context: pageContext(text), conversation });
+      } finally {
+        resetAnswer();
+        answerToggle.disabled = false;
+      }
     }
 
     optimizeBtn.addEventListener('click', runOptimization);
@@ -1937,7 +1990,7 @@
         const preEngine = settings.preferredEngine || DEFAULT_ENGINE;
         quickEngineCached = preEngine;
         quickRepairCached = settings.quickRepairEnabled !== false;
-        const preFramework = settings.preferredFramework && frameworks.some(f => f.id === settings.preferredFramework)
+        const preFramework = settings.autoFramework ? 'auto' : settings.preferredFramework && frameworks.some(f => f.id === settings.preferredFramework)
           ? settings.preferredFramework
           : (frameworks[0]?.id || 'smart-expand');
 
@@ -2176,6 +2229,10 @@
       stopWaitTimer();
       setStatus('Waiting for your approval', 'warning');
       const approved = await secretNotice?.ask(details);
+      if (approved && details.conversation && !answerCurrent()) {
+        toast('Answer changed. Reopen the panel to review it.', 'neutral');
+        return false;
+      }
       if (approved) setStatus('Sending request…', 'neutral');
       return approved;
     }
@@ -3043,6 +3100,38 @@
       }
     }, true);
 
+    // Only an explicit chord invokes a command. Ordinary spaces, Enter,
+    // pasted text and untrusted keyboard events never start work.
+    document.addEventListener('keydown', async e => {
+      if (!e.isTrusted || e.isComposing || e.repeat || e.code !== 'Space' || !e.ctrlKey ||
+          e.metaKey || e.altKey || e.shiftKey || !siteAvailable || isModalOpen || isQuickBusy()) return;
+      const target = fieldFrom(getDeepEventTarget(e));
+      if (!target || !isVisibleElement(target) || (adapter && adapter.composer() !== target)) return;
+      const match = getElementValue(target).trim().match(/^\/(improve|shorten|review|reply|continue)(?:\s+([\s\S]+))?$/);
+      if (!match) return;
+      const [,command,body] = match;
+      const chat = ['reply','continue'].includes(command);
+      if (chat ? (!adapter || !repliesEnabled || body) : (!body || !widgetEnabled)) return;
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      if (chat) {
+        if (!replies?.command(e,target,'/'+command)) toast('Wait for the answer, then use Replies in the composer.', 'neutral');
+        return;
+      }
+      currentTargetElement = target;
+      await openModal(body);
+      if (!isModalOpen || rawInput.value !== body) return;
+      const framework = {shorten:'concise',review:'expert-brief'}[command];
+      if (framework) {
+        if (!tabsContainer.querySelector('[data-framework="' + framework + '"]')) {
+          toast('This framework was removed. Choose another tab.', 'neutral');
+          return;
+        }
+        selectFrameworkTab(framework);
+      }
+      setStatus('Review your draft and click Optimize.', 'neutral');
+    }, true);
+
     document.addEventListener('keydown', e => {
       if (e.isComposing || e.key !== 'Enter' || e.shiftKey || e.altKey || e.ctrlKey || e.metaKey) return;
       if (!isQuickBusy() && quickState.mode !== 'idle') {
@@ -3157,7 +3246,8 @@
       setVariantCount(settings.variantCount);
       applyAdvanced(settings);
       contextToggle.checked = Boolean(settings.includePageContext);
-      if (settings.preferredFramework) activeFramework = settings.preferredFramework;
+      if (settings.autoFramework) activeFramework = 'auto';
+      else if (settings.preferredFramework) activeFramework = settings.preferredFramework;
       refreshPlatformIdentity();
       if (builtInSite || (stored.promptcraft_sites || []).includes(origin)) setSiteAvailable(true);
       await renderFrameworkTabs({ frameworks: stored.promptcraft_frameworks, settings });

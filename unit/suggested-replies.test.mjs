@@ -360,3 +360,21 @@ test('connection failures have a distinct retryable reply status',async()=>{
   assert.equal(f.posted.at(-1).code,'CONNECTION');
   f.close();
 });
+
+test('regeneration uses a bounded single-intent request, checks the answer and accepts full legacy batches', async () => {
+  const one = [replies[1]];
+  const f = fixture({response:async()=>Response.json({choices:[{message:{content:JSON.stringify({replies:one})}}]})});
+  await enable(f);
+  await f.send({...generate, regenerate:'verify'});
+  const body = JSON.parse(f.requests[0].init.body);
+  assert.equal(body.max_tokens,144);
+  assert.match(body.messages[0].content,/one possible next message/);
+  assert.doesNotMatch(body.messages[0].content,/- advance:|- alternative:/);
+  assert.deepEqual(f.posted.at(-1).replies,one);
+  const raw = JSON.stringify({replies:one});
+  assert.equal(validateSuggestedReplies(raw,turns),null);
+  assert.equal(validateSuggestedReplies(raw,turns,'advance'),null);
+  assert.equal(validateSuggestedReplies(raw,turns,'constructor'),null);
+  assert.deepEqual(validateSuggestedReplies(JSON.stringify({replies}),turns,'verify'),replies);
+  f.close();
+});

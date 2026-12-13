@@ -522,3 +522,16 @@ export function generateOfflineOptimization(rawPrompt, frameworkId = 'smart-expa
   // Never invent an audience or deliverable for a template-free custom framework.
   return [trimmed, fw.tagline].filter(Boolean).join('\n\n') + targetSection;
 }
+
+// Deterministic, local and overridable. Respect deleted built-ins.
+export function chooseFramework(text, frameworks, fallback) {
+  const rules = [
+    ['concise', /\b(shorten|concise|briefly|terse|summari[sz]e|tl;dr|cut down|condense)\b/i],
+    ['gc-review', /\b(contract|clause|legal|statute|liability|litigation|jurisdiction|compliance|nda)\b/i],
+    ['chain-of-thought', /\b(debug|troubleshoot|diagnose|compare|trade-?offs?|root cause|analy[sz]e|investigate)\b/i],
+    ['expert-brief', /\b(review|audit|strategy|design doc|architecture|proposal|recommend)\b/i],
+    ['rtf', /\b(email|e-mail|reply|letter|memo|csv|json|table|format)\b/i],
+    ['create', /\b(build|implement|create|design|develop|generate|plan)\b/i]
+  ];
+  return rules.find(([id,re]) => frameworks.some(f => f.id === id) && re.test(text))?.[0] || fallback;
+}

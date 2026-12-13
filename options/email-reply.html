@@ -30,13 +30,20 @@
       <p>Summarize the thread, draft a reply or edit your own text. You decide what to send.</p>
     </div>
     <div id="recovery" class="reply-actions" hidden>
-      <span>Unsaved email work from this browser session</span>
+      <label>Session drafts <select class="pc-select" id="workspace-drafts"></select></label>
       <button type="button" id="restore-work" class="pc-btn pc-btn--secondary pc-btn--sm">Restore</button>
       <button type="button" id="discard-work" class="pc-btn pc-btn--ghost pc-btn--sm">Discard</button>
     </div>
     <div class="reply-grid">
       <aside class="reply-panel" aria-labelledby="profile-heading">
         <h2 id="profile-heading">Writing style</h2>
+        <label class="pc-field">Profile
+          <select class="pc-input" id="profile-name" disabled>
+            <option value="professional">Professional</option>
+            <option value="personal">Personal</option>
+            <option value="technical">Technical</option>
+          </select>
+        </label>
         <div class="pc-field">
           <label class="pc-field__label" for="style-instructions">Style instructions</label>
           <textarea class="pc-textarea" id="style-instructions" rows="5"
@@ -53,7 +60,7 @@
           <button class="pc-btn pc-btn--secondary pc-btn--md" type="button" id="save-style">
             <span data-icon="save"></span> Save writing style
           </button>
-          <p class="pc-field__hint">Your saved style stays in this browser. The Gmail reply buttons use it too.</p>
+          <p class="pc-field__hint">Saving makes this profile active in Gmail. Only selected samples accompany an approved request.</p>
           <p id="style-status" role="status" class="reply-status"></p>
         </div>
       </aside>
@@ -98,6 +105,11 @@
           <p id="reply-status" role="status" class="reply-status"></p>
         </div>
         <section class="reply-panel" aria-labelledby="result-heading">
+          <div id="draft-checks" class="pc-field__hint" hidden></div>
+          <div id="edit-traits" hidden>
+            <p id="trait-list" class="pc-field__hint"></p>
+            <button id="learn-edit" class="pc-btn pc-btn--secondary pc-btn--sm" type="button">Add preferences to style</button>
+          </div>
           <div class="reply-result-header">
             <h2 id="result-heading"><label for="reply-result">Reply draft</label></h2>
             <button class="pc-btn pc-btn--secondary pc-btn--sm" type="button" id="copy-reply" disabled>

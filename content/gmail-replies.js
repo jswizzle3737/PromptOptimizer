@@ -121,10 +121,10 @@
     if (!root) return '';
     const messages = [...root.querySelectorAll(messageSelector)].filter(node =>
       isVisible(node) && !node.closest('[aria-hidden="true"],[hidden],[inert]') &&
-      node.closest('[role="dialog"]') === root.closest('[role="dialog"]')).slice(-4);
+      node.closest('[role="dialog"]') === root.closest('[role="dialog"]'));
     let available = limit;
     const excerpts = [];
-    for (const message of messages.reverse()) {
+    for (const message of messages.slice(-8).reverse()) {
       const text = visibleMessageText(message);
       if (!text || available <= 0) continue;
       // Sender name and sent date let the model place "Friday" or "tomorrow".
@@ -133,11 +133,17 @@
       const sender = name && visibleMessageText(name);
       const sent = header?.querySelector('.g3')?.getAttribute('title')?.trim();
       const lines = [sender && 'From: ' + sender, sent && 'Sent: ' + sent].filter(Boolean);
-      const excerpt = [...lines, text].join('\n').slice(0, available);
+      const full = [...lines, text].join('\n');
+      const budget = Math.min(available, !excerpts.length && messages.length > 1 ? Math.floor(limit * .78) : limit);
+      if (budget < 80) break;
+      const split = Math.floor(budget * .65);
+      const excerpt = full.length <= budget ? full :
+        full.slice(0, split).replace(/\S+$/, '') + '\n[…]\n' + full.slice(split + 5 - budget).replace(/^\S+/, '');
       excerpts.unshift(excerpt);
       available -= excerpt.length + 2;
     }
-    return excerpts.join('\n\n');
+    const result = excerpts.join('\n\n');
+    return result && excerpts.length < messages.length ? ('[…]\n' + result).slice(-limit) : result;
   }
 
   /** The user's part of the box: everything before the quote or signature. */
@@ -238,7 +244,10 @@
     undo.hidden = true;
     const mainRow = document.createElement('div');
     mainRow.className = 'gmail-reply__row';
-    mainRow.append(primary, polish, reviseToggle, summarize, status, undo);
+    const check = button('Check', 'Check the draft locally for missed questions, dates and promises');
+    check.dataset.action = 'check';
+    undo.dataset.action = 'undo';
+    mainRow.append(primary, polish, reviseToggle, summarize, check, status, undo);
 
     // Revise row
     const reviseRow = document.createElement('div');
@@ -407,7 +416,7 @@
       setBusy(trigger);
       status.textContent = 'Preparing…';
       try {
-        const [{ startRun }, { createSendNotice }, { ENGINE_LABELS }, { EMAIL_LIMITS, createPartialReview }] = await modules();
+        const [{ startRun }, { createSendNotice }, { ENGINE_LABELS }, { EMAIL_LIMITS, createPartialReview, checkEmail }] = await modules();
         if (!canContinue()) { cancelIfChanged(); return; }
         const boxText = plainText(editableRange(editor).range.cloneContents());
         const email = extractThread(now.threadRoot, EMAIL_LIMITS.email);
@@ -476,6 +485,8 @@
           status.textContent = result.truncated
             ? 'The text was cut off. Review it before sending.'
             : 'Done. Review it before sending.';
+          const hints = checkEmail(email, result.draft, payload.notes);
+          if (hints.length) status.textContent += ' ' + hints[0] + (hints.length > 1 ? ' Select Check for more.' : '');
         };
         if (result.truncated) {
           const review = createPartialReview({
@@ -498,6 +509,18 @@
     }
 
     const trusted = handler => event => { if (event.isTrusted) handler(event); };
+    check.addEventListener('click', trusted(async () => {
+      const [,,, { EMAIL_LIMITS, checkEmail }] = await modules();
+      if (job || !enabled || !editor.isConnected) return;
+      const now = contextOf(editor);
+      if (!now || (now.kind === 'reply' && !now.threadRoot)) {
+        status.textContent = 'Open the conversation and check inline.';
+        return;
+      }
+      const body = plainText(editableRange(editor).range.cloneContents());
+      const hints = checkEmail(extractThread(now.threadRoot, EMAIL_LIMITS.email), body);
+      status.textContent = !body.trim() ? 'Type a draft first.' : hints.join(' ') || 'No common issues detected. Review before sending.';
+    }));
     primary.addEventListener('click', trusted(() => run(contextOf(editor)?.kind || 'reply', primary)));
     polish.addEventListener('click', trusted(() => run('polish', polish)));
     summarize.addEventListener('click', trusted(() => run('summary', summarize)));

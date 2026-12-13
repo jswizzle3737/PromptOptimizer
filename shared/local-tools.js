@@ -61,7 +61,7 @@ export function recordUsage(engine, model, started, tokens) {
 const fields = {
   theme:THEMES.map(t=>t.id), modeId:MODES.map(m=>m.id),
   maxHistoryItems:Array.from({length:96},(_,i)=>i+5),
-  recordHistory:'boolean', enableFloatingWidget:'boolean', quickRepairEnabled:'boolean', suggestedRepliesEnabled:'boolean',
+  autoFramework:'boolean', recordHistory:'boolean', enableFloatingWidget:'boolean', quickRepairEnabled:'boolean', suggestedRepliesEnabled:'boolean',
   repliesChatGPT:'boolean', repliesGemini:'boolean', repliesClaude:'boolean', showDiffView:'boolean',
   freellmapiTimeout:[30,45,60,90,120], replyTimeout:[15,30,60,90], replyTone:['Professional','Casual','Direct','Friendly'], replyLength:['Short','Medium','Detailed'],
   variantCount:[1,2,3], optimizationIntensity:['light','balanced','aggressive']
@@ -70,4 +70,12 @@ export function portableSettings(settings) {
   return Object.fromEntries(Object.entries(fields).filter(([key, type]) =>
     Array.isArray(type) ? type.includes(settings[key]) : typeof settings[key] === type
   ).map(([key]) => [key,settings[key]]));
+}
+
+// Only replace a primary gateway model. The approved provider, URL, keys and
+// explicit fallback slots stay untouched.
+export function routeModel(settings, engine, speed) {
+  const id = speed === 'fast' ? settings.fastModel : settings.reasoningModel;
+  if (engine !== 'freellmapi' || settings.routeModels !== true || !safeModel(id, settings)) return settings;
+  return { ...settings, freellmapiModel: id };
 }

@@ -174,3 +174,51 @@ export function createPartialReview({ slot, button, isCurrent, use, retry, resum
     clear
   };
 }
+
+// Advisory checks only. No requests, attachment access or send interception.
+export function checkEmail(incoming, draft, notes = '') {
+  const body = String(draft || '').trim().slice(0, EMAIL_LIMITS.draft);
+  if (!body) return [];
+  const source = String(incoming || '').slice(-EMAIL_LIMITS.email);
+  const hints = [];
+  if (/\[[^\]\n]{1,100}\]|\b(?:TODO|TBD|XXX)\b|PO_[a-f0-9]+_/i.test(body)) hints.push('Fill in missing details.');
+  if (/\b(?:attach(?:ed|ment|ing)|enclosed)\b/i.test(body)) hints.push('Verify the attachment.');
+  if (/\b(?:(?:I|we)(?:['’]ll| will| agree| commit| promise)|guarantee|I accept)\b/i.test(body))
+    hints.push('Confirm the promise or agreement.');
+  const dates = /\b(?:(?:mon|tues|wednes|thurs|fri|satur|sun)day|tomorrow|tonight|today|EOD|(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\s+\d{1,2}|\d{1,4}[/-]\d{1,2}(?:[/-]\d{1,4})?|\d{1,2}(?::\d{2})?\s?[ap]m)\b/gi;
+  const requested = (source + '\n' + notes).toLowerCase().match(dates) || [];
+  const stated = body.toLowerCase().match(dates) || [];
+  const missing = requested.find(d => !stated.includes(d));
+  if (missing) hints.push('Check the requested timing (' + missing + ').');
+  if (stated.some(d => !requested.includes(d))) hints.push('Confirm the new date or time.');
+  const words = s => (s.toLowerCase().match(/[\p{L}\p{N}]{3,}/gu) || [])
+    .filter(w => !/^(the|and|your|you|can|could|would|will|what|when|please|how|are|for|with|this|that|from|have|let|know|does|which|about|there)$/.test(w));
+  const covered = new Set(words(body));
+  for (const line of source.split(/(?<=[.?!])\s+|\n+/).reverse()) {
+    if (!/\?|\bplease (?:send|provide|confirm|include|share)\b/i.test(line)) continue;
+    const topics = words(line);
+    if (topics.some(t => covered.has(t))) continue;
+    hints.push('Check your answer to “' + line.trim().slice(0, 88) + '”');
+    if (hints.length >= 8) break;
+  }
+  return hints;
+}
+
+// Convert an approved correction into generic preferences. Never copy names,
+// signatures, quoted facts or any other free-form text from the correction.
+export function styleFromEdit(before, after) {
+  if (!before?.trim() || !after?.trim() || before.trim() === after.trim()) return [];
+  const traits = [];
+  const ratio = after.trim().length / before.trim().length;
+  if (ratio < .85) traits.push('Prefer shorter, direct replies.');
+  if (ratio > 1.25) traits.push('Add a little supporting context when useful.');
+  const changed = (pattern, yes, no) => {
+    if (pattern.test(before) !== pattern.test(after)) traits.push(pattern.test(after) ? yes : no);
+  };
+  changed(/^(hi|hello|dear|hey)\b/i,'Start with a greeting.','Get straight to the point without a greeting.');
+  changed(/^\s*[-•*]\s+/m,'Group actions in bullets.','Use short paragraphs instead of lists.');
+  changed(/\n\s*\n/,'Separate ideas with a blank line.','Keep related ideas together.');
+  changed(/!/,'Use a warm, enthusiastic tone.','Avoid exclamation marks.');
+  changed(/^(thanks|thank you|regards|best|sincerely)\b/im,'Include a brief sign-off.','Omit the sign-off.');
+  return traits;
+}

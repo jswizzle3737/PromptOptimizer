@@ -104,7 +104,11 @@ document.addEventListener('DOMContentLoaded', async () => {
 
   const resultTabs = createResultTabs({ container: document.getElementById('result-tabs-slot'), output: el.resultText.closest('.pc-output__box') });
   function updateResultTabs() { resultTabs.refresh(state.latest, state.original, state.busy); }
-  const SESSION_KEY = 'promptcraft_popup_session';
+  // Scope work to the conversation without storing a browsing URL in the key.
+  const sessionTab = await activeTab();
+  const namespace = sessionTab?.url || 'tab-' + (sessionTab?.id ?? 'standalone');
+  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(namespace));
+  const SESSION_KEY = 'promptcraft_popup_session.' + Array.from(new Uint8Array(digest), b => b.toString(16).padStart(2, '0')).join('');
   const undoStack = createUndoStack(25);
 
   /* ---------------------------------------------------------------- Toast */
@@ -369,8 +373,9 @@ document.addEventListener('DOMContentLoaded', async () => {
 
   /* ----------------------------------------------------------- Frameworks */
   const frameworks = await getFrameworks();
+  if (settings.autoFramework) frameworks.unshift({id:'auto', name:'Auto', icon:'🧭', tagline:'Choose a framework for this draft'});
   const valid = id => frameworks.some(f => f.id === id);
-  state.framework = valid(settings.preferredFramework)
+  state.framework = settings.autoFramework ? 'auto' : valid(settings.preferredFramework)
     ? settings.preferredFramework
     : (frameworks[0]?.id || 'smart-expand');
 

@@ -23,6 +23,15 @@ Open the toolbar popup or press **Alt+O** on a supported page. Enter a draft, se
 
 <img src="assets/popup-live.png" width="440" alt="Toolbar popup with GC Review selected and a sample NDA request">
 
+### Quick commands and automatic choices
+
+- Type `/improve`, `/shorten` or `/review` followed by a space and your draft in an enabled editor. Press **Ctrl + Space** to open the optimizer. Check the framework, then select **Optimize**.
+- With Replies enabled in a supported chat, type `/reply` or `/continue` alone and press **Ctrl + Space**. The first opens suggestions or consent. The second inserts a local continuation. Neither sends your message.
+- **Settings → Guidelines** lets you start on **Auto** and override its framework by selecting any tab. Optional FreeLLMAPI routing uses your fast model for grammar and suggested replies and your reasoning model for other provider tasks. Leave an ID blank to keep your usual model.
+- In the in-page optimizer, **Include visible excerpt of last answer once** previews up to 4,000 bytes from the latest visible answer. Approve sharing for the rewrite. This option resets after use and the rewrite skips history.
+- The popup separates session drafts by page URL. A local check flags changed requirements, references, scope and quantities. Review the result yourself since the check can miss changes in meaning.
+- Before provider requests, common email addresses, North American phone numbers and US Social Security numbers are replaced with temporary codes. Matching codes in a response are restored locally. Recognized credentials are redacted. This is a best-effort filter. Remove sensitive data yourself, especially from page context, examples and chat excerpts.
+
 ### Quick controls
 
 - **Replies** works independently of **Floating button** on supported sites. Choose **Build next** for a concrete next step, **Senior review** for a targeted test or evidence check, or **New idea** for a different approach. **Continue** inserts a short local follow-up without another provider request. Select **Preview** to read full replies. Use arrow keys to move, Enter to insert or Escape to close. Continue also works before approval and during outages. Settings → Suggested replies lets you choose ChatGPT, Gemini or Claude, set length and tone, add examples and select FreeLLMAPI or OpenRouter. The model comes from the selected provider’s settings. The reply timeout defaults to 30 seconds and can be set to 15, 30, 60 or 90 seconds.
@@ -44,10 +53,12 @@ Choose from 15 designs in **Appearance**. These screenshots use the Ink design a
 
 ## Email replies
 
+Choose Professional, Personal or Technical in **Email replies**. Saving activates that profile in Gmail. Edit a generated draft to see suggested preferences, then add the ones you want to your style and save. The local check flags possible unanswered questions, dates, promises and missing details. Use **Check** in Gmail. No check blocks sending.
+
 Open **Email replies** from the toolbar popup or Settings. Upload up to five UTF-8 text or Markdown samples and save them with your writing instructions. Paste an incoming email, add any points to include, and review and copy the draft. The workspace saves your writing style locally. If you use an AI provider or gateway, you approve sharing the email and the selected style material before it is sent.
 
 - **Summarize** uses the incoming thread alone. **Polish**, **Shorten**, **More formal**, **Friendlier** and **Revise** work on a draft you paste or generate. Compare with the previous version or undo up to ten rewrites.
-- The email workspace keeps the most recent unsaved work in extension session storage, including unsaved style edits. Use **Restore** or **Discard** when reopening it. **Clear email** removes the message, notes and draft. A saved writing style remains available in Gmail.
+- The email workspace keeps separate drafts for each workspace tab in extension session storage, including unsaved style edits. Use **Restore** or **Discard** when reopening it. **Clear email** removes the message, notes and draft. A saved writing style remains available in Gmail.
 - If the model stops early, inspect the partial draft separately. Continue with fresh approval, retry, discard or explicitly accept the partial draft.
 
 For Gmail, open the toolbar popup while Gmail is active and turn on the **Gmail reply star**. Open an email, click Gmail’s **Reply**, then click **✦ Draft reply** beside the reply box. PromptOptimizer reads the visible conversation and uses your saved writing style. It treats text already in the reply box as notes and inserts the draft when it is ready. You review the result and send it through Gmail. When the extension cannot verify a detached reply’s thread, open the original conversation and reply inline.

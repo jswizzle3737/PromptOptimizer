@@ -14,6 +14,7 @@ import { readSavedEmailStyle } from './email-style-bridge.js';
 import { GMAIL_ORIGIN, EMAIL_TASKS, EMAIL_STYLE_KEY, normalizeEmailStyle } from '../shared/email-draft.js';
 import { isEngine } from '../shared/engines.js';
 import { detectSecrets } from '../shared/secrets.js';
+import { validateReplyContext, allowedReplySender } from '../shared/suggested-replies.js';
 import { createSuggestedRepliesWorker } from './suggested-replies.js';
 import {
   addHistoryEntry, removeHistoryEntry, clearHistory, saveSettings, getSettings, getSites, optimizationPatch, setPendingPrompt, SITES_KEY, migrateTheme, isFreeOpenRouterModel
@@ -46,7 +47,7 @@ async function requireStorageIsolation() {
 }
 const suggestedReplies = createSuggestedRepliesWorker({ requireStorageIsolation, getSettings });
 const PUBLIC_SETTINGS = ['theme', 'preferredEngine', 'preferredFramework', 'variantCount',
-  'includePageContext', 'repliesChatGPT', 'repliesGemini', 'repliesClaude', 'suggestedRepliesEnabled', 'enableFloatingWidget', 'quickRepairEnabled', 'modeId', 'preferredTarget', 'optimizationIntensity'];
+  'autoFramework', 'includePageContext', 'repliesChatGPT', 'repliesGemini', 'repliesClaude', 'suggestedRepliesEnabled', 'enableFloatingWidget', 'quickRepairEnabled', 'modeId', 'preferredTarget', 'optimizationIntensity'];
 function publicSettings(value) {
   return Object.fromEntries(PUBLIC_SETTINGS.filter(key => value && Object.hasOwn(value, key) &&
     ['boolean', 'number', 'string'].includes(typeof value[key])).map(key => [key, value[key]]));
@@ -75,7 +76,7 @@ chrome.storage.onChanged.addListener(async (changes, area) => {
   if (changes.promptcraft_settings) {
     const {oldValue = {}, newValue = {}} = changes.promptcraft_settings;
     if (['openrouterApiKey', 'openrouterModel', 'freellmapiApiKey', 'freellmapiModel',
-      'replyProvider', 'replyTimeout', 'replyTone', 'replyLength', 'replyExample', 'repliesChatGPT',
+      'routeModels', 'fastModel', 'replyProvider', 'replyTimeout', 'replyTone', 'replyLength', 'replyExample', 'repliesChatGPT',
       'repliesClaude', 'repliesGemini', 'suggestedRepliesEnabled'].some(key => oldValue[key] !== newValue[key])) suggestedReplies.invalidate();
   }
   const relayed = {};
@@ -331,6 +332,9 @@ async function runFromSender(payload, sender, controller, io = {}) {
  */
 async function runRequest(payload = {}, sender, io = {}) {
   const { action = 'optimize', text, frameworkId, engine, host, context, variantCount, kind, previous, instruction } = payload;
+  const conversation = payload.conversation;
+  if (conversation !== undefined && (action !== 'optimize' || !allowedReplySender(sender, chrome.runtime.id) ||
+      !validateReplyContext([{role:'assistant', text:conversation}]))) throw new Error('Invalid chat excerpt.');
   const gmail = action === 'draft-gmail';
   const email = action === 'draft-email' || gmail;
   if (gmail && (sender?.frameId !== 0 || toOrigin(sender.tab?.url) !== GMAIL_ORIGIN ||
@@ -345,7 +349,7 @@ async function runRequest(payload = {}, sender, io = {}) {
   const scope = !gmail && task === 'reply'
     ? 'This sends the incoming email, your notes and style instructions, and the samples you selected.'
     : GMAIL_SCOPES[task];
-  const emailScope = email && scope + (payload.partial ? ' This also sends the partial draft to finish.' : '');
+  const emailScope = email && scope + (gmail && payload.email?.includes('[…]') ? ' Some conversation text was omitted for length.' : '') + (payload.partial ? ' This also sends the partial draft to finish.' : '');
   /* The host tunes the rewrite for the target model. Prefer the sender tab's
      own URL (content script) — a popup can only claim a host, the active tab
      is what it actually shows. */
@@ -357,8 +361,8 @@ async function runRequest(payload = {}, sender, io = {}) {
     async beforeSend({ engine: destination, model, origin, fallback, systemPrompt, userMessage }) {
       const secrets = [...new Set([...detectSecrets(systemPrompt), ...detectSecrets(userMessage)])];
       const mayIncurCharges = destination === 'openrouter' && !isFreeOpenRouterModel(model);
-      if (!email && !fallback && !secrets.length && !mayIncurCharges) return;
-      const approved = await io.requestApproval?.({ engine: destination, model, origin, fallback, secrets, ...(email && { email: emailScope }), ...(mayIncurCharges && { mayIncurCharges }) });
+      if (!conversation && !email && !fallback && !secrets.length && !mayIncurCharges) return;
+      const approved = await io.requestApproval?.({ engine: destination, model, origin, fallback, secrets, ...(conversation && { conversation:true }), ...(email && { email: emailScope }), ...(mayIncurCharges && { mayIncurCharges }) });
       if (!approved || io.signal?.aborted) throw new CancelledError();
     }
   };
@@ -380,9 +384,10 @@ async function runRequest(payload = {}, sender, io = {}) {
 
   const result = action === 'refine'
     ? await refinePrompt(text, { ...common, kind, previous, instruction })
-    : await optimizePrompt(text, { ...common, context, variantCount });
+    : await optimizePrompt(text, { ...common, context, variantCount, conversation });
 
   if (io.signal?.aborted) throw new CancelledError();
+  if (conversation) return result;
   try {
     await writeUserData(() => addHistoryEntry({
       original: text,
@@ -488,7 +493,13 @@ async function readCanonicalEmailStyle(signal) {
 const USER_WRITES = new Map([
   ['saveEmailStyle', async value => {
     const profile = normalizeEmailStyle(value);
-    await chrome.storage.local.set({ [EMAIL_STYLE_KEY]: profile });
+    const name = ['professional','personal','technical'].includes(value?.name) ? value.name : 'professional';
+    const current = await chrome.storage.local.get([EMAIL_STYLE_KEY, EMAIL_STYLE_KEY + '.active']);
+    const updates = { [EMAIL_STYLE_KEY]: profile, [EMAIL_STYLE_KEY+'.active']:name, [EMAIL_STYLE_KEY+'.'+name]:profile };
+    if (name !== 'professional' && !current[EMAIL_STYLE_KEY+'.active'] && current[EMAIL_STYLE_KEY]) {
+      updates[EMAIL_STYLE_KEY+'.professional'] = normalizeEmailStyle(current[EMAIL_STYLE_KEY]);
+    }
+    await chrome.storage.local.set(updates);
     return profile;
   }],
   ['saveSettings', patch => saveSettings(patch)],
