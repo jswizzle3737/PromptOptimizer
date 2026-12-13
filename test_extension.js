@@ -1096,7 +1096,7 @@ async function runTests() {
         const visibleBefore = !clearBtn.hidden;
         clearBtn.click();
         await new Promise(r => setTimeout(r, 150));
-        const sess = await chrome.storage.session?.get?.('promptcraft_popup_session');
+        const sess = await chrome.storage.session?.get?.(null);
         return {
           visibleBefore,
           visibleAfter: !clearBtn.hidden,
@@ -1104,7 +1104,7 @@ async function runTests() {
           charCount: document.getElementById('char-counter').textContent,
           resultHidden: document.getElementById('result-text').hidden,
           placeholderHidden: document.getElementById('result-placeholder').hidden,
-          sessionCleared: !sess || !sess.promptcraft_popup_session
+          sessionCleared: !sess || !Object.keys(sess).some(key => key.startsWith('promptcraft_popup_session.'))
         };
       })()`
     });

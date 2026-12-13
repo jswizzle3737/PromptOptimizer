@@ -113,7 +113,8 @@ export function visibleReplySnapshot(adapter) {
   let remaining=4000;
   const context=[];
   for(const t of turns.slice(-6).reverse()) {
-    const text=visibleText(t.element,remaining);
+    // Reserve space for the user's goal when a long answer would crowd it out.
+    const text=visibleText(t.element,!context.length && turns.length>1 ? 3200 : remaining);
     if (!context.length && !text) return null;
     if (text) { context.unshift({role:t.role,text}); remaining-=byteLength(text); }
     if (remaining<=0) break;

@@ -345,7 +345,7 @@ async function runRequest(payload = {}, sender, io = {}) {
   const scope = !gmail && task === 'reply'
     ? 'This sends the incoming email, your notes and style instructions, and the samples you selected.'
     : GMAIL_SCOPES[task];
-  const emailScope = email && scope + (payload.partial ? ' This also sends the partial draft to finish.' : '');
+  const emailScope = email && scope + (gmail && payload.email?.includes('[…]') ? ' Some conversation text was omitted for length.' : '') + (payload.partial ? ' This also sends the partial draft to finish.' : '');
   /* The host tunes the rewrite for the target model. Prefer the sender tab's
      own URL (content script) — a popup can only claim a host, the active tab
      is what it actually shows. */

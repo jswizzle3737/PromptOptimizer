@@ -167,7 +167,11 @@ try {
 watchTheme(theme => applyTheme(document.documentElement, theme));
 
 // Browser-session only. Never auto-apply a recovered profile or send its text.
-const recoveryKey = 'promptoptimizer.emailWorkspace.v1';
+const recoveryPrefix = 'promptoptimizer.emailWorkspace.v1';
+const workspaceTab = await chrome.tabs?.getCurrent?.();
+const recoveryKey = recoveryPrefix + '.' + (workspaceTab?.id ?? 'standalone');
+const drafts = byId('workspace-drafts');
+let recoveries = {};
 const recovery = byId('recovery');
 const clearWork = byId('clear-work');
 const hint = byId('recovery-status');
@@ -198,7 +202,7 @@ let stale = false;
 function saveRecovery() {
   if (!tracking || !styleLoaded) return;
   const dirty = styleSnapshot() !== savedStyle;
-  const data = { email:email.value, notes:notes.value, draft:result.value, stale,
+  const data = { time: Date.now(), email:email.value, notes:notes.value, draft:result.value, stale,
     profile:dirty ? JSON.parse(styleSnapshot()) : null };
   const hasWork = data.email || data.notes || data.draft || dirty;
   const storage = chrome.storage.session;
@@ -209,7 +213,17 @@ function saveRecovery() {
   savedWork = null;
 }
 if (styleLoaded) {
-  try { savedWork = (await chrome.storage.session.get(recoveryKey))[recoveryKey]; } catch {}
+  try {
+    recoveries = await chrome.storage.session.get(null);
+    for (const key of Object.keys(recoveries).filter(k => k === recoveryPrefix || k.startsWith(recoveryPrefix + '.'))
+      .sort((a,b) => Number(b === recoveryKey) - Number(a === recoveryKey) || recoveries[b].time - recoveries[a].time)) {
+      const item = recoveries[key];
+      const label = (key === recoveryKey ? 'This tab • ' : '') + (item.time ? new Date(item.time).toLocaleString() : 'Earlier work');
+      drafts.add(new Option(label + ' • ' + (item.email || item.draft || item.notes || 'Style').slice(0, 36), key));
+    }
+    savedWork = recoveries[drafts.value];
+    drafts.onchange = () => { savedWork = recoveries[drafts.value]; };
+  } catch {}
   recovery.hidden = !savedWork;
   tracking = true;
 }
@@ -233,7 +247,7 @@ byId('restore-work').onclick = () => {
 byId('discard-work').onclick = () => {
   savedWork = null;
   recovery.hidden = true;
-  chrome.storage.session.remove(recoveryKey).catch(() => { hint.textContent = 'Could not remove the saved draft.'; });
+  chrome.storage.session.remove(drafts.value).catch(() => { hint.textContent = 'Could not remove the saved draft.'; });
 };
 window.addEventListener('beforeunload', event => {
   if (tracking && styleSnapshot() !== savedStyle) {

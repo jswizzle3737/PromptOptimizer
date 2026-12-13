@@ -445,7 +445,10 @@ test('provider approval covers page context, edited results, custom instructions
         await running;
         assert.equal(port.posted.at(-1).type, approved ? 'done' : 'cancelled');
         assert.equal(outbound.length, sentBefore + Number(approved));
-        if (approved) assert.ok(outbound.at(-1).some(message => message.content.includes(marker)));
+        if (approved) {
+          assert.ok(outbound.at(-1).every(message => !message.content.includes(marker)));
+          assert.ok(outbound.at(-1).some(message => message.content.includes('[REDACTED]')));
+        }
       });
     }
   } finally {

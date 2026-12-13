@@ -129,6 +129,8 @@ export function rankVariants(variants) {
 const INTENT_LIMIT = 40000;
 const INTENT_ITEM_LIMIT = 120;
 const INTENT_PATTERNS = {
+  scope: /\b(?:except|excluding|include only|preserve|keep|avoid|leave unchanged|no more than|no fewer than|by (?:monday|tuesday|wednesday|thursday|friday|saturday|sunday))\b[^\r\n;.!?]{0,72}/giu,
+  references: /\b[A-Z]{2,12}-\d+\b|\b[\w.+%-]{1,64}@[\w.-]{1,190}\.[a-z]{2,24}\b|["“][^"”\n]{2,80}["”]/gu,
   literals: /https?:\/\/[^\s<>"'\x60]+|(?:@file:|@)[\w./:-]+|\{\{[^{}\n]{1,120}\}\}|\x60[^\x60\n]{1,160}\x60|(?:[A-Za-z]:\\|(?:^|[\s(])\/)[\w./\\:-]+|\b[\w.-]+(?:\/[\w.-]+)*\.(?:js|mjs|cjs|ts|tsx|jsx|py|rs|go|java|css|html|json|yaml|yml|md|pdf|sql|toml|txt|docx|csv)\b/giu,
   quantities: /(?<![\p{L}\p{N}_])(?:[+\-−]\s*)?(?:[$€£]\s*)?\d+(?:[.,]\d+)*(?:\s*%|\s*(?:ms|seconds?|minutes?|hours?|days?|weeks?|months?|years?|words?|tokens?|pages?))?(?![\p{L}\p{N}_])/giu,
   formats: /\b(?:JSON|YAML|CSV|XML|Markdown|plain text|PDF|DOCX|HTML)\b/giu,

@@ -121,10 +121,10 @@
     if (!root) return '';
     const messages = [...root.querySelectorAll(messageSelector)].filter(node =>
       isVisible(node) && !node.closest('[aria-hidden="true"],[hidden],[inert]') &&
-      node.closest('[role="dialog"]') === root.closest('[role="dialog"]')).slice(-4);
+      node.closest('[role="dialog"]') === root.closest('[role="dialog"]'));
     let available = limit;
     const excerpts = [];
-    for (const message of messages.reverse()) {
+    for (const message of messages.slice(-8).reverse()) {
       const text = visibleMessageText(message);
       if (!text || available <= 0) continue;
       // Sender name and sent date let the model place "Friday" or "tomorrow".
@@ -133,11 +133,17 @@
       const sender = name && visibleMessageText(name);
       const sent = header?.querySelector('.g3')?.getAttribute('title')?.trim();
       const lines = [sender && 'From: ' + sender, sent && 'Sent: ' + sent].filter(Boolean);
-      const excerpt = [...lines, text].join('\n').slice(0, available);
+      const full = [...lines, text].join('\n');
+      const budget = Math.min(available, !excerpts.length && messages.length > 1 ? Math.floor(limit * .78) : limit);
+      if (budget < 80) break;
+      const split = Math.floor(budget * .65);
+      const excerpt = full.length <= budget ? full :
+        full.slice(0, split).replace(/\S+$/, '') + '\n[…]\n' + full.slice(split + 5 - budget).replace(/^\S+/, '');
       excerpts.unshift(excerpt);
       available -= excerpt.length + 2;
     }
-    return excerpts.join('\n\n');
+    const result = excerpts.join('\n\n');
+    return result && excerpts.length < messages.length ? ('[…]\n' + result).slice(-limit) : result;
   }
 
   /** The user's part of the box: everything before the quote or signature. */

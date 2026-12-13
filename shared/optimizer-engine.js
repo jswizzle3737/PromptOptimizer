@@ -1,3 +1,4 @@
+import { maskSensitive } from './secrets.js';
 import { recordUsage, tokenCount } from './local-tools.js';
 import { getFrameworks, generateOfflineOptimization, analyzePromptSignals } from './frameworks.js';
 import { getOfflineClarifyQuestions, parseQuestions } from './clarify.js';
@@ -681,14 +682,19 @@ async function runEngineOnce(engine, task, timeoutMs, settings, io = {}, modelOv
   if (engine === 'freellmapi' && timeoutMs === REQUEST_TIMEOUT_MS) {
     timeoutMs = settings.freellmapiTimeout * 1000 || REQUEST_TIMEOUT_MS;
   }
+  const body = maskSensitive(task.userMessage);
+  const system = maskSensitive(task.systemPrompt);
+  const masked = body.changed || system.changed;
   const out = await optimizeWithProvider(engine, {
-    systemPrompt: task.systemPrompt,
-    userMessage: task.userMessage,
+    systemPrompt: system.text + (masked ? '\nPreserve PO_…_END placeholders exactly in place. Never infer hidden values.' : ''),
+    userMessage: body.text,
     apiKey: settings[`${engine}ApiKey`],
     model,
     baseUrl: settings[`${engine}BaseUrl`]
-  }, timeoutMs, io);
-  return { text: cleanModelOutput(out.text), truncated: Boolean(out.truncated) };
+  }, timeoutMs, masked ? { ...io, onToken: undefined,
+    beforeSend: details => io.beforeSend?.({ ...details, systemPrompt: task.systemPrompt, userMessage: task.userMessage })
+  } : io);
+  return { text: cleanModelOutput(body.restore(out.text)), truncated: Boolean(out.truncated) };
 }
 
 

@@ -24,3 +24,26 @@ export function detectSecrets(text) {
   const s = String(text ?? '');
   return PATTERNS.filter(([, re]) => re.test(s)).map(([label]) => label);
 }
+
+// The table lives in this request closure only. Never restore credentials:
+// an untrusted model could echo a secret into a different part of a draft.
+export function maskSensitive(value) {
+  const original = String(value ?? '');
+  let text = original.replace(/-----BEGIN (?:[A-Z]+ )*PRIVATE KEY-----[\s\S]*?(?:-----END (?:[A-Z]+ )*PRIVATE KEY-----|$)/g, '[REDACTED]');
+  for (const [, pattern] of PATTERNS) {
+    text = text.replace(new RegExp(pattern.source, pattern.flags + 'g'), '[REDACTED]');
+  }
+  const table = new Map();
+  const ids = new Map();
+  const prefix = 'PO_' + crypto.randomUUID().replaceAll('-', '').slice(0, 12) + '_';
+  text = text.replace(/\b[\w.+%-]{1,64}@[\w.-]{1,190}\.[a-z]{2,24}\b|(?<!\w)(?:\+?1[ .-]?)?(?:\(\d{3}\)[ .-]?|\d{3}[ .-])\d{3}[ .-]\d{4}\b|\b\d{3}-\d{2}-\d{4}\b/gi, match => {
+    if (!ids.has(match)) {
+      const token = prefix + ids.size + '_END';
+      ids.set(match, token);
+      table.set(token, match);
+    }
+    return ids.get(match);
+  });
+  return { text, changed: text !== original, restore: output =>
+    String(output).replace(/PO_[0-9a-f]{12}_\d+_END/g, token => table.get(token) ?? token) };
+}
