@@ -272,6 +272,10 @@ async function testReplyIntegration({ optionsClient, saveSiteSettings, requests,
       if (host === 'chatgpt.com') {
         await click('.pc-sr-local');
         await waitFor("document.querySelector('textarea').value === 'Continue.'", 'local continuation');
+        await evaluate("(() => {const e=document.querySelector('textarea');e.focus();e.value='/continue';e.dispatchEvent(new Event('input',{bubbles:true}));})()");
+        await chat.send('Input.dispatchKeyEvent',{type:'keyDown',key:' ',code:'Space',modifiers:2,windowsVirtualKeyCode:32});
+        await chat.send('Input.dispatchKeyEvent',{type:'keyUp',key:' ',code:'Space',windowsVirtualKeyCode:32});
+        await waitFor("document.querySelector('textarea').value === 'Continue.'", 'local /continue command');
         if (requests.length !== before) throw Error('Local continuation used the provider');
         await evaluate("(() => { const e=document.querySelector('textarea');e.value='';e.dispatchEvent(new Event('input',{bubbles:true})); })()");
       }

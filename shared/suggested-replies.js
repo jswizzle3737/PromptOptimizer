@@ -239,7 +239,7 @@ export function reviewSuggestedReplyContext(replies,turns) {
   const signatures=replies.map(r=>executionSignature(r.text));
   if(signatures.some((x,i)=>x&&signatures.indexOf(x)!==i))issues.add('repeated-execution');
   const reviewFamilies=replies.map(r=>broadReviewFamily(r.text));
-  if(reviewFamilies[0]>=0&&reviewFamilies.every(f=>f===reviewFamilies[0]))issues.add('repeated-review');
+  if(replies.length>1&&reviewFamilies[0]>=0&&reviewFamilies.every(f=>f===reviewFamilies[0]))issues.add('repeated-review');
   const unrelated=r=>{const topics=topicSet(r.text);return topics.size&&[...topics].every(t=>!sourceTopics.has(t));};
   for(const reply of replies){
     if(unsupportedPresupposition(reply.text,allUser,source))issues.add('unsupported-presupposition');
@@ -250,20 +250,33 @@ export function reviewSuggestedReplyContext(replies,turns) {
   }
   // A creative alternative may introduce a new topic; never reject unknown
   // topics merely for lack of overlap. A wholly disjoint batch is not useful.
-  if(sourceTopics.size && replies.every(unrelated))issues.add('unrelated-batch');
+  if(replies.length>1 && sourceTopics.size && replies.every(unrelated))issues.add('unrelated-batch');
   return [...issues];
 }
 
-export function validateSuggestedReplies(raw, turns) {
+export function replyPromptFor(intent) {
+  if (!REPLY_INTENTS.includes(intent)) return REPLY_PROMPT;
+  const lines = REPLY_PROMPT.split('\n').filter(line =>
+    (!line.startsWith('- ') || line.startsWith('- ' + intent + ':')) && !line.startsWith('For example'));
+  lines[0] = lines[0].replace('three possible next messages','one possible next message');
+  lines[lines.length-1] = 'Maximum 24 words and 160 characters. Return only JSON: ' +
+    JSON.stringify({ replies:[{intent,text:'...'}] });
+  return lines.join('\n');
+}
+
+export function validateSuggestedReplies(raw, turns, replace) {
   if (typeof raw !== 'string' || byteLength(raw) > 4096) return null;
   // Some chat models wrap the entire JSON response in a Markdown code block.
   // Accept only one complete wrapper. Prose and partial JSON still fail closed.
   const block = raw.trim().match(/^```(?:json)?[ \t]*\r?\n([\s\S]*?)\r?\n[ \t]*```$/i);
   let replies;
   try { replies = JSON.parse(block ? block[1] : raw).replies; } catch { return null; }
-  if (!Array.isArray(replies) || replies.length !== 3) return null;
+  if (replace !== undefined && !REPLY_INTENTS.includes(replace)) return null;
+  // Accept a legacy full response, but only one specific intent may be refreshed.
+  const expected = replace && replies?.length === 1 ? [replace] : REPLY_INTENTS;
+  if (!Array.isArray(replies) || replies.length !== expected.length) return null;
   const result = [];
-  for (const intent of REPLY_INTENTS) {
+  for (const intent of expected) {
     const match = replies.filter(r => r?.intent === intent);
     if (match.length !== 1 || typeof match[0].text !== 'string') return null;
     const text = match[0].text.trim();
@@ -272,7 +285,8 @@ export function validateSuggestedReplies(raw, turns) {
     result.push({ intent, text });
   }
   const tokens = s => new Set(s.normalize('NFKC').toLowerCase().match(/[\p{L}\p{N}]+/gu) || []);
-  for (let i=0; i<3; i++) for (let j=i+1; j<3; j++) {
+  if (result.some(r => !tokens(r.text).size)) return null;
+  for (let i=0; i<result.length; i++) for (let j=i+1; j<result.length; j++) {
     const a = tokens(result[i].text), b = tokens(result[j].text);
     const overlap = [...a].filter(x => b.has(x)).length;
     if (!a.size || !b.size || overlap / Math.min(a.size,b.size) >= 0.8) return null;

@@ -3100,6 +3100,38 @@
       }
     }, true);
 
+    // Only an explicit chord invokes a command. Ordinary spaces, Enter,
+    // pasted text and untrusted keyboard events never start work.
+    document.addEventListener('keydown', async e => {
+      if (!e.isTrusted || e.isComposing || e.repeat || e.code !== 'Space' || !e.ctrlKey ||
+          e.metaKey || e.altKey || e.shiftKey || !siteAvailable || isModalOpen || isQuickBusy()) return;
+      const target = fieldFrom(getDeepEventTarget(e));
+      if (!target || !isVisibleElement(target) || (adapter && adapter.composer() !== target)) return;
+      const match = getElementValue(target).trim().match(/^\/(improve|shorten|review|reply|continue)(?:\s+([\s\S]+))?$/);
+      if (!match) return;
+      const [,command,body] = match;
+      const chat = ['reply','continue'].includes(command);
+      if (chat ? (!adapter || !repliesEnabled || body) : (!body || !widgetEnabled)) return;
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      if (chat) {
+        if (!replies?.command(e,target,'/'+command)) toast('Wait for the answer, then use Replies in the composer.', 'neutral');
+        return;
+      }
+      currentTargetElement = target;
+      await openModal(body);
+      if (!isModalOpen || rawInput.value !== body) return;
+      const framework = {shorten:'concise',review:'expert-brief'}[command];
+      if (framework) {
+        if (!tabsContainer.querySelector('[data-framework="' + framework + '"]')) {
+          toast('This framework was removed. Choose another tab.', 'neutral');
+          return;
+        }
+        selectFrameworkTab(framework);
+      }
+      setStatus('Review your draft and click Optimize.', 'neutral');
+    }, true);
+
     document.addEventListener('keydown', e => {
       if (e.isComposing || e.key !== 'Enter' || e.shiftKey || e.altKey || e.ctrlKey || e.metaKey) return;
       if (!isQuickBusy() && quickState.mode !== 'idle') {

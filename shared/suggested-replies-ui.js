@@ -164,8 +164,12 @@ export function insertReplyIntoEmptyComposer(adapter, expected, text, readDraft,
 
 // A suggestion is optional: respect editor vetoes rather than forcing a DOM
 // replacement. Never switch targets, emulate Enter, or attempt a second write.
-export function insertEmptyReplyText(target, text, {readDraft, eligible, matches}) {
-  const writable = () => eligible(target) && isEmptyReplyComposer(target, readDraft);
+export function insertEmptyReplyText(target, text, {readDraft, eligible, matches, command}) {
+  const writable = () => eligible(target) && isEmptyReplyComposer(target, el => {
+    const draft = readDraft(el);
+    if (!command) return draft;
+    return ['/reply','/continue'].includes(command) && draft.trim() === command ? '' : 'changed';
+  });
   if (!writable()) return false;
   try {
     target.focus({preventScroll:true});
@@ -526,6 +530,9 @@ export function mountSuggestedReplies({root,readDraft,insert,canUse,notify}, {
     if(moved && e.detail){moved=false;return;}
     if(!e.isTrusted)return;
     if(port){close();return;}
+    beginConsent();
+  });
+  function beginConsent() {
     if(!geometry||!canUse()||document.hidden||!document.hasFocus()||adapter.composer()!==geometry.target){
       problem('Suggested Replies cannot identify the active composer. Refresh the chat and try again.');return;
     }
@@ -567,7 +574,7 @@ export function mountSuggestedReplies({root,readDraft,insert,canUse,notify}, {
       const prior=pending;pending=null;
       if(adapter.streaming()||!sameReplySnapshot(prior,snapshotNow())){state='empty';render();announce('Conversation changed. Retry.');return;}
       if(m.code==='SETTINGS_CHANGED'){close('Provider settings changed. Enable again.');return;}
-      const replies=m.code==='OK'?validateSuggestedReplies(JSON.stringify({replies:m.replies}),prior.context):null;
+      const replies=m.code==='OK'?validateSuggestedReplies(JSON.stringify({replies:m.replies}),prior.context,prior.replace):null;
       if(prior.replace){
         const replacement=replies?.find(r=>r.intent===prior.replace);
         const updated=prior.replies.map(r=>r.intent===prior.replace?replacement:r);
@@ -590,7 +597,7 @@ export function mountSuggestedReplies({root,readDraft,insert,canUse,notify}, {
       render();
     });
     try{p.postMessage({type:'prepare'});}catch{close('Connection unavailable.');}
-  });
+  }
   allow.addEventListener('click',e=>{
     if(!e.isTrusted||consentPanel.hidden||!port||!consentModel)return;
     if(!valid()){close('Conversation changed.');problem('Conversation changed. Enable again.');return;}
@@ -615,6 +622,19 @@ export function mountSuggestedReplies({root,readDraft,insert,canUse,notify}, {
   window.addEventListener('blur',()=>{if(port)close('Window inactive. Enable again.');});
   window.addEventListener('popstate',syncSurface);window.addEventListener('hashchange',syncSurface);
   return {
+    command(event,target,command) {
+      if (!event.isTrusted || !canUse() || geometry?.target !== target || adapter.composer() !== target ||
+          !document.hasFocus() || document.hidden || !consentPanel.hidden || adapter.streaming()) return false;
+      const text = command === '/continue' ? continuationText(snapshotNow()?.context || []) : '';
+      if (!insertEmptyReplyText(target,text,{readDraft,command,
+          eligible:el=>adapter.composer()===el && canUse(), matches:(a,b)=>a.trim()===b})) return false;
+      if (command === '/continue') { notify('Continuation inserted. Review and send manually.'); return true; }
+      place();
+      if (!port) beginConsent();
+      else if (enabled && cache && sameReplySnapshot(cache,snapshotNow())) showPreview();
+      else if (enabled) { lastAttempt=null; consider(); }
+      return true;
+    },
     position(target,anchor,star,controls){
       geometry={target,anchor,star,controls};
       if(port&&!valid()){close('Conversation changed. Enable again.');return;}
