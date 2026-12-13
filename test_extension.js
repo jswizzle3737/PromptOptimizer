@@ -2708,7 +2708,8 @@ async function runTests() {
       if (
         !qsr.replaced ||
         qsr.modalWasOpened ||
-        !/### ROLE/.test(qsr.enhancedValue) ||
+        !/### Role[\s\S]*### Task[\s\S]*### Format/i.test(qsr.enhancedValue) ||
+        !qsr.enhancedValue.includes(qsr.originalDraft) ||
         !qsr.toastShown ||
         qsr.restoredValue !== qsr.originalDraft
       ) {
@@ -2737,7 +2738,7 @@ async function runTests() {
         const shellRect = document.getElementById('composer-shell').getBoundingClientRect();
 
         star.click();
-        const updated = await until(() => (ce.innerText || ce.textContent).includes('ROLE') && (ce.innerText || ce.textContent).includes('draft a launch announcement'));
+        const updated = await until(() => /### Role/i.test(ce.innerText || ce.textContent) && (ce.innerText || ce.textContent).includes('draft a launch announcement'));
         const afterText = ce.innerText || ce.textContent;
         shadow.querySelector('.pc-toast__action')?.click();
         await wait(150);
