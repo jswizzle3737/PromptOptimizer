@@ -1,5 +1,5 @@
 # GC AI — Company & "Easy Prompt" Research Notes
-_Source: gc.ai (fetched 2026-10-13). Raw extracts in this folder._
+_Source: gc.ai (fetched 2026-10-13). Raw page copies are not kept in this public repo; these are summary notes._
 
 ## Company
 - **GC AI** (gc.ai) — "The AI Platform for In-House Legal Teams"

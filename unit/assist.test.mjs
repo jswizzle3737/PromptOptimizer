@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { detectSecrets } from '../shared/secrets.js';
+import { detectSecrets, maskSensitive } from '../shared/secrets.js';
 import { extractVariables, fillTemplate } from '../shared/templates.js';
 import { REFINEMENTS } from '../shared/optimizer-engine.js';
 import { createUndoStack } from '../shared/assist.js';
@@ -24,6 +24,20 @@ test('detectSecrets recognises common credential shapes', () => {
   };
   for (const [label, text] of Object.entries(samples)) {
     assert.deepEqual(detectSecrets(text), [label], label);
+  }
+});
+
+test('every credential the warning names is removed before sending', () => {
+  // The approval notice says a detected credential is replaced and not sent.
+  for (const text of ['freellmapi-' + 'a'.repeat(48), 'sk-ant-api03-abcdefghijklmnopqrstuvwxyz012345',
+    'AKIAIOSFODNN7EXAMPLE', 'ghp_' + 'a'.repeat(36), 'github_pat_' + 'A'.repeat(40), 'glpat-' + 'B'.repeat(20),
+    'AIza' + 'B'.repeat(35), 'xoxb-1234567890-abcdef', 'sk_live_' + 'c'.repeat(24),
+    'eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.dozjgNryP4J3jVmNHl0w5N_XgL0n3I9PlFUP0THsR8U',
+    '-----BEGIN RSA PRIVATE KEY-----\nMIIEabc\n-----END RSA PRIVATE KEY-----', 'password: hunter2hunter2']) {
+    const masked = maskSensitive('fix this: ' + text + ' twice ' + text);
+    assert.ok(detectSecrets(text).length, text);
+    assert.deepEqual(detectSecrets(masked.text), [], text);
+    assert.ok(!masked.restore(masked.text).includes(text), text);
   }
 });
 

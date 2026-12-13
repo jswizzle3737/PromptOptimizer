@@ -1,5 +1,9 @@
 # PromptOptimizer changes
 
+## 1.14.1
+
+- Explain that a detected credential is replaced with [REDACTED] and never sent. The approval button now reads "Send without it".
+
 ## 1.14.0
 
 - Separate popup and email drafts. Mask common sensitive values before provider requests and flag changed scope or references.
@@ -32,6 +36,22 @@
 
 - Add ⚖️ GC Review and update all seven editable frameworks with matching icons.
 - Offer Build next, Senior review and New idea based on the latest visible answer, plus a local Continue action.
+
+## 1.11.2
+
+- Only accept the completion reasons each provider actually uses, so a cut-off rewrite cannot pass as finished.
+- Re-check suggested-reply settings right before sending. Turning replies off, switching provider or changing the key stops the request.
+
+## 1.11.1
+
+- Let optimizers that set their own shape, such as 🎯 Expert Brief and ⚡ Concise, keep it.
+- Cap each history entry at 20,000 characters so large pastes cannot fill storage.
+- Run the framework upgrade in the same save queue as other changes.
+
+## 1.11.0
+
+- Add 🎯 Expert Brief, emoji icons for every optimizer and sharper built-in instructions.
+- Offer Continue, Senior review and New idea suggested replies.
 
 ## Earlier releases
 
