@@ -19,7 +19,7 @@ import {
   addHistoryEntry, removeHistoryEntry, clearHistory, saveSettings, getSettings, getSites, optimizationPatch, setPendingPrompt, SITES_KEY, migrateTheme, isFreeOpenRouterModel
 } from '../shared/storage.js';
 import { saveToLibrary, updateLibraryEntry, deleteLibraryEntry, getLibrary, collectLabels } from '../shared/library.js';
-import { saveFrameworks, upsertFramework, deleteFramework, resetFrameworksToDefault } from '../shared/frameworks.js';
+import { getFrameworks, saveFrameworks, upsertFramework, deleteFramework, resetFrameworksToDefault } from '../shared/frameworks.js';
 
 const MENU_ID = 'promptcraft-optimize-selection';
 const GMAIL_SCOPES = {
@@ -64,7 +64,8 @@ async function readState(keys) {
   const want = new Set(Array.isArray(keys) ? keys : []);
   const state = {};
   if (want.has('settings')) state.settings = publicSettings(await getSettings());
-  if (want.has('frameworks')) state.frameworks = (await chrome.storage.local.get('promptcraft_frameworks')).promptcraft_frameworks;
+  // Migrate here so the in-page widget sees upgraded icons and new defaults too.
+  if (want.has('frameworks')) state.frameworks = await getFrameworks();
   if (want.has('sites')) state.sites = await getSites();
   if (want.has('library')) state.library = await getLibrary();
   return state;
