@@ -17,7 +17,7 @@ PromptOptimizer rewrites rough, ambiguous drafts into structured prompts built f
 
 Features:
 - An Optimize button beside the chat box on ChatGPT, Claude, Google Gemini, Perplexity, DeepSeek, and Mistral. On any other site, turn it on for that site only from the toolbar popup.
-- Five prompt frameworks: Smart Expand, RTF (Role-Task-Format), CREATE, Reasoning (step-by-step with self-checking), and Concise. Edit them, or add your own.
+- Six prompt frameworks: ✨ Smart Expand, 📐 RTF (Role-Task-Format), 🏗️ CREATE, 🧠 Reasoning (step-by-step with self-checking), ⚡ Concise, and 🎯 Expert Brief (one plain paragraph naming focus areas, format and evidence). Edit them, or add your own.
 - Choose where the rewrite happens: your local FreeLLMAPI gateway, built-in offline templates (no network at all), or a cloud provider with your own API key: Google Gemini, OpenAI, Anthropic Claude, or OpenRouter.
 - One click puts the optimized prompt back into the chat box you started from, or copies it.
 - Works on any page without extra permissions: press Alt+O, or right-click selected text or a text field and choose "Optimize with PromptOptimizer". Alt+O can be remapped at chrome://extensions/shortcuts.

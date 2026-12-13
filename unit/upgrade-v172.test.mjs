@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { DEFAULT_FRAMEWORKS, migrateFrameworks } from '../shared/frameworks.js';
+import { DEFAULT_FRAMEWORKS, migrateFrameworks, appendNewDefaults } from '../shared/frameworks.js';
 import { migrateSettings } from '../shared/storage.js';
 
 // Exact shipped definitions from v1.7.2, commit 1842a734e02928ec115344e24f47af5b7c1db329.
@@ -144,9 +144,24 @@ Directives:
 
 test('v1.7.2 unchanged built-ins upgrade to refreshed defaults and migration is idempotent', () => {
   const result = migrateFrameworks(structuredClone(LEGACY_FRAMEWORKS));
-  assert.deepEqual(result.frameworks, DEFAULT_FRAMEWORKS);
+  assert.deepEqual(result.frameworks, DEFAULT_FRAMEWORKS.slice(0, 5));
   assert.equal(result.changed, true);
   assert.equal(migrateFrameworks(result.frameworks).changed, false);
+  const added = appendNewDefaults(result.frameworks);
+  assert.deepEqual(added.frameworks, DEFAULT_FRAMEWORKS, 'Expert Brief is offered to existing installs');
+  assert.deepEqual(appendNewDefaults(added.frameworks, added.offered).changed, false);
+});
+
+test('a new default is offered once: deleting it keeps it deleted', () => {
+  const deleted = DEFAULT_FRAMEWORKS.filter(f => f.id !== 'expert-brief');
+  const { frameworks, changed } = appendNewDefaults(deleted, ['expert-brief']);
+  assert.equal(changed, false);
+  assert.deepEqual(frameworks, deleted);
+});
+
+test('every built-in shows an emoji that matches its instructions', () => {
+  assert.deepEqual(DEFAULT_FRAMEWORKS.map(f => [f.name, f.icon]),
+    [['Smart Expand', '✨'], ['RTF', '📐'], ['CREATE', '🏗️'], ['Reasoning', '🧠'], ['Concise', '⚡'], ['Expert Brief', '🎯']]);
 });
 
 test('v1.7.2 partially edited defaults and custom frameworks survive upgrade', () => {

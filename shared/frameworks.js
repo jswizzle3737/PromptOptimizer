@@ -178,7 +178,7 @@ const V190_DEFAULTS = {
     "template": "### Task\n{{prompt}}\n\n### Deliverable\n- {{deliverable}}. Respect the exact requested format; omit filler."
   }
 };
-const REFRESHED_DEFAULTS = {
+const V1100_DEFAULTS = {
   "smart-expand": {
     "tagline": "A clear goal, essential constraints and a checkable result.",
     "systemPrompt": "Put the goal first. Keep only the context, constraints and success criteria needed to complete it. Leave a clear, simple request short. Return only the rewritten prompt.",
@@ -206,7 +206,61 @@ const REFRESHED_DEFAULTS = {
   }
 };
 
-export const DEFAULT_FRAMEWORKS = LEGACY_DEFAULT_FRAMEWORKS.map(fw => ({ ...fw, ...REFRESHED_DEFAULTS[fw.id] }));
+// 1.11.0: sharper instructions, emoji icons that match each framework, and the
+// new Expert Brief framework. Only untouched shipped fields are replaced.
+const REFRESHED_DEFAULTS = {
+  "smart-expand": {
+    "icon": "\u2728",
+    "tagline": "Expand a rough ask into a goal-first brief with constraints, edge cases and a checkable result.",
+    "systemPrompt": "Rewrite the draft as a goal-first task brief. Lead with the outcome the user wants. Keep every stated fact, constraint and required wording. Add only the context, edge cases and success criteria a strong expert would need to get it right the first time. Mark unknown specifics as [bracketed placeholders]; never invent them. End with a checkable definition of done. Keep a clear, simple request short. Return only the rewritten prompt.",
+    "template": "### Goal\n{{prompt}}\n\n### Requirements\n- Keep every stated constraint; handle material edge cases.\n- Verify the result against the goal before answering."
+  },
+  "rtf": {
+    "icon": "\uD83D\uDCD0",
+    "tagline": "Role, Task, Format: who answers, what to do, and how to return it.",
+    "systemPrompt": "Rewrite the draft in exactly three labelled sections: Role, Task, Format. Role: keep any role the user gave; otherwise choose the most relevant expert perspective, without invented credentials. Task: one precise instruction carrying every stated input, constraint and boundary. Format: the exact deliverable shape (structure, length, tone, file or code type), stated once. Add no other sections. Return only the rewritten prompt.",
+    "template": "### Role\nAct as a {{persona}} unless another role is specified.\n\n### Task\n{{prompt}}\n\n### Format\n- Return the requested deliverable directly, in the requested format."
+  },
+  "create": {
+    "icon": "\uD83C\uDFD7\uFE0F",
+    "tagline": "Context, Role, Instructions, Audience, Tone, Expected output: only the parts that matter.",
+    "systemPrompt": "Rewrite the draft using CREATE: Context, Role, Explicit instructions, Audience, Tone, Expected output. Put background before instructions. Write instructions as numbered, unambiguous steps, including any do-not limits. Include role, audience and tone only when supplied or essential to quality; never invent personal facts. Omit empty sections. End with the expected output. Return only the rewritten prompt.",
+    "template": "### Context and task\n{{prompt}}\n\n### Instructions\n1. Use only the relevant context; preserve facts and required wording.\n2. Write for {{audience}} in the stated tone.\n\n### Expected output\n- The requested deliverable in the stated format."
+  },
+  "chain-of-thought": {
+    "icon": "\uD83E\uDDE0",
+    "tagline": "Weigh evidence and alternatives, then verify the conclusion.",
+    "systemPrompt": "Rewrite the draft as an evidence-based reasoning task. State the question or decision and the criteria that settle it. Ask the model to name key assumptions, compare the main options against the criteria, test the leading answer against edge cases and counter-evidence, then give a concise conclusion with its confidence and what would change it. Request the decisive reasons, never private chain-of-thought. Return only the rewritten prompt.",
+    "template": "### Question\n{{prompt}}\n\n### Reasoning\n1. State key assumptions and decision criteria.\n2. Compare the main options.\n3. Verify the leading answer against edge cases.\n\n### Answer\n- Conclusion first, then the decisive reasons and confidence."
+  },
+  "concise": {
+    "icon": "\u26A1",
+    "tagline": "The shortest instruction that keeps every requirement.",
+    "systemPrompt": "Rewrite the draft as the shortest complete instruction, ideally one direct imperative sentence. Keep every constraint, number, name, required wording and output format. Cut filler, politeness, repetition, role labels and boilerplate. Never add requirements. Return only the rewritten prompt.",
+    "template": "{{prompt}}"
+  }
+};
+
+// Expert Brief reverse-engineers the output pattern of GC AI's Easy Prompt:
+// one plain paragraph that names the exact subject, the expert's focus areas,
+// the output format and a request for quoted evidence, framed neutrally.
+// Unlike the examples it is modelled on, it never invents facts: unknowns
+// become [bracketed placeholders] and the model is told to ask for them.
+const EXPERT_BRIEF = {
+  id: 'expert-brief',
+  name: 'Expert Brief',
+  icon: '\uD83C\uDFAF',
+  isDefault: true,
+  tagline: 'Plain ask in, expert brief out: one tight paragraph with focus areas, format and evidence.',
+  systemPrompt: "Rewrite the draft the way a senior expert briefs a capable new colleague: one plain-language paragraph of two to four imperative sentences, with no headings or lists. 1) Open with the action verb and name the exact subject (for example 'the attached supplier contract', not 'this'); spell out acronyms and replace vague pronouns. 2) Name the perspective or side when it matters. 3) Add the two to four specific focus areas a domain expert would check first. 4) State the output format (table, numbered list, short email, plain-English summary) and who will read it. 5) Ask for exact quotes or sources supporting each finding. Keep it neutral: never imply the conclusion. Keep every fact and constraint. Put unknown specifics (jurisdiction, size, dates, parties) in [brackets] instead of inventing them, and tell the model to ask for missing information that would change the answer. Return only the rewritten prompt.",
+  template: "Act as a {{persona}}.\n\n{{prompt}}\n\nUse the context given and focus first on what an expert would check. Return the requested format in plain language. Cite the source for each finding; ask for missing facts that would change the answer."
+};
+
+/** Default frameworks added after first install. Each is offered once, so a deleted one stays deleted. */
+const ADDED_DEFAULTS = [EXPERT_BRIEF];
+const OFFERED_KEY = 'promptcraft_frameworks_offered';
+
+export const DEFAULT_FRAMEWORKS = [...LEGACY_DEFAULT_FRAMEWORKS.map(fw => ({ ...fw, ...REFRESHED_DEFAULTS[fw.id] })), ...ADDED_DEFAULTS];
 
 /**
  * Emoji that shipped as `icon` values before v1.1.0, mapped to icon-set names.
@@ -242,8 +296,9 @@ export function migrateFrameworks(stored) {
       const next = REFRESHED_DEFAULTS[fw.id];
       if (legacy && next) {
         const patch = {};
-        for (const field of ['tagline', 'systemPrompt', 'template']) {
-          if ((fw[field] === legacy[field] || fw[field] === V190_DEFAULTS[fw.id]?.[field]) && fw[field] !== next[field]) patch[field] = next[field];
+        const prior = [legacy, V190_DEFAULTS[fw.id], V1100_DEFAULTS[fw.id]];
+        for (const field of ['icon', 'tagline', 'systemPrompt', 'template']) {
+          if (prior.some(p => p?.[field] !== undefined && fw[field] === p[field]) && fw[field] !== next[field]) patch[field] = next[field];
         }
         if (Object.keys(patch).length) { fw = { ...fw, ...patch }; changed = true; }
       }
@@ -265,19 +320,34 @@ export function migrateFrameworks(stored) {
  * Loads the user's customized frameworks from chrome.storage.local.
  * Falls back to DEFAULT_FRAMEWORKS if none saved.
  */
+/**
+ * Append default frameworks added after install, each exactly once.
+ * `offered` lists ids already offered; a user who deletes one keeps it deleted.
+ * Returns { frameworks, offered, changed }.
+ */
+export function appendNewDefaults(frameworks, offered = []) {
+  const seen = new Set(Array.isArray(offered) ? offered : []);
+  const missing = ADDED_DEFAULTS.filter(d => !seen.has(d.id) && !frameworks.some(f => f?.id === d.id));
+  const nextOffered = [...new Set([...seen, ...ADDED_DEFAULTS.map(d => d.id)])];
+  return { frameworks: missing.length ? [...frameworks, ...missing] : frameworks, offered: nextOffered, changed: nextOffered.length !== seen.size || missing.length > 0 };
+}
+
 export async function getFrameworks() {
-  const result = await chrome.storage.local.get('promptcraft_frameworks');
+  const result = await chrome.storage.local.get(['promptcraft_frameworks', OFFERED_KEY]);
   const stored = result.promptcraft_frameworks;
 
   if (Array.isArray(stored) && stored.length > 0) {
-    const { frameworks, changed } = migrateFrameworks(stored);
+    const migrated = migrateFrameworks(stored);
+    const added = appendNewDefaults(migrated.frameworks, result[OFFERED_KEY]);
     // Persist the migration once so the fix is not recomputed on every read.
-    if (changed) await chrome.storage.local.set({ promptcraft_frameworks: frameworks });
-    return frameworks;
+    if (migrated.changed || added.changed) {
+      await chrome.storage.local.set({ promptcraft_frameworks: added.frameworks, [OFFERED_KEY]: added.offered });
+    }
+    return added.frameworks;
   }
 
   // Initialize defaults in storage
-  await chrome.storage.local.set({ promptcraft_frameworks: DEFAULT_FRAMEWORKS });
+  await chrome.storage.local.set({ promptcraft_frameworks: DEFAULT_FRAMEWORKS, [OFFERED_KEY]: ADDED_DEFAULTS.map(d => d.id) });
   return DEFAULT_FRAMEWORKS;
 }
 
@@ -318,7 +388,7 @@ export async function deleteFramework(id) {
  * Resets all frameworks to the default list.
  */
 export async function resetFrameworksToDefault() {
-  await chrome.storage.local.set({ promptcraft_frameworks: DEFAULT_FRAMEWORKS });
+  await chrome.storage.local.set({ promptcraft_frameworks: DEFAULT_FRAMEWORKS, [OFFERED_KEY]: ADDED_DEFAULTS.map(d => d.id) });
   return DEFAULT_FRAMEWORKS;
 }
 

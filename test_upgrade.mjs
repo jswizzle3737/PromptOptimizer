@@ -143,10 +143,11 @@ try{
   },{settings});
   assert.equal(after.id,id,'Stable unpacked extension identity');
   assert.equal(after.version,newVersion);assert.ok(after.settingsMatch,'Settings and synthetic credential survived');
-  assert.equal(after.frameworks.length,6);
+  assert.equal(after.frameworks.length,7);
   assert.deepEqual(after.frameworks.slice(1,5),after.defaults.slice(1,5),'Untouched built-ins refreshed');
   assert.deepEqual(after.frameworks[0],{...after.defaults[0],template:old.customized[0].template});
   assert.deepEqual(after.frameworks[5],old.customized[5],'Custom framework survived');
+  assert.deepEqual(after.frameworks[6],after.defaults[5],'New default offered once to an existing install');
   assert.deepEqual(after.frameworks,after.second,'Idempotent framework migration');
   assert.deepEqual(after.frameworks,after.persisted,'Migrated frameworks persisted');
   assert.deepEqual(after.history,history);assert.deepEqual(after.library,library);

@@ -382,7 +382,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     if (focus) target.focus();
     scheduleSessionSave();
     if (!state.busy && state.latest && state.resultFramework && state.framework !== state.resultFramework) {
-      setStatus(`Switched to ${target.textContent.trim()} — click Optimize to rewrite`, 'neutral');
+      setStatus(`Switched to ${target.lastElementChild.textContent.trim()} — click Optimize to rewrite`, 'neutral');
     }
   }
 

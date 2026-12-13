@@ -70,11 +70,12 @@
   });
 
   const FALLBACK_FRAMEWORKS = [
-    { id: 'smart-expand', name: 'Smart Expand', icon: 'wand' },
-    { id: 'rtf', name: 'RTF', icon: 'ruler' },
-    { id: 'create', name: 'CREATE', icon: 'layers' },
-    { id: 'chain-of-thought', name: 'Reasoning', icon: 'brain' },
-    { id: 'concise', name: 'Concise', icon: 'minimize' }
+    { id: 'smart-expand', name: 'Smart Expand', icon: '\u2728' },
+    { id: 'rtf', name: 'RTF', icon: '\uD83D\uDCD0' },
+    { id: 'create', name: 'CREATE', icon: '\uD83C\uDFD7\uFE0F' },
+    { id: 'chain-of-thought', name: 'Reasoning', icon: '\uD83E\uDDE0' },
+    { id: 'concise', name: 'Concise', icon: '\u26A1' },
+    { id: 'expert-brief', name: 'Expert Brief', icon: '\uD83C\uDFAF' }
   ];
 
   /* Surface-specific layout only — all color comes from tokens. */
@@ -1061,7 +1062,7 @@
       activeFramework = id;
       if (focus) target.focus();
       if (!busy && latest && lastFramework && activeFramework !== lastFramework) {
-        setStatus(`Switched to ${target.textContent.trim()} — click Optimize to rewrite`, 'neutral');
+        setStatus(`Switched to ${target.lastElementChild.textContent.trim()} — click Optimize to rewrite`, 'neutral');
       }
     }
 
