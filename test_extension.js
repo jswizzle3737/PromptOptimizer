@@ -1125,7 +1125,11 @@ async function runTests() {
       expression: `(async () => {
         return {
           sections: document.querySelectorAll('.pc-section').length,
-          navItems: document.querySelectorAll('.pc-nav__item').length,
+          navItems: document.querySelectorAll('.pc-nav__item[href^="#"]').length,
+          allLinked: Array.from(document.querySelectorAll('.pc-section')).every(section =>
+            document.querySelector('.pc-nav__item[href="#' + section.id + '"]')),
+          designs: document.querySelectorAll('#theme-gallery button').length,
+          activeDesigns: document.querySelectorAll('#theme-gallery [aria-pressed="true"]').length,
           themePicker: Boolean(document.querySelector('#theme-picker-slot .pc-select')),
           engineSelect: Boolean(document.querySelector('#preferred-engine-slot .pc-select')),
           frameworkCards: document.querySelectorAll('.pc-framework').length,
@@ -1142,16 +1146,41 @@ async function runTests() {
       throw new Error(`Options emitted uncaught errors: ${JSON.stringify(optionsHardErrors)}`);
     }
     if (
-      shellCheck.result.value.sections !== 7 ||
-      shellCheck.result.value.navItems !== 7 ||
+      shellCheck.result.value.sections !== 11 ||
+      shellCheck.result.value.navItems !== 11 ||
+      !shellCheck.result.value.allLinked ||
+      shellCheck.result.value.designs !== 15 ||
+      shellCheck.result.value.activeDesigns !== 1 ||
       !shellCheck.result.value.themePicker ||
       !shellCheck.result.value.localGatewaySection ||
       !shellCheck.result.value.openrouterFilter ||
       !shellCheck.result.value.fallbackRows ||
       !shellCheck.result.value.historyNav
     ) {
-      throw new Error('Options console did not render all expected v5 sections/controls: ' + JSON.stringify(shellCheck.result.value));
+      throw new Error('Options console did not render all expected sections/controls: ' + JSON.stringify(shellCheck.result.value));
     }
+
+    const navigation = await optionsClient.send('Runtime.evaluate', {
+      returnByValue: true,
+      expression: `(() => {
+        const $ = id => document.getElementById(id);
+        const input = $('find-setting');
+        input.focus();
+        input.value = 'intensity';
+        input.dispatchEvent(new Event('input'));
+        input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+        const opened = document.querySelector('#advanced-controls details').open;
+        document.querySelector('#advanced-controls details').open = false;
+        const replies = $('suggestedRepliesEnabled');
+        replies.click();
+        const dirty = !$('discard-edits').hidden;
+        replies.click();
+        return opened && dirty && $('discard-edits').hidden &&
+          $('recordHistory').checked && [1,2,3].includes(Number($('variantCount').value)) &&
+          $('includePageContext').type === 'checkbox';
+      })()`
+    });
+    if (!navigation.result.value) throw new Error('Settings navigation or dirty tracking failed');
 
     // Test dirty tracking, preset bindings, clamping, privacy toggle, and Ctrl+S saving
     const saveFlowRes = await optionsClient.send('Runtime.evaluate', {

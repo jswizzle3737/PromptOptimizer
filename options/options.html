@@ -25,15 +25,19 @@
       </span>
     </div>
 
+    <div class="settings-search" role="search">
+      <span data-icon="search"></span>
+      <input id="find-setting" class="pc-input" type="search" autocomplete="off" aria-label="Search settings" placeholder="Search settings" aria-controls="setting-results">
+      <kbd>/</kbd>
+      <div id="setting-results" hidden></div>
+    </div>
     <div class="pc-appbar__actions">
-      <a class="pc-btn pc-btn--secondary pc-btn--md" href="email-reply.html">
-        <span data-icon="send" data-icon-size="14"></span><span>Email replies</span>
-      </a>
-      <span class="pc-appbar__status" id="save-status">
+      <span class="pc-appbar__status" id="save-status" role="status">
         <span class="pc-status-dot pc-status-dot--success" id="save-status-dot"></span>
         <span id="save-status-text">Saved locally</span>
       </span>
-      <button type="button" id="save-btn" class="pc-btn pc-btn--primary pc-btn--md">
+      <button type="button" class="pc-btn pc-btn--ghost pc-btn--md" id="discard-edits" hidden>Discard</button>
+      <button title="Save changes (Ctrl or Command + S)" type="button" id="save-btn" class="pc-btn pc-btn--primary pc-btn--md">
         <span data-icon="save" data-icon-size="14"></span>
         <span>Save changes</span>
       </button>
@@ -45,64 +49,79 @@
     <!-- ── Sidebar ──────────────────────────────────────────────── -->
     <aside class="pc-sidebar">
       <nav class="pc-nav" aria-label="Settings sections">
-        <span class="pc-label pc-nav__heading">Settings</span>
-        <a href="#sec-appearance" class="pc-nav__item is-active">
-          <span data-icon="palette"></span><span>Appearance</span>
-        </a>
-        <a href="#sec-engine" class="pc-nav__item">
-          <span data-icon="cpu"></span><span>Engine</span>
-        </a>
-        <a href="#sec-keys" class="pc-nav__item">
-          <span data-icon="key"></span><span>API keys</span>
-        </a>
-        <a href="#sec-guidelines" class="pc-nav__item">
-          <span data-icon="sliders"></span><span>Guidelines</span>
-        </a>
-        <a href="#sec-frameworks" class="pc-nav__item">
-          <span data-icon="layers"></span><span>Frameworks</span>
-        </a>
-        <a href="#sec-library" class="pc-nav__item">
-          <span data-icon="bookmark"></span><span>Library</span>
-        </a>
-        <a href="#sec-history" class="pc-nav__item" id="history-nav-link">
-          <span data-icon="clock"></span><span>History</span>
-        </a>
+        <span class="pc-label pc-nav__heading">Workspace</span>
+        <a href="#sec-overview" class="pc-nav__item"><span data-icon="grid"></span>Quick controls</a>
+        <a href="#sec-appearance" class="pc-nav__item"><span data-icon="palette"></span>Appearance</a>
+        <a href="#sec-engine" class="pc-nav__item"><span data-icon="cpu"></span>Engine & defaults</a>
+        <a href="#sec-keys" class="pc-nav__item"><span data-icon="key"></span>API keys & models</a>
+        <span class="pc-label pc-nav__heading">Writing</span>
+        <a href="#sec-guidelines" class="pc-nav__item"><span data-icon="sliders"></span>Guidelines</a>
+        <a href="#sec-replies" class="pc-nav__item"><span data-icon="send"></span>Suggested replies</a>
+        <a href="email-reply.html" class="pc-nav__item pc-nav__external" target="_blank" rel="noopener"><span data-icon="edit"></span>Email replies<span data-icon="external" data-icon-size="13"></span></a>
+        <a href="#sec-frameworks" class="pc-nav__item"><span data-icon="layers"></span>Frameworks</a>
+        <a href="#sec-library" class="pc-nav__item"><span data-icon="bookmark"></span>Library</a>
+        <span class="pc-label pc-nav__heading">Your data</span>
+        <a href="#sec-sites" class="pc-nav__item"><span data-icon="shield"></span>Site access</a>
+        <a href="#sec-backup" class="pc-nav__item"><span data-icon="branch"></span>Usage & backup</a>
+        <a href="#sec-history" class="pc-nav__item" id="history-nav-link"><span data-icon="clock"></span>History</a>
       </nav>
-
-      <div class="pc-callout pc-callout--accent pc-sidebar__note">
-        <span class="pc-callout__icon" data-icon="shield" data-icon-size="15"></span>
-        <span>
-          <span class="pc-callout__title">Private by default</span>
-          Keys, frameworks, saved prompts, and history stay in local extension storage. Nothing is transmitted to us.
-        </span>
-      </div>
     </aside>
 
     <!-- ── Content ──────────────────────────────────────────────── -->
     <main class="pc-content">
 
+      <section class="pc-section" id="sec-overview">
+        <header class="pc-section__head">
+          <h2>Quick controls</h2>
+          <p>Choose what appears in your chats. Save changes to apply them across tabs.</p>
+        </header>
+        <div class="pc-card controls-card">
+          <label class="pc-switch control-row">
+            <input type="checkbox" role="switch" id="enable-floating-widget">
+            <span class="pc-switch__track"><span class="pc-switch__thumb"></span></span>
+            <span><strong>Floating button</strong><small>Show the optimizer beside supported chat inputs.</small></span>
+          </label>
+          <label class="pc-switch control-row">
+            <input type="checkbox" role="switch" id="suggestedRepliesEnabled">
+            <span class="pc-switch__track"><span class="pc-switch__thumb"></span></span>
+            <span><strong>Suggested replies</strong><small>Show reply suggestions on the sites you choose.</small></span>
+          </label>
+          <label class="pc-switch control-row">
+            <input type="checkbox" role="switch" id="quick-repair-enabled">
+            <span class="pc-switch__track"><span class="pc-switch__thumb"></span></span>
+            <span><strong>Quick repair</strong><small>Fix typos before enhancing. Alt-click the star to repair only.</small></span>
+          </label>
+          <p id="widget-note" role="status" hidden>The floating button is off. Replies and quick repair are paused in chats.</p>
+        </div>
+        <div class="jump-row">
+          <a href="#sec-keys"><span data-icon="key"></span><span>API keys &amp; models<small id="provider-summary"></small></span><span data-icon="arrowRight"></span></a>
+          <a href="#sec-replies"><span data-icon="send"></span><span>Reply preferences<small id="replies-summary"></small></span><span data-icon="arrowRight"></span></a>
+        </div>
+      </section>
+
       <!-- Appearance -->
       <section class="pc-section" id="sec-appearance">
         <header class="pc-section__head">
           <h2>Appearance</h2>
-          <p>Applies instantly across the popup, this console, and the in-page optimizer.</p>
+          <p>Choose a design for Settings, the popup and in-page tools. Changes apply immediately.</p>
         </header>
 
         <div class="pc-card">
           <div class="pc-field pc-field--row">
             <div class="pc-field__text">
               <label class="pc-field__label" id="theme-label">Interface design</label>
-              <span class="pc-field__hint">Fifteen designs, each with its own palette, type and corners. All meet WCAG AA contrast. Applies immediately — no save needed.</span>
+              <span class="pc-field__hint">15 designs · 8 dark and 7 light</span>
             </div>
             <div class="pc-theme-slot" id="theme-picker-slot"></div>
           </div>
+          <div id="theme-gallery" role="group" aria-label="Design previews"></div>
         </div>
       </section>
 
       <!-- Engine -->
       <section class="pc-section" id="sec-engine">
         <header class="pc-section__head">
-          <h2>Engine</h2>
+          <h2>Engine &amp; defaults</h2>
           <p>Defaults used when the popup or in-page optimizer opens.</p>
         </header>
 
@@ -111,7 +130,7 @@
             <div class="pc-field">
               <label class="pc-field__label" id="engine-label">Default engine</label>
               <div id="preferred-engine-slot"></div>
-              <span class="pc-field__hint">Offline needs no key. Configure FreeLLMAPI below for local access. Cloud engines use the keys you add below.</span>
+              <span class="pc-field__hint">Offline works without a key. <a href="#sec-keys">Manage API keys</a></span>
             </div>
 
             <div class="pc-field">
@@ -121,6 +140,20 @@
             </div>
           </div>
 
+          <div id="advanced-controls"></div>
+          <div class="pc-grid-2">
+            <label class="pc-field" for="variantCount">Rewrites per optimization
+              <select class="pc-input" id="variantCount">
+                <option value="1">1 rewrite</option><option value="2">2 rewrites</option><option value="3">3 rewrites</option>
+              </select>
+              <span class="pc-field__hint">More alternatives may increase cost and wait time.</span>
+            </label>
+          <label class="pc-switch control-row">
+            <input type="checkbox" role="switch" id="includePageContext">
+            <span class="pc-switch__track"><span class="pc-switch__thumb"></span></span>
+            <span><strong>Include page context</strong><small>Send page title, URL and selected text with prompts when available.</small></span>
+          </label>
+          </div>
           <hr class="pc-divider">
 
           <div class="pc-field">
@@ -190,12 +223,51 @@
       <!-- API keys -->
       <section class="pc-section" id="sec-keys">
         <header class="pc-section__head">
-          <h2>API keys</h2>
+          <h2>API keys &amp; models</h2>
           <p>FreeLLMAPI runs at 127.0.0.1:31415 and may forward requests to another provider.</p>
-          <p>Bring your own key or connect a local gateway. Credentials stay in local extension storage and go only to the chosen endpoint.</p>
+          <p>Keys stay on this device and go only to the selected provider.</p>
         </header>
 
         <div class="pc-card">
+          <div class="pc-keyrow">
+            <div class="pc-keyrow__head">
+              <span class="pc-keyrow__title">
+                <span data-icon="branch" data-icon-size="14"></span> FreeLLMAPI Gateway
+              </span>
+            </div>
+            <div class="pc-grid-2">
+              <div class="pc-field">
+                <label class="pc-field__label" for="freellmapi-base-url">Base URL</label>
+                <input readonly type="url" id="freellmapi-base-url" class="pc-input pc-input--mono" placeholder="http://127.0.0.1:31415/v1" autocomplete="off">
+              </div>
+              <div class="pc-field">
+                <label class="pc-field__label" for="freellmapi-api-key">API key</label>
+                <div class="pc-input-group">
+                  <input type="password" id="freellmapi-api-key" class="pc-input pc-input--mono" placeholder="Bearer key" autocomplete="off">
+                  <button type="button" class="pc-btn pc-btn--secondary pc-btn--sm" data-api="freellmapi">Test</button>
+                </div>
+              </div>
+            </div>
+            <div class="pc-grid-2">
+              <div class="pc-field">
+                <div class="pc-field__row">
+                  <label class="pc-field__label" id="freellmapi-preset-label">Model preset</label>
+                  <button type="button" id="fetch-freellmapi-models-btn" class="pc-linkbtn">
+                    <span data-icon="refresh" data-icon-size="12"></span> Fetch models
+                  </button>
+                </div>
+                <div id="freellmapi-model-slot"></div>
+              </div>
+              <div class="pc-field">
+                <label class="pc-field__label" for="freellmapi-model">Model ID</label>
+                <input type="text" id="freellmapi-model" class="pc-input pc-input--mono" placeholder="auto">
+              </div>
+            </div>
+            <span class="pc-field__hint">Choose a model served by FreeLLMAPI. Your server may forward requests to other providers.</span>
+          </div>
+
+          <hr class="pc-divider">
+
           <div class="pc-keyrow">
             <div class="pc-keyrow__head">
               <span class="pc-keyrow__title">
@@ -234,45 +306,6 @@
                 <input type="text" id="openrouter-model" class="pc-input pc-input--mono" placeholder="openrouter/free">
               </div>
             </div>
-          </div>
-
-          <hr class="pc-divider">
-
-          <div class="pc-keyrow">
-            <div class="pc-keyrow__head">
-              <span class="pc-keyrow__title">
-                <span data-icon="branch" data-icon-size="14"></span> FreeLLMAPI Gateway
-              </span>
-            </div>
-            <div class="pc-grid-2">
-              <div class="pc-field">
-                <label class="pc-field__label" for="freellmapi-base-url">Base URL</label>
-                <input readonly type="url" id="freellmapi-base-url" class="pc-input pc-input--mono" placeholder="http://127.0.0.1:31415/v1" autocomplete="off">
-              </div>
-              <div class="pc-field">
-                <label class="pc-field__label" for="freellmapi-api-key">API key</label>
-                <div class="pc-input-group">
-                  <input type="password" id="freellmapi-api-key" class="pc-input pc-input--mono" placeholder="Bearer key" autocomplete="off">
-                  <button type="button" class="pc-btn pc-btn--secondary pc-btn--sm" data-api="freellmapi">Test</button>
-                </div>
-              </div>
-            </div>
-            <div class="pc-grid-2">
-              <div class="pc-field">
-                <div class="pc-field__row">
-                  <label class="pc-field__label" id="freellmapi-preset-label">Model preset</label>
-                  <button type="button" id="fetch-freellmapi-models-btn" class="pc-linkbtn">
-                    <span data-icon="refresh" data-icon-size="12"></span> Fetch models
-                  </button>
-                </div>
-                <div id="freellmapi-model-slot"></div>
-              </div>
-              <div class="pc-field">
-                <label class="pc-field__label" for="freellmapi-model">Model ID</label>
-                <input type="text" id="freellmapi-model" class="pc-input pc-input--mono" placeholder="auto">
-              </div>
-            </div>
-            <span class="pc-field__hint">Choose a model served by FreeLLMAPI. Your server may forward requests to other providers.</span>
           </div>
 
           <hr class="pc-divider">
@@ -371,12 +404,25 @@
       <section class="pc-section" id="sec-guidelines">
         <header class="pc-section__head">
           <h2>Guidelines</h2>
-          <p>Rules injected into every optimization, plus local behavior preferences.</p>
+          <p>Set the rules for rewriting your prompts.</p>
         </header>
+        <div class="pc-card">
+          <div class="pc-field">
+            <label class="pc-field__label" for="custom-system-prompt">Custom instructions</label>
+            <textarea id="custom-system-prompt" class="pc-textarea" rows="4"
+              placeholder="e.g. Always request TypeScript with strict typing. Require step-by-step test coverage. Enforce JSON schemas for data queries."></textarea>
+            <span class="pc-field__hint">Applied to provider rewrites. Keep secrets out of your instructions.</span>
+          </div>
+        </div>
+      </section>
 
+      <section class="pc-section" id="sec-replies">
+        <header class="pc-section__head">
+          <h2>Suggested replies</h2>
+          <p>Choose where to show replies and how they should sound.</p>
+        </header>
         <div class="pc-card" id="reply-preferences">
-          <h3>Suggested Replies</h3>
-          <p class="pc-field__hint">Use the popup switch to hide Replies everywhere. Each conversation requires approval before sharing visible excerpts. Charges may apply.</p>
+          <p class="pc-field__hint"><a href="#sec-overview">Turn replies on or off</a> in Quick controls. Each conversation requires approval before sharing visible excerpts. Charges may apply.</p>
           <div class="pc-grid-2">
             <label class="pc-field">Provider
               <select class="pc-input" id="replyProvider"><option value="freellmapi">FreeLLMAPI</option><option value="openrouter">OpenRouter</option></select>
@@ -399,52 +445,6 @@
             <textarea id="replyExample" class="pc-textarea" maxlength="600" rows="3" placeholder="Paste a few examples of how you reply. Omit private details."></textarea>
             <span class="pc-field__hint">Up to 600 characters. Included in each approved reply request. Clear and save to remove.</span>
           </label>
-        </div>
-
-        <div class="pc-card">
-          <h3>Usage on this device</h3>
-          <p id="usage-summary" class="pc-field__hint"></p>
-          <h3>Back up preferences</h3>
-          <p class="pc-field__hint">Includes appearance, reply preferences, widget switches, intensity, mode, history limit and variants. Excludes keys, provider destinations, examples, prompts, history and permissions.</p>
-          <div class="reply-sites">
-            <button type="button" id="backup-settings" class="pc-btn pc-btn--secondary pc-btn--sm">Export preferences</button>
-            <button type="button" id="restore-settings" class="pc-btn pc-btn--secondary pc-btn--sm">Restore preferences</button>
-            <input hidden type="file" id="preferences-file" accept=".json,application/json">
-          </div>
-        </div>
-
-        <div class="pc-card">
-          <div class="pc-field">
-            <label class="pc-field__label" for="custom-system-prompt">Global engineering rules</label>
-            <textarea id="custom-system-prompt" class="pc-textarea" rows="4"
-              placeholder="e.g. Always request TypeScript with strict typing. Require step-by-step test coverage. Enforce JSON schemas for data queries."></textarea>
-            <span class="pc-field__hint">Appended to the optimizer's system prompt on every run.</span>
-          </div>
-
-          <hr class="pc-divider">
-
-          <div class="pc-grid-2">
-            <div class="pc-field">
-              <label class="pc-field__label" for="max-history">History entries kept</label>
-              <input type="number" id="max-history" class="pc-input" value="20" min="5" max="100">
-              <span class="pc-field__hint">Clamped between 5 and 100 entries; older entries are dropped automatically.</span>
-            </div>
-
-            <div class="pc-field">
-              <span class="pc-field__label">In-page trigger</span>
-              <label class="pc-switch">
-                <input type="checkbox" id="enable-floating-widget">
-                <span class="pc-switch__track"><span class="pc-switch__thumb"></span></span>
-                <span class="pc-switch__label">Show the floating star button beside chat inputs</span>
-              </label>
-              <label class="pc-switch">
-                <input type="checkbox" id="quick-repair-enabled">
-                <span class="pc-switch__track"><span class="pc-switch__thumb"></span></span>
-                <span class="pc-switch__label">Fix typos and dictation slips before enhancing</span>
-              </label>
-              <span class="pc-field__hint">Step 1 cleans typos first, then Step 2 enhances the prompt. Alt+click the star button to fix typos only.</span>
-            </div>
-          </div>
         </div>
       </section>
 
@@ -517,12 +517,54 @@
         </div>
       </section>
 
+      <section class="pc-section" id="sec-sites">
+        <header class="pc-section__head">
+          <h2>Site access</h2>
+          <p>The optimizer is available on supported chat sites. Use the popup to enable it on another site.</p>
+        </header>
+        <div class="pc-card">
+          <h3>Sites you added</h3>
+          <div id="extra-sites"></div>
+        </div>
+      </section>
+
+      <section class="pc-section" id="sec-backup">
+        <header class="pc-section__head">
+          <h2>Usage &amp; backup</h2>
+          <p>View activity and transfer preferences between devices.</p>
+        </header>
+        <div class="pc-card">
+          <h3>Usage on this device</h3>
+          <p id="usage-summary" class="pc-field__hint"></p>
+          <h3>Back up preferences</h3>
+          <p class="pc-field__hint">Includes appearance, replies, widget switches, intensity, mode, history preferences and variants. Excludes keys, provider destinations, examples, prompts, history and permissions.</p>
+          <div class="reply-sites">
+            <button type="button" id="backup-settings" class="pc-btn pc-btn--secondary pc-btn--sm">Export preferences</button>
+            <button type="button" id="restore-settings" class="pc-btn pc-btn--secondary pc-btn--sm">Restore preferences</button>
+            <input hidden type="file" id="preferences-file" accept=".json,application/json">
+          </div>
+        </div>
+      </section>
+
       <!-- History -->
       <section class="pc-section" id="sec-history">
         <header class="pc-section__head">
           <h2>History</h2>
           <p>Recent optimizations stored locally on this device.</p>
         </header>
+        <div class="pc-card pc-grid-2">
+          <label class="pc-switch control-row">
+            <input type="checkbox" role="switch" id="recordHistory">
+            <span class="pc-switch__track"><span class="pc-switch__thumb"></span></span>
+            <span><strong>Save new history</strong><small>Switch off to pause recording. Existing entries stay on this device.</small></span>
+          </label>
+            <div class="pc-field">
+              <label class="pc-field__label" for="max-history">History entries kept</label>
+              <input type="number" id="max-history" class="pc-input" value="20" min="5" max="100">
+              <span class="pc-field__hint">Clamped between 5 and 100 entries; older entries are dropped automatically.</span>
+            </div>
+
+        </div>
 
         <div class="pc-card">
           <div class="pc-card__header">

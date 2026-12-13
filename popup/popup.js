@@ -302,12 +302,18 @@ document.addEventListener('DOMContentLoaded', async () => {
     label: 'Rewrite variants',
     onChange: async v => {
       state.variantCount = parseInt(v, 10) || 1;
-      await writeUserData('saveSettings', { variantCount: state.variantCount });
+      try {
+        await writeUserData('saveSettings', { variantCount: state.variantCount });
+      } catch (error) {
+        state.variantCount = (await getSettings()).variantCount;
+        variantSelect.setValue(String(state.variantCount), { silent: true });
+        toast(error.message, 'danger');
+      }
     }
   });
   el.variantSlot.appendChild(variantSelect.element);
   const advancedSlot = document.createElement('div');
-  el.variantSlot.parentElement.before(advancedSlot);
+  el.variantSlot.parentElement.nextElementSibling.after(advancedSlot);
   let preferredTarget = settings.preferredTarget;
   const advanced = createAdvancedControls({
     container: advancedSlot, value: settings, draft: el.rawPrompt,
@@ -325,6 +331,11 @@ document.addEventListener('DOMContentLoaded', async () => {
     const next = changes.promptcraft_settings.newValue;
     for (const [key,control] of Object.entries(switches)) control.checked=next[key]!==false;
     const old = changes.promptcraft_settings.oldValue || {};
+    if (next.variantCount !== old.variantCount) {
+      state.variantCount = next.variantCount || 1;
+      variantSelect.setValue(String(state.variantCount), { silent: true });
+    }
+    if (next.includePageContext !== old.includePageContext) el.contextToggle.checked = next.includePageContext === true;
     if (next.freellmapiApiKey!==old.freellmapiApiKey || next.freellmapiModel!==old.freellmapiModel) refreshLocal();
     advanced.update(next);
     preferredTarget = next.preferredTarget;
@@ -1144,7 +1155,10 @@ document.addEventListener('DOMContentLoaded', async () => {
   /* Page context: opt-in, remembered. */
   el.contextToggle.checked = Boolean(settings.includePageContext);
   el.contextToggle.addEventListener('change', () =>
-    writeUserData('saveSettings', { includePageContext: el.contextToggle.checked }));
+    writeUserData('saveSettings', { includePageContext: el.contextToggle.checked }).catch(async error => {
+      el.contextToggle.checked = (await getSettings()).includePageContext;
+      toast(error.message, 'danger');
+    }));
 
   el.rawPrompt.addEventListener('keydown', e => {
     if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
@@ -1242,7 +1256,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     }
 
     el.setupCard.hidden = false;
-    el.setupText.textContent = 'Enter your FreeLLMAPI key or choose another provider.';
+    el.setupText.textContent = "Use FreeLLMAPI locally or choose a cloud provider.";
   }
 
   el.setupSaveBtn.addEventListener('click', async () => {

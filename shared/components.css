@@ -1432,3 +1432,22 @@ button.pc-labelchip:focus-visible {
   justify-content: space-between;
   gap: var(--space-2);
 }
+
+/* Legible input edges in every palette, including inside the shadow root. */
+.pc-input::placeholder, .pc-textarea::placeholder { color: var(--text-tertiary); opacity: 1; }
+.pc-input:not(:focus):not(:disabled),
+.pc-textarea:not(:focus):not(:disabled),
+.pc-select__trigger:not([aria-expanded="true"]):not(:focus-visible):not(:disabled),
+.pc-switch__track, .pc-checkbox__box { border-color: var(--border-control); }
+.pc-switch__track { background: var(--bg-sunken); }
+.pc-switch__thumb { background: var(--text-secondary); }
+.pc-switch:has(input:focus-visible) { outline: 2px solid var(--border-focus); outline-offset: 3px; }
+.pc-switch input:focus-visible + .pc-switch__track { outline: none; }
+.pc-lockup { --lockup-size: 17px; height: 36px; }
+@media (forced-colors: active) {
+  .pc-switch__track { forced-color-adjust: none; border-color: ButtonText; background: Canvas; }
+  .pc-switch__thumb { background: ButtonText; }
+  .pc-switch input:checked + .pc-switch__track { background: Highlight; border-color: ButtonText; }
+  .pc-switch input:checked + .pc-switch__track .pc-switch__thumb { background: HighlightText; }
+  .pc-switch:has(input:focus-visible) { outline-color: Highlight; }
+}

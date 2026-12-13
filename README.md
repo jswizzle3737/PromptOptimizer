@@ -149,7 +149,7 @@ For Gmail, open the toolbar popup while Gmail is active and turn on the **Gmail 
 
 ## 🎨 15 Accessible Design Themes
 
-Every theme is handcrafted with custom tokens, tailored typography, and **100% WCAG AA contrast compliance**:
+Each theme has its own preview and palette. The automated contrast checks cover 450 color pairs across 15 themes. Body text, labels and hints target at least 7:1 on the four base surfaces.
 
 <div align="center">
 
@@ -190,12 +190,20 @@ Start FreeLLMAPI at `http://127.0.0.1:31415` on the computer running Chrome. In 
 
 The popup shows local connectivity and models when FreeLLMAPI is selected. Choose a model from the dropdown if the server does not support `auto`. Offline templates work without a key.
 
+### Find a setting
+
+- Press **/** in Settings to search. Use the arrow keys and **Enter** to jump to a control. **Escape** closes search.
+- **Quick controls** mirrors the popup switches. In Settings, use **Save changes** or **Ctrl/Command + S** to apply edits. **Discard** reloads saved preferences. Appearance changes apply immediately.
+- **Engine & defaults** includes mode, intensity, target model, number of rewrites, page context and fallbacks. Page context can send the page title, address and selection to the provider. Leave it off for sensitive pages.
+- **Site access** lists extra sites enabled in the popup. Remove access here to disable the optimizer on an added site.
+- Turn off **History → Save new history** and save to pause local history. Existing entries stay until removed. This setting does not affect the current popup session, saved prompts or provider retention.
+
 ### Quick controls
 
-- **Replies** shows the chat control on supported sites when **Floating button** is on. Settings → Guidelines lets you choose ChatGPT, Gemini or Claude, set length and tone, add examples and select FreeLLMAPI or OpenRouter. The model comes from the selected provider’s settings.
+- **Replies** shows the chat control on supported sites when **Floating button** is on. Settings → Suggested replies lets you choose ChatGPT, Gemini or Claude, set length and tone, add examples and select FreeLLMAPI or OpenRouter. The model comes from the selected provider’s settings.
 - Click **Replies** in a chat and review the disclosure. After approval, visible excerpts and your optional writing example go to the selected provider. Suggestions never send themselves. Drag the button, press Escape to collapse, or use ↻ beside a suggestion to replace only that choice. A 15-second cooldown limits repeated requests.
 - **Quick repair** controls the automatic first step of the floating optimizer. **Fix grammar** in the popup checks a draft separately. Save prompts with a **Favorite** label to find them in Favorites.
-- Usage statistics and JSON preference backups are in Settings under Guidelines. Backups exclude credentials, provider destinations, samples and chat text. Export prompts and frameworks separately.
+- Usage statistics and JSON preference backups are in Settings under Usage & backup. Backups exclude credentials, provider destinations, samples and chat text. Export prompts and frameworks separately.
 
 ---
 
