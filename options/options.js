@@ -101,7 +101,7 @@ document.addEventListener('DOMContentLoaded', async () => {
 
   const settings = await getSettings();
   const extraControls = Object.fromEntries(Array.from(document.querySelectorAll(
-    '#reply-preferences input, #reply-preferences select, #reply-preferences textarea, #variantCount, #includePageContext, #suggestedRepliesEnabled, #recordHistory'
+    '#reply-preferences input, #reply-preferences select, #reply-preferences textarea, #freellmapiTimeout, #variantCount, #includePageContext, #suggestedRepliesEnabled, #recordHistory'
   ), c => [c.id, c]));
   for (const [name,c] of Object.entries(extraControls)) {
     if (c.type==='checkbox') c.checked=settings[name];
@@ -180,7 +180,7 @@ document.addEventListener('DOMContentLoaded', async () => {
 
   function getFormState() {
     return Object.fromEntries(Object.entries(getSettingControls()).map(([key, control]) => {
-      if (key === 'variantCount' || key === 'replyTimeout') return [key, Number(control.value)];
+      if (['variantCount','replyTimeout','freellmapiTimeout'].includes(key)) return [key, Number(control.value)];
       if (control.getValue) return [key, control.getValue()];
       if (control.type === 'checkbox') return [key, control.checked];
       return [key, control.value.trim()];

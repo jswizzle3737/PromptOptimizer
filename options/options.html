@@ -263,6 +263,14 @@
                 <input type="text" id="freellmapi-model" class="pc-input pc-input--mono" placeholder="auto">
               </div>
             </div>
+            <label class="pc-field">Prompt and email timeout
+              <select class="pc-input" id="freellmapiTimeout">
+                <option value="30">30 seconds</option><option value="45">45 seconds</option>
+                <option value="60">60 seconds</option><option value="90">90 seconds</option>
+                <option value="120">2 minutes</option>
+              </select>
+              <span class="pc-field__hint">Time to wait for FreeLLMAPI. Each streamed update restarts the timer. Suggested replies have a separate timeout.</span>
+            </label>
             <span class="pc-field__hint">Choose a model served by FreeLLMAPI. Your server may forward requests to other providers.</span>
           </div>
 

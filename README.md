@@ -15,7 +15,7 @@ Rewrite a draft in your browser, compare alternatives and insert the one you wan
 
 Start FreeLLMAPI at `http://127.0.0.1:31415` on the computer running Chrome. In Settings → API keys, paste your local key, fetch models, select a supported model, then test and save. The extension uses the OpenAI-compatible `/v1/models` and `/v1/chat/completions` endpoints. The server may forward requests upstream.
 
-The popup shows local connectivity and models when FreeLLMAPI is selected. Choose a model from the dropdown if the server does not support `auto`. Offline templates work without a key.
+The popup shows local connectivity and models when FreeLLMAPI is selected. Choose a model from the dropdown if the server does not support `auto`. Offline templates work without a key. In **API keys & models**, the FreeLLMAPI prompt and email timeout ranges from 30 seconds to 2 minutes. The default is 45 seconds.
 
 ## Quick tour
 

@@ -1905,6 +1905,10 @@ async function runTests() {
             });
             return respondJson('```json\n' + JSON.stringify({replies:expectedReplies}) + '\n```');
           }
+          if (userMsg.includes('<draft>') && userMsg.includes('Thursday works for me. Could you send the agenda?') &&
+              userMsg.includes('Make it noticeably shorter')) {
+            return respondJson('Thursday works. Agenda please?');
+          }
           if (userMsg.includes('<brief>') || userMsg.includes('<draft>')) {
             emailRequests++;
             const compose = userMsg.includes('<brief>');
@@ -3821,6 +3825,40 @@ async function runTests() {
         throw new Error('Email drafting did not produce an editable, copyable reply: ' + JSON.stringify(emailDraft));
       }
       console.log('✓ Email replies uploaded and restored a writing profile, shared only the selected sample, and generated an editable draft');
+      const runEmailAction = async selector => {
+        const point = await evaluateReply(`(async () => {
+          document.querySelector(${JSON.stringify(selector)}).click();
+          for (let i = 0; i < 60; i++) {
+            const approve = document.querySelector('#reply-approval .pc-secret-notice:not([hidden]) [data-act="send"]');
+            if (approve) {
+              approve.scrollIntoView({block:'center'});
+              const r=approve.getBoundingClientRect();
+              return {x:r.x+r.width/2,y:r.y+r.height/2};
+            }
+            await new Promise(r=>setTimeout(r,50));
+          }
+        })()`);
+        if (!point) throw Error('Approval missing for '+selector);
+        for (const type of ['mousePressed','mouseReleased']) {
+          await replyClient.send('Input.dispatchMouseEvent',{...point,type,button:'left',clickCount:1});
+        }
+        await evaluateReply(`(async () => {
+          for(let i=0;i<60 && document.querySelector('#reply-result').readOnly;i++) await new Promise(r=>setTimeout(r,50));
+        })()`);
+      };
+      await runEmailAction('#summarize-email');
+      if (!await evaluateReply(`document.querySelector('#thread-summary').textContent.includes('Meet Thursday') &&
+        document.querySelector('#reply-result').value.includes('Thursday works for me.')`)) throw Error('Summary replaced the standalone draft.');
+      await runEmailAction('[data-edit=shorter]');
+      if (!await evaluateReply(`(() => {
+        const draft=document.querySelector('#reply-result');
+        if (draft.value !== 'Thursday works. Agenda please?') return false;
+        document.querySelector('#compare-draft').click();
+        if (!document.querySelector('#before-text').textContent.includes('Thursday works for me.')) return false;
+        document.querySelector('#undo-draft').click();
+        return draft.value.includes('Thursday works for me.');
+      })()`)) throw Error('Shorten, compare or undo failed.');
+      console.log('✓ Standalone summary, shortening, comparison and undo');
       const staleGuard = await evaluateReply(`(() => {
         const field = document.getElementById('incoming-email');
         field.value = 'A different message';

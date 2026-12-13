@@ -678,6 +678,9 @@ function resolveEngineModel(engine, settings, modelOverride = '') {
  */
 async function runEngineOnce(engine, task, timeoutMs, settings, io = {}, modelOverride = '') {
   const model = resolveEngineModel(engine, settings, modelOverride);
+  if (engine === 'freellmapi' && timeoutMs === REQUEST_TIMEOUT_MS) {
+    timeoutMs = settings.freellmapiTimeout * 1000 || REQUEST_TIMEOUT_MS;
+  }
   const out = await optimizeWithProvider(engine, {
     systemPrompt: task.systemPrompt,
     userMessage: task.userMessage,
