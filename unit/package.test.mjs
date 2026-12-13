@@ -59,7 +59,7 @@ test('CI preserves validated artifact identity without a publication path', () =
   const testJob = ci.slice(0, ci.indexOf('\n  chrome-minimum:'));
   const ordered = ['Package the extension', 'Validate manifest and zip', 'Verify installed unpacked-extension upgrade', 'Record validated package identity', 'Upload validated ZIP'].map(name => testJob.indexOf('- name: ' + name));
   assert.ok(ordered.every((index, i) => index >= 0 && (i === 0 || index > ordered[i - 1])));
-  assert.match(testJob, /actions\/upload-artifact@v4/);
+  assert.match(testJob, /actions\/upload-artifact@[a-f0-9]{40} # v7\./);
   assert.match(testJob, /sha256sum "dist\/\$zip_name"/);
   assert.match(testJob, /validated-promptoptimizer-\$GITHUB_RUN_ID-\$GITHUB_RUN_ATTEMPT/);
   assert.match(testJob, /zip_sha256:.*steps\.package_identity\.outputs\.zip_sha256/);
