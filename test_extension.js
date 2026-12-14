@@ -408,7 +408,7 @@ async function verifyProjectMemory(extensionId) {
 }
 
 
-async function testReplyIntegration({ optionsClient, saveSiteSettings, requests, expected }) {
+async function testReplyIntegration({ optionsClient, saveSiteSettings, requests, expected, memoryRequests }) {
   await saveSiteSettings({
     preferredEngine: 'freellmapi', freellmapiApiKey: 'fixture-only', freellmapiModel: 'reply-fixture',
     replyProvider: 'freellmapi', replyExample: '', enableFloatingWidget: false, suggestedRepliesEnabled: true,
@@ -523,6 +523,73 @@ async function testReplyIntegration({ optionsClient, saveSiteSettings, requests,
       await waitFor(shadow + "?.querySelector('.pc-suggested-replies')?.hidden && " + shadow + "?.querySelector('.pc-sr-items')?.childElementCount===0", 'disable and clear');
       await saveSiteSettings({suggestedRepliesEnabled:true});
       await waitFor(shadow + "?.querySelector('.pc-suggested-replies:not([hidden]) > [aria-pressed=false]') != null", 'restore without approval');
+      // Exercise the actual trusted capture -> private approval -> reply -> insert
+      // round trip. Keep these requests separate from the normal reply counter.
+      await optionsClient.send('Runtime.evaluate',{awaitPromise:true,expression:`(async()=>{
+        await chrome.storage.session.remove('promptcraft_suggested_replies_next_at');
+        const [tab]=await chrome.tabs.query({active:true,lastFocusedWindow:true});
+        return chrome.tabs.sendMessage(tab.id,{type:'OPEN_OPTIMIZER_MODAL',payload:{text:''}});
+      })()`});
+      await waitFor(shadow+"?.querySelector('#pc-memory-chat')?.getBoundingClientRect().width","visible chat capture");
+      await sleep(300);
+      await click('#pc-memory-chat');
+      let target;
+      for(let i=0;i<60&&!target;i++){
+        const tabs=await (await cdpFetch('/json/list')).json();
+        target=tabs.find(t=>t.url.includes('/options/memory.html#'));
+        if (!target) await sleep(100);
+      }
+      if (!target) throw Error(host+' did not open the private review page');
+      const review=await createCdpClient(target.webSocketDebuggerUrl);
+      try {
+        const read=async expression=>{
+          const r=await review.send('Runtime.evaluate',{expression,awaitPromise:true,returnByValue:true});
+          if(r.exceptionDetails) throw Error(host+' memory '+r.exceptionDetails.exception?.description);
+          return r.result.value;
+        };
+        const until=async (expr,label)=>{
+          for(let i=0;i<60;i++) {
+            if(await read(expr))return;
+            await sleep(100);
+          }
+          throw Error(host+' memory '+label+' '+await read("document.querySelector('#notice')?.textContent+' '+document.querySelector('#feedback')?.textContent"));
+        };
+        const realClick=async id=>{
+          await read("document.getElementById('"+id+"').scrollIntoView({block:'center'})");
+          await sleep(120);
+          const point=await read("(()=>{const r=document.getElementById('"+id+"').getBoundingClientRect();return {x:r.x+r.width/2,y:r.y+r.height/2}})()");
+          for (const type of ['mousePressed','mouseReleased']) await review.send('Input.dispatchMouseEvent',{type,...point,button:'left',clickCount:1});
+        };
+        await until("document.querySelector('#capture')?.textContent.includes('Synthetic release answer.')",'capture');
+        if(await read("document.querySelector('#capture').textContent.includes('PRIVATE')")) throw Error('Captured hidden content');
+        await read("window.prompt=()=>'Project '+location.hash; document.querySelector('#create').click()");
+        await until("document.getElementById('project').value",'create');
+        await read(`(()=>{
+          const el=id=>document.getElementById(id);
+          el('add').click(); el('name').value='Checklist rule'; el('kind').value='Requirement';
+          el('body').value='Verify the offline build.'; el('private').checked=false;
+          el('edit').requestSubmit();
+        })()`);
+        await until("document.querySelector('#results input:not(:disabled)')!==null",'save');
+        await read("document.querySelector('#results input').click();document.querySelector('#replies').click()");
+        await until("document.querySelector('#approve').open",'consent');
+        if (!await read("document.querySelector('#outgoing').textContent.includes('Verify the offline build.')")) throw Error('Missing memory preview');
+        const count=memoryRequests.length;
+        await realClick('send');
+        await until("!document.querySelector('#response').hidden",'suggestions');
+        const received=memoryRequests[count];
+        if (memoryRequests.length!==count+1 || !received?.authorized || received.context?.length!==1 ||
+            received.context[0].text!=='Verify the offline build.' || JSON.stringify(received.turns)!==JSON.stringify(request.turns))
+          throw Error(host+' incorrect private reply request');
+        await read("window.confirm=()=>true");
+        await realClick('insert');
+        await waitFor("(()=>{const e=document.querySelector('textarea,[contenteditable]');return (e.value??e.innerText).trim()==='Prepare the release checklist.'})()",'memory insertion');
+        if(await evaluate('window.enters!==0')) throw Error(host+' memory auto-submitted a message');
+        console.log('✓ '+host+' memory capture, selected context, explicit consent and insertion');
+      } finally {
+        review.close();
+        await cdpFetch('/json/close/'+target.id).catch(()=>{});
+      }
       console.log('✓ ' + host + ' Replies through extension port and local HTTP, including approval, insertion and toggle');
     } finally {
       chat.close();
@@ -2073,7 +2140,7 @@ async function runTests() {
     console.log('\n[6/6] Testing Content Script & In-Page Floating Widget on Mock Chat Interface...');
     const http = require('http');
     const pendingMockTimers = new Set();
-    const replyRequests = [];
+    const replyRequests = [], memoryRequests=[];
     const expectedReplies = [
       {intent:'advance',text:'Prepare the release checklist.'},
       {intent:'verify',text:'Which checks remain unverified?'},
@@ -2133,7 +2200,8 @@ async function runTests() {
             res.writeHead(400); res.end(); return;
           }
           if (sys.startsWith('Write three possible next messages')) {
-            replyRequests.push({
+            const context=JSON.parse(userMsg).projectReferences;
+            (context?memoryRequests:replyRequests).push({context,
               authorized: req.headers.authorization === 'Bearer fixture-only' && JSON.parse(body).model === 'reply-fixture',
               turns: JSON.parse(userMsg).conversation
             });
@@ -4450,7 +4518,7 @@ async function runTests() {
       console.log('✓ Popped-out Gmail reply requires approval and follows light/dark themes');
       console.log('✓ Dark pop-out subject edits cancel stale approval and preserve protected text');
       gmail.close();
-      await testReplyIntegration({optionsClient, saveSiteSettings, requests:replyRequests, expected:expectedReplies});
+      await testReplyIntegration({optionsClient, saveSiteSettings, requests:replyRequests, expected:expectedReplies, memoryRequests});
       optionsClient.close();
       otherClient.close();
     } finally {

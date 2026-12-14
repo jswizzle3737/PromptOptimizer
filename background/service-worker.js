@@ -565,7 +565,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       switch (message.type) {
         case 'OPEN_MEMORY': {
           if (sender.id!==chrome.runtime.id || sender.frameId!==0 || sender.tab?.incognito ||
-              !(isOwnPage(sender) || (sender.tab?.url===sender.url && toOrigin(sender.url)))) throw Error('Unavailable on this page.');
+              !(isOwnPage(sender) || allowedReplySender(sender,chrome.runtime.id) || (sender.tab?.url===sender.url && toOrigin(sender.url)))) throw Error('Unavailable on this page.');
           await launch(message.input,sender);
           sendResponse({success:true});
           break;

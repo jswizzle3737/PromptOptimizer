@@ -79,7 +79,7 @@ export async function checkChat(chat) {
   if (!chat || !Number.isInteger(chat.tab) || !chat.document || !chat.ticket) return false;
   try {
     const tab=await chrome.tabs.get(chat.tab);
-    if (tab.incognito || tab.url!==chat.url || !allowedReplySender({frameId:0,tab,url:chat.url,id:chrome.runtime.id},chrome.runtime.id)) return false;
+    if (tab.incognito || (tab.url && tab.url!==chat.url) || !allowedReplySender({frameId:0,tab,url:chat.url,id:chrome.runtime.id},chrome.runtime.id)) return false;
     return (await chrome.tabs.sendMessage(tab.id,{type:'CHECK_CHAT',ticket:chat.ticket},{documentId:chat.document}))===true;
   } catch {return false;}
 }

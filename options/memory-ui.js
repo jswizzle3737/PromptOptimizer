@@ -516,7 +516,7 @@ $('insert').onclick=guard(async()=>{
   if (project) await selectedRecords(project,[...picks.keys()]);
   if (version!==operation) return;
   const tab=await chrome.tabs.get(chat.tab);
-  if (tab.url!==chat.url) throw Error('The destination changed. Copy the result manually.');
+  if (tab.url && tab.url!==chat.url) throw Error('The destination changed. Copy the result manually.');
   await chrome.tabs.update(tab.id,{active:true});
   if (version!==operation) return;
   const ok=await chrome.tabs.sendMessage(tab.id,{type:'INSERT_MEMORY',ticket:chat.ticket,text:$('output').value,reply:resultIsReply},{documentId:chat.document});
