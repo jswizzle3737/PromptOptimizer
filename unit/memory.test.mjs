@@ -124,3 +124,40 @@ test('Drive result must be bound to the picker window, origin and one-time nonce
   for (const spoof of [{origin:'https://example.org.invalid'},{source:{}},{data:{...event.data,nonce:'wrong'}}]) assert.equal(driveResult({...event,...spoof},connection),null);
   assert.throws(()=>driveResult({...event,data:{...event.data,text:'a'.repeat(100001)}},connection));
 });
+
+// Separately authored synthetic holdout, frozen after development on a different corpus.
+test('concept ranking resists incidental keyword matches without cross-project leakage',async()=>{
+  const cases=[
+    ['Release checklist','Validate distribution before publishing the version.','verify shipment rollout'],
+    ['Privacy controls','Restrict confidential information to authorized recipients.','secure sensitive permissions'],
+    ['Writing voice','Use brief, concise instructions in professional correspondence.','short email style'],
+    ['API reliability','Resolve gateway timeouts and network errors.','fix server latency failures'],
+    ['Court research','Find legal authorities and cite precedents.','statute case citations'],
+    ['Project plan','Define workspace goals and procedure steps.','context objectives workflow'],
+    ['Meeting recap','Summarize staff discussion and capture decisions.','team call minutes'],
+    ['Document retention','Archive uploaded PDF attachments for later retrieval.','save imported documents'],
+    ['Browser regression','Debug broken extension adapters in Chromium.','repair plugin compatibility'],
+    ['Cost estimate','Compare billing fees with available budget.','invoice pricing'],
+    ['Pending actions','Record blockers and unfinished assignments.','remaining tasks'],
+    ['Design review','Evaluate contrast and accessible screen typography.','keyboard UI accessibility']
+  ];
+  const rows=cases.map(([title,text],i)=>row('t'+i,text,{title}));
+  for(let i=0;i<cases.length;i++){
+    rows.push(row('noise'+i,cases[(i+3)%cases.length][1]+' '+cases[i][2].split(' ')[0],{title:'Miscellaneous'}));
+    rows.push(row('foreign'+i,cases[i][2],{project:'other',title:cases[i][0]}));
+  }
+  let first=0,top5=0;
+  for(let i=0;i<cases.length;i++){
+    const results=await search(rows,'one',cases[i][2]);
+    assert.ok(results.every(r=>r.row.project==='one'));
+    const rank=results.findIndex(r=>r.row.id==='t'+i)+1;
+    first+=rank===1;
+    top5+=rank>0&&rank<=5;
+  }
+  console.log('Held-out synthetic ranking top1/top5',first,top5,cases.length);
+  assert.ok(first>=10);
+  assert.equal(top5,cases.length);
+  const identifiers=[row('exact','Identifier ZXQ907'),row('related','Browser addon integration crash')];
+  assert.equal((await search(identifiers,'one','ZXQ907',{keyword:true}))[0].row.id,'exact');
+  assert.equal((await search(identifiers,'one','ZXQ907'))[0].row.id,'exact');
+});

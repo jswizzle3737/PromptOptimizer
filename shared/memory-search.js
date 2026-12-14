@@ -67,7 +67,7 @@ function similarity(a,b) {
 }
 const cache=new WeakMap();
 export async function search(rows,project,query='',filter={},signal) {
-  const docs=[],freq=new Map();
+  const docs=[],freq=new Map(),conceptFreq=new Map();
   const q=encode(query);
   let total=0;
   for (let i=0;i<rows.length;i++) {
@@ -82,7 +82,7 @@ export async function search(rows,project,query='',filter={},signal) {
     if (!doc || doc.updated!==r.updated) {
       // Source labels such as Note and Chrome are ubiquitous. Match them
       // literally but don't let them dominate semantic similarity.
-      doc={...encode([r.title,r.title,r.text].join(' ')),updated:r.updated};
+      doc={...encode([r.title,r.title,r.text].join(' ')),titleVector:encode(r.title).vector,updated:r.updated};
       for (const key of encode([r.type,r.source,r.platform].join(' ')).terms.keys()) {
         if (!doc.terms.has(key)) doc.terms.set(key,.25);
       }
@@ -91,19 +91,24 @@ export async function search(rows,project,query='',filter={},signal) {
     docs.push({row:r,doc});
     total+=doc.length;
     for (const k of q.terms.keys()) if (doc.terms.has(k)) freq.set(k,(freq.get(k)||0)+1);
+    for (const k of q.vector) if (doc.vector.has(k)) conceptFreq.set(k,(conceptFreq.get(k)||0)+1);
   }
   const size=docs.length, mean=total/size || 1, out=[];
+  // Weight uncommon concepts and reward coverage of the query, especially in titles.
+  const weights=new Map([...q.vector].map(k=>[k,Math.log(1+(size-(conceptFreq.get(k)||0)+.5)/((conceptFreq.get(k)||0)+.5))]));
+  const weightTotal=[...weights.values()].reduce((a,b)=>a+b,0);
+  const coverage=vector=>weightTotal ? [...weights].reduce((sum,[k,w])=>sum+(vector.has(k)?w:0),0)/weightTotal : 0;
   for (const {row,doc} of docs) {
     let lexical=0;
     for (const t of q.terms.keys()) {
       const hits=doc.terms.get(t);
       if (hits) lexical+=Math.log(1+(size-freq.get(t)+.5)/(freq.get(t)+.5))*hits*2.2/(hits+1.2*(.25+.75*doc.length/mean));
     }
-    const semantic=filter.keyword ? 0 : similarity(q.vector,doc.vector);
+    const semantic=filter.keyword ? 0 : (similarity(q.vector,doc.vector)+coverage(doc.vector)+coverage(doc.titleVector))/3;
     const pinned=['Instruction','Preference','Requirement'].includes(row.type) && filter.suggest;
     const literal=query.trim() && !q.length && fold(row.title+' '+row.text).includes(fold(query));
     if (query.trim() && !lexical && !semantic && !pinned && !literal) continue;
-    const score=lexical+semantic*4+(pinned?1:0)+(literal?2:0);
+    const score=lexical+semantic*8+(pinned?1:0)+(literal?2:0);
     out.push({row,score,reason:lexical||literal ? semantic?'Words + concepts':'Keyword' : semantic?'Concept match':pinned?'Project guidance':'Recent'});
   }
   return out.sort((a,b)=>b.score-a.score || b.row.updated-a.row.updated || a.row.id.localeCompare(b.row.id));
