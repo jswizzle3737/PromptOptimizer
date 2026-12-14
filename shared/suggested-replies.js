@@ -351,7 +351,8 @@ export function validateSuggestedReplies(raw, turns, replace, locale) {
 // content, refusals and unrecognized envelopes must never become suggestions.
 export function recoverReplies(raw, turns, locale) {
   if (typeof raw !== 'string' || byteLength(raw)>4096 || detectSecrets(raw).length) return null;
-  const list = parseReplyList(raw);
+  const block = raw.trim().match(/^```(?:json)?[ \t]*\r?\n([\s\S]*?)\r?\n[ \t]*```$/i);
+  const list = parseReplyList(block ? block[1] : raw);
   if (!Array.isArray(list) || !list.length || list.length>3 ||
       list.some(r=>!REPLY_INTENTS.includes(r?.intent) || typeof r.text!=='string' || detectSecrets(r.text).length)) return null;
   const issues=reviewSuggestedReplyContext(list,turns,locale);

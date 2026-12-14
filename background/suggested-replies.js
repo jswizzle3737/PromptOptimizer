@@ -203,7 +203,13 @@ export function createSuggestedRepliesWorker({ requireStorageIsolation, getSetti
         const data = await boundedResponse(response);
         if (!(await stillCurrent())) return;
         const choice = data?.choices?.[0];
-        if (data?.error || data?.type === 'error' || choice?.error || choice?.message?.refusal ||
+        const message = choice?.message;
+        // A text-only suggestion request must not salvage a refusal or tool call.
+        const conflictingParts = Array.isArray(message?.content) && message.content.some(part =>
+          ['refusal', 'tool_call', 'tool_use', 'function_call'].includes(part?.type));
+        if (data?.error || data?.type === 'error' || choice?.error || message?.refusal ||
+            (message?.tool_calls != null && (!Array.isArray(message.tool_calls) || message.tool_calls.length > 0)) ||
+            message?.function_call || conflictingParts ||
             (choice?.finish_reason != null && choice.finish_reason !== 'stop')) {
           finish('PROVIDER_ERROR'); return;
         }
