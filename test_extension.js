@@ -257,10 +257,47 @@ async function verifyProjectMemory(extensionId) {
         ensure(await history()===before,'memory leaked into history');
         $('preview').querySelector('button').click();
         ensure($('response').hidden && !$('output').value,'excluded output remained');
+        // A cancelled read must not populate a reopened import dialog.
+        $('import').click();
+        const read=File.prototype.arrayBuffer;
+        let release;
+        File.prototype.arrayBuffer=function(){return new Promise(resolve=>{release=resolve;});};
+        try {
+          const transfer=new DataTransfer();
+          transfer.items.add(new File(['stale import marker'],'stale.txt',{type:'text/plain'}));
+          $('file').files=transfer.files;
+          $('file').dispatchEvent(new Event('change'));
+          await wait(()=>!!release,'pending file read');
+          $('imports').close();
+          $('import').click();
+          release(new TextEncoder().encode('stale import marker').buffer);
+          await new Promise(r=>setTimeout(r,150));
+          ensure($('imports').open && !$('editor').open,'stale import populated reopened dialog');
+        } finally {
+          File.prototype.arrayBuffer=read;
+          if ($('imports').open) $('imports').close();
+          if ($('editor').open) $('editor').close();
+        }
+        // A separate module instance simulates another extension window.
+        $('draft').value='deleted project draft marker';
+        $('draft').dispatchEvent(new Event('input'));
+        const remote=await import(chrome.runtime.getURL('shared/memory.js')+'?external-delete');
+        const latest=await memory.snapshot(one.id);
+        await remote.changeProject(latest.project,{forget:true},{});
+        await wait(()=>$('mode').textContent==='Temporary' && $('project').value==='','external project deletion');
+        ensure(!$('draft').value && !$('output').value && $('response').hidden,'deleted project left draft or result in temporary mode');
+        ensure(await denies(()=>memory.snapshot(one.id)),'delete failed');
+        const beforeExpiry=await memory.snapshot(two.id);
+        const expiring=await memory.changeProject(beforeExpiry.project,{entries:[{...entry,text:'Expiry fixture',expires:Date.now()+600}]},{});
+        await new Promise(r=>setTimeout(r,700));
+        ensure(!(await memory.snapshot(two.id)).rows.some(r=>r.text==='Expiry fixture'),'expired record visible');
+        await memory.purgeExpired();
+        const afterExpiry=await memory.snapshot(two.id);
+        ensure(afterExpiry.project.count===beforeExpiry.project.count && afterExpiry.project.bytes===beforeExpiry.project.bytes,'expired record not physically removed or quota not reclaimed');
+        ensure(afterExpiry.project.revision>expiring.project.revision,'purge did not invalidate revisions');
         for (const p of await memory.listProjects()) {
           if (['One','Two','UI test'].includes(p.name)) await memory.changeProject(p,{forget:true},{});
         }
-        ensure(await denies(()=>memory.snapshot(one.id)),'delete failed');
         return 'ok';
       }).toString()+')()'
     });

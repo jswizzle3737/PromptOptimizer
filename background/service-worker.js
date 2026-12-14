@@ -7,7 +7,7 @@
  */
 
 import { launch, consume, capturePage, workspace, checkReferences, autoSave } from './memory.js';
-import { observeMemory } from '../shared/memory.js';
+import { observeMemory, purgeExpired } from '../shared/memory.js';
 import {
   optimizePrompt, refinePrompt, clarifyPrompt, repairPrompt, draftEmailReply,
   CancelledError
@@ -105,6 +105,7 @@ const activeSiteRuns = new Map();
 
 chrome.runtime.onInstalled.addListener(async () => {
   if (!(await storageIsolationReady)) return;
+  try { await purgeExpired(); } catch { console.warn('Could not purge expired memories.'); }
   try { await writeUserData(protectHistory); } catch { console.warn('Could not protect older history entries.'); }
   // removeAll first: reloading an unpacked extension re-fires onInstalled and a
   // second create() with the same id fails with "duplicate id".
@@ -129,7 +130,9 @@ chrome.runtime.onInstalled.addListener(async () => {
 });
 
 chrome.runtime.onStartup.addListener(async () => {
-  if (await storageIsolationReady) await writeUserData(syncSiteScripts);
+  if (!(await storageIsolationReady)) return;
+  try { await purgeExpired(); } catch { console.warn('Could not purge expired memories.'); }
+  await writeUserData(syncSiteScripts);
 });
 
 chrome.permissions.onRemoved.addListener(async () => {

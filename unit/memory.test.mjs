@@ -2,7 +2,7 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {normalizeRecord, allowed, active, assertSafe, checkCapacity, sourceOrigin, LIMITS} from '../shared/memory.js';
 import {pack, contextLimit, search, conflicts, estimate} from '../shared/memory-search.js';
-import {driveResult} from '../options/picker.js';
+import {driveResult, chooseDriveFile} from '../options/picker.js';
 import {checkReferences, workspace} from '../background/memory.js';
 import {readFileSync} from 'node:fs';
 
@@ -170,4 +170,40 @@ test('search excludes a memory that expires during a yield',async()=>{
   const results=await pending;
   assert.equal(results.length,128);
   assert.ok(!results.some(x=>x.row.id==='0'));
+});
+
+// Test the actual picker lifecycle without network access or a Google account.
+test('Drive picker abort and closed-dialog responses fail closed and clean up once',async()=>{
+  const previousWindow=globalThis.window, previousConfirm=globalThis.confirm;
+  const parent=new EventTarget(), dialog=new EventTarget();
+  dialog.open=true;
+  let closes=0, child;
+  globalThis.window=parent;
+  globalThis.confirm=()=>true;
+  parent.open=href=>{child={href,closed:false,close(){this.closed=true;closes++;}};return child;};
+  const deliver=(c,data={})=>parent.dispatchEvent(Object.assign(new Event('message'),{
+    origin:'https://picker.example',source:c,data:{type:'po-drive-selection',nonce:new URL(c.href).hash.slice(1),name:'test.txt',text:'synthetic',...data}
+  }));
+  try {
+    let ctl=new AbortController(), p=chooseDriveFile('https://picker.example/picker.html',dialog,ctl.signal), c=child;
+    ctl.abort();
+    assert.equal(await p,null);
+    assert.equal(c.closed,true);
+    deliver(c);
+    assert.equal(closes,1);
+    ctl=new AbortController();p=chooseDriveFile('https://picker.example/picker.html',dialog,ctl.signal);c=child;
+    deliver(c,{nonce:'wrong'});
+    assert.equal(c.closed,false);
+    deliver(c);
+    assert.deepEqual(await p,{name:'test.txt',text:'synthetic'});
+    deliver(c);
+    assert.equal(closes,2);
+    ctl=new AbortController();p=chooseDriveFile('https://picker.example/picker.html',dialog,ctl.signal);c=child;
+    dialog.open=false;
+    deliver(c);
+    assert.equal(await p,null);
+    assert.equal(c.closed,true);
+    assert.equal(closes,3);
+    assert.equal(chooseDriveFile('https://picker.example/picker.html',dialog,new AbortController().signal),null);
+  } finally {globalThis.window=previousWindow;globalThis.confirm=previousConfirm;}
 });

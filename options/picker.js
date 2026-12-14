@@ -10,7 +10,8 @@ export function driveResult(event, connection) {
     throw Error('The picker returned an invalid file. Choose a text document.');
   return {name,text};
 }
-export function chooseDriveFile(url,dialog) {
+export function chooseDriveFile(url,dialog,signal) {
+  if (signal?.aborted || !dialog.open) return null;
   let target;
   try {target=new URL(url);} catch {}
   if (target?.protocol!=='https:' || target.username || target.password || target.search || target.hash)
@@ -21,17 +22,22 @@ export function chooseDriveFile(url,dialog) {
   const child=window.open(target.href,'_blank','popup,width=850,height=680');
   if (!child) throw Error('Allow the picker window or choose a synced file.');
   return new Promise((resolve,reject)=>{
+    let settled=false;
     const close=()=>finish(null);
     const timer=setInterval(()=>{if(child.closed) close();},500);
     const timeout=setTimeout(close,300000);
     function finish(value,error) {
+      if (settled) return;
+      settled=true;
       clearInterval(timer);clearTimeout(timeout);
       window.removeEventListener('message',receive);
       dialog.removeEventListener('close',close);
+      signal?.removeEventListener('abort',close);
       child.close();
       if (error) reject(error);else resolve(value);
     }
     function receive(e) {
+      if (settled || signal?.aborted || !dialog.open) return close();
       try {
         const result=driveResult(e,{origin:target.origin,window:child,nonce});
         if (result) finish(result);
@@ -39,5 +45,7 @@ export function chooseDriveFile(url,dialog) {
     }
     dialog.addEventListener('close',close);
     window.addEventListener('message',receive);
+    signal?.addEventListener('abort',close,{once:true});
+    if (signal?.aborted || !dialog.open) close();
   });
 }

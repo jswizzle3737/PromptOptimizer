@@ -57,10 +57,20 @@ document.querySelector('main').hidden=false;
 
 let project=null,rows=[],capture={},current=null,operation=0,loading=0,queryRun,editing,shown=15,resultIsReply=false;
 const picks=new Map();
+let importVersion=0, driveController=null, targetProjectId='', pendingConsent=null;
+function invalidateImports() {
+  importVersion++;
+  driveController?.abort();
+  driveController=null;
+}
+function importCurrent(expected,version) {
+  return !!expected && project===expected && version===importVersion && $('imports').open;
+}
 const selected=()=>[...picks.values()];
 function invalidate(message='') {
   operation++;
   current?.cancel();
+  pendingConsent?.(false);
   current=null;
   $('cancel').hidden=true;
   $('run').disabled=$('replies').disabled=false;
@@ -170,7 +180,10 @@ async function refresh() {
 }
 async function load(id='',switching=false) {
   const version=++loading;
+  targetProjectId=id;
   invalidate();
+  invalidateImports();
+  for (const dialog of document.querySelectorAll('dialog[open]')) dialog.close();
   queryRun?.abort();
   if (switching && project && project.id!==id) {
     $('draft').value='';
@@ -179,10 +192,21 @@ async function load(id='',switching=false) {
   picks.clear();
   rows=[]; project=null;
   $('results').replaceChildren(); $('preview').replaceChildren();
-  const all=await listProjects();
-  const state=id && all.some(p=>p.id===id) ? await snapshot(id) : null;
+  let all=await listProjects(), state=null;
+  if (id && all.some(p=>p.id===id)) {
+    try { state=await snapshot(id); }
+    catch (error) {
+      all=await listProjects();
+      if (all.some(p=>p.id===id)) throw error;
+    }
+  }
   if (version!==loading) return;
+  if (id && !state) {
+    $('draft').value='';
+    discardCapture();
+  }
   project=state?.project || null;
+  targetProjectId=project?.id || '';
   rows=state?.rows || [];
   $('project').replaceChildren(option('Temporary',''),...all.map(p=>option(p.name,p.id)));
   $('project').value=project?.id || '';
@@ -203,6 +227,7 @@ async function save(change) {
   let outcome;
   try { outcome=await changeProject(p,change,await getSettings()); }
   finally {saving=false;}
+  if (project!==p) return;
   for (const dialog of document.querySelectorAll('dialog[open]')) dialog.close();
   notice(outcome.deleted?'Project deleted.':outcome.skipped ? outcome.added+' saved · '+outcome.skipped+' duplicates skipped.':'Saved on this device.');
   await load(outcome.deleted?'':p.id,outcome.deleted);
@@ -308,22 +333,26 @@ $('use').onclick=()=>{
   changed();
 };
 $('import').onclick=()=>{
+  invalidateImports();
   $('existing').value='';
   $('existingList').replaceChildren();
   $('file').value='';
   $('imports').showModal();
 };
-$('imports').onclose=()=>{$('existingList').replaceChildren();$('file').value='';};
+$('imports').onclose=()=>{if (!$('imports').open) {invalidateImports();$('existingList').replaceChildren();$('file').value='';synced=false;}};
 $('existing').onchange=guard(async()=>{
+  invalidateImports();
+  const expected=project, version=importVersion;
   const source=$('existing').value;
   $('existingList').replaceChildren();
   if (!source) return;
   const items=source==='history'?await getHistory():await getLibrary();
-  if (source!==$('existing').value || !$('imports').open) return;
+  if (source!==$('existing').value || !importCurrent(expected,version)) return;
   if (!items.length) $('existingList').textContent='No entries yet.';
   for (const r of items) {
     const text=r.text || [r.original,r.optimized].filter(Boolean).join('\n\n');
     $('existingList').append(btn(r.title || text.slice(0,85),()=>{
+      if (!importCurrent(expected,version)) return;
       $('imports').close();
       edit({title:r.title,type:'Prompt',text,source,platform:r.engine});
     }));
@@ -341,12 +370,13 @@ $('file').onchange=guard(async()=>{
   const file=$('file').files[0];
   const platform=synced?'Google Drive':'Local file';
   synced=false;
-  const expected=project;
-  if (!file) return;
+  invalidateImports();
+  const expected=project, version=importVersion;
+  if (!file || !importCurrent(expected,version)) return;
   const backup=/\.json$/i.test(file.name);
   if (!/\.(txt|md|markdown|json)$/i.test(file.name) || file.size>(backup?52*1048576:400000)) throw Error('Choose a supported document or a project backup.');
   const text=new TextDecoder('utf-8',{fatal:true}).decode(await file.arrayBuffer());
-  if (!$('imports').open || project!==expected) return;
+  if (!importCurrent(expected,version)) return;
   if (!backup) return reviewFile(file.name,text,platform);
   const data=JSON.parse(text);
   if (data?.format!=='PromptOptimizer.memory.1' || !Array.isArray(data.entries) || data.entries.length>5000) throw Error('Invalid memory backup.');
@@ -355,23 +385,37 @@ $('file').onchange=guard(async()=>{
   }
 });
 $('drive').onclick=guard(async()=>{
-  const expected=project;
-  const result=await chooseDriveFile($('picker').value,$('imports'));
-  if (result && project===expected && $('imports').open) reviewFile(result.name,result.text,'Google Drive');
+  invalidateImports();
+  const expected=project, version=importVersion;
+  if (!importCurrent(expected,version)) return;
+  const controller=new AbortController();
+  driveController=controller;
+  try {
+    const result=await chooseDriveFile($('picker').value,$('imports'),controller.signal);
+    if (result && importCurrent(expected,version)) reviewFile(result.name,result.text,'Google Drive');
+  } finally {if (driveController===controller) driveController=null;}
 });
 
 function approve(destination,plan,extra='') {
+  pendingConsent?.(false);
   $('destination').textContent=destination+' May use a paid provider. Includes your configured instructions. Excerpts may contain personal information.';
   $('outgoing').textContent=[plan.draft,extra,plan.context.serialized].filter(Boolean).join('\n\n');
   const dialog=$('approve');
+  const version=operation;
   dialog.returnValue='';
   return new Promise(resolve=>{
-    dialog.onclose=()=>{
+    const finish=approved=>{
+      if (pendingConsent!==finish) return;
+      pendingConsent=null;
+      dialog.onclose=null;
       $('outgoing').textContent='';
-      resolve(dialog.returnValue==='yes');
+      if (dialog.open) dialog.close();
+      resolve(approved===true && version===operation);
     };
-    $('send').onclick=e=>{if (e.isTrusted) dialog.close('yes');};
-    $('decline').onclick=()=>dialog.close();
+    pendingConsent=finish;
+    dialog.onclose=()=>{if (!dialog.open) finish(false);};
+    $('send').onclick=e=>{if (e.isTrusted) finish(true);};
+    $('decline').onclick=()=>finish(false);
     dialog.showModal();
     $('decline').focus();
   });
@@ -470,13 +514,12 @@ $('insert').onclick=guard(async()=>{
   status('Inserted. Review in the chat before sending.');
 });
 const stop=observeMemory(async id=>{
-  if (project?.id!==id) return;
-  for (const dialog of document.querySelectorAll('dialog[open]')) dialog.close();
+  if (project?.id!==id && targetProjectId!==id) return;
   await load(id);
   notice('Project changed in another window. Review your context again.');
 });
 let saving=false;
-window.addEventListener('pagehide',()=>{stop();invalidate();queryRun?.abort();});
+window.addEventListener('pagehide',()=>{stop();invalidateImports();invalidate();queryRun?.abort();});
 window.addEventListener('pageshow',e=>{if(e.persisted) location.reload();});
 try {
   await purgeExpired();
@@ -497,4 +540,6 @@ try {
       purgeExpired().catch(fail);
     }
   },10000);
+  // Sweep all projects, even when the selected workspace has no expiring entries.
+  setInterval(()=>purgeExpired().catch(fail),60000);
 } catch(e) {fail(e);}
