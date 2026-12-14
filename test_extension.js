@@ -271,6 +271,43 @@ async function verifyProjectMemory(extensionId) {
         ensure(await history()===before,'memory leaked into history');
         $('preview').querySelector('button').click();
         ensure($('response').hidden && !$('output').value,'excluded output remained');
+        // Export approval belongs to the original project and dialog session.
+        const originalConfirm=window.confirm, originalClick=HTMLAnchorElement.prototype.click;
+        const originalCreate=URL.createObjectURL;
+        let exported=[], downloads=0;
+        window.confirm=()=>true;
+        HTMLAnchorElement.prototype.click=function(){if(this.download==='project-memory.json') downloads++;else originalClick.call(this);};
+        URL.createObjectURL=function(blob){exported.push(blob);return originalCreate.call(URL,blob);};
+        try {
+          $('policy').click();
+          await $('export').onclick();
+          ensure(downloads===1 && exported.length===1,'approved export missing');
+          const backup=JSON.parse(await exported[0].text());
+          ensure(backup.name==='One' && backup.entries.length===2 && backup.entries.some(r=>r.text==='Private sentinel' && r.private),'approved export lost project identity or private entry');
+          const closed=$('export').onclick();
+          $('permissions').close();
+          await closed;
+          ensure(downloads===1 && exported.length===1,'closed dialog allowed stale export');
+          $('policy').click();
+          const reopened=$('export').onclick();
+          $('permissions').close();
+          $('policy').click();
+          await reopened;
+          ensure(downloads===1 && exported.length===1,'reopened dialog allowed stale export');
+          const switched=$('export').onclick();
+          $('project').value=two.id;
+          await $('project').onchange();
+          await switched;
+          ensure(downloads===1 && exported.length===1,'switched project allowed stale export');
+          $('project').value=one.id;
+          await $('project').onchange();
+          await wait(()=>$('results').querySelector('input:not(:disabled)'),'return to original project');
+        } finally {
+          window.confirm=originalConfirm;
+          HTMLAnchorElement.prototype.click=originalClick;
+          URL.createObjectURL=originalCreate;
+          if ($('permissions').open) $('permissions').close();
+        }
         // A cancelled read must not populate a reopened import dialog.
         $('import').click();
         const read=File.prototype.arrayBuffer;

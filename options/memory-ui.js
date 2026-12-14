@@ -57,7 +57,7 @@ document.querySelector('main').hidden=false;
 
 let project=null,rows=[],capture={},current=null,operation=0,loading=0,queryRun,editing,shown=15,resultIsReply=false;
 const picks=new Map();
-let importVersion=0, driveController=null, targetProjectId='', pendingConsent=null;
+let importVersion=0, exportVersion=0, driveController=null, targetProjectId='', pendingConsent=null;
 function invalidateImports() {
   importVersion++;
   driveController?.abort();
@@ -69,6 +69,7 @@ function importCurrent(expected,version) {
 const selected=()=>[...picks.values()];
 function invalidate(message='') {
   operation++;
+  exportVersion++;
   current?.cancel();
   pendingConsent?.(false);
   current=null;
@@ -284,7 +285,9 @@ $('editor').onclose=()=>{editing=null;$('edit').reset();};
 $('remove').onclick=guard(async()=>{if (editing && confirm('Permanently delete this entry?')) await save({remove:editing.id});});
 $('saveDraft').onclick=()=>edit({type:'Prompt',text:$('draft').value});
 $('saveResult').onclick=()=>edit({type:resultIsReply?'Answer':'Prompt',text:$('output').value});
+$('permissions').addEventListener('close',()=>{if (!$('permissions').open) exportVersion++;});
 $('policy').onclick=()=>{
+  exportVersion++;
   $('usage').textContent=project.name+' · '+rows.length+' entries · '+mib(project.bytes)+' / '+project.limit+' MiB';
   $('meter').value=project.bytes/(project.limit*1048576);
   $('limit').value=project.limit;
@@ -308,13 +311,19 @@ $('prefs').onsubmit=guard(async e=>{
 });
 $('forget').onclick=guard(async()=>{if (confirm('Permanently delete '+project.name+' and all its memories?')) await save({forget:true});});
 $('export').onclick=guard(async()=>{
-  if (!confirm('Export all entries, including private ones, as readable JSON? Store the file securely.')) return;
-  const state=await snapshot(project.id);
-  if (state.project.revision!==project.revision) throw Error('Project changed. Review again.');
-  const data={format:'PromptOptimizer.memory.1',name:project.name,entries:state.rows.map(({id,project,...entry})=>entry)};
-  assertSafe(JSON.stringify(data),await getSettings());
+  const expected=project, version=++exportVersion;
+  const current=()=>!!expected && project===expected && version===exportVersion && $('permissions').open;
+  if (!current() || !confirm('Export all entries, including private ones, as readable JSON? Store the file securely.')) return;
+  const settings=await getSettings();
+  if (!current()) return;
+  const state=await snapshot(expected.id);
+  if (!current()) return;
+  if (state.project.id!==expected.id || state.project.revision!==expected.revision) throw Error('Project changed. Review again.');
+  const data={format:'PromptOptimizer.memory.1',name:expected.name,entries:state.rows.map(({id,project,...entry})=>entry)};
+  const serialized=JSON.stringify(data);
+  assertSafe(serialized,settings);
   const anchor=node('a','');
-  anchor.href=URL.createObjectURL(new Blob([JSON.stringify(data)],{type:'application/json'}));
+  anchor.href=URL.createObjectURL(new Blob([serialized],{type:'application/json'}));
   anchor.download='project-memory.json';anchor.click();
   setTimeout(()=>URL.revokeObjectURL(anchor.href),10000);
 });
