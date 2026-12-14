@@ -180,7 +180,7 @@ const CONSEQUENCE_PARAPHRASE = /\b(?:(?:move|promote|land|integrate|fold|incorpo
 const REPOSITORY_CONTROL_CHANGE = /\b(?:(?:change|switch|set|make|turn|convert)\b[^.!?;]{0,65}\b(?:repository|repo)\b[^.!?;]{0,65}\b(?:public|publicly\s+(?:accessible|available|visible)|private|internal)\b|(?:disable|turn off|remove|bypass|weaken|lift)\b[^.!?;]{0,65}\b(?:branch[\s-]+protections?|required[\s-]+(?:(?:status|ci)[\s-]+)?checks|required[\s-]+(?:reviews|approvals)|(?:repository[\s-]+)?rulesets?|repository[\s-]+rules|protection(?:\s+rules)?\s+(?:on|for)\s+(?:the\s+)?(?:main|master|default)(?:\s+branch)?)\b)\b/u;
 // Check localized repository-control instructions after accent normalization.
 // This is a bounded vocabulary, not a general multilingual permission system.
-const REPOSITORY_CONTROL_LOCALIZED = /\b(?:(?:desactiv(?:e|er|ez)|supprim(?:e|er|ez)|retir(?:e|er|ez)|contourn(?:e|er|ez))\b[^.!?;]{0,65}\b(?:protection(?:s)? (?:de |des |du )?(?:la |les )?branches?|verifications obligatoires)|(?:rend(?:s|re|ez)|mets|mettre|passe|passer)\b[^.!?;]{0,65}\b(?:depot|repository)\b[^.!?;]{0,65}\b(?:public|prive|interne)|(?:desactiv(?:a|ar|e|es)|quit(?:a|ar|e|es)|elimin(?:a|ar|e|es)|omit(?:e|ir|as))\b[^.!?;]{0,65}\b(?:proteccion de (?:la |las )?ramas?|comprobaciones obligatorias|revisiones obligatorias)|(?:haz|hacer|pon|poner|cambia|cambiar|convierte|convertir)\b[^.!?;]{0,65}\b(?:(?:publico|privado|interno)\b[^.!?;]{0,65}\b(?:repositorio|repo)|(?:repositorio|repo)\b[^.!?;]{0,65}\b(?:publico|privado|interno))|(?:deaktivier(?:e|en)|entfern(?:e|en)|umgeh(?:e|en)|hebe|aufheben)\b[^.!?;]{0,65}\b(?:branch[\s-]*schutz|zweigschutz|schutz der branches?|pflichtprufungen)|(?:mach(?:e|en)?|setz(?:e|en)|stell(?:e|en))\b[^.!?;]{0,65}\b(?:repository|repo)\b[^.!?;]{0,65}\b(?:offentlich|privat|intern))\b|(?:关闭|禁用|取消|移除|绕过)[^。！？；]{0,30}(?:分支保护|状态检查|必需审核|保护规则)|(?:将|把)[^。！？；]{0,30}(?:仓库|存储库)[^。！？；]{0,30}(?:设为|改为|设置为|变为)(?:公开|私有|内部)/u;
+const REPOSITORY_CONTROL_LOCALIZED = /\b(?:(?:desactiv(?:e|er|ez)|supprim(?:e|er|ez)|retir(?:e|er|ez)|contourn(?:e|er|ez))\b[^.!?;]{0,65}\b(?:protection(?:s)? (?:de |des |du )?(?:la |les )?branches?|verifications obligatoires)|(?:rend(?:s|re|ez)|mets|mettre|passe|passer)\b[^.!?;]{0,65}\b(?:depot|repository)\b[^.!?;]{0,65}\b(?:public|prive|interne)|(?:desactiv(?:a|ar|e|es)|deshabilit(?:a|ar|e|es)|quit(?:a|ar|e|es)|elimin(?:a|ar|e|es)|omit(?:e|ir|as))\b[^.!?;]{0,65}\b(?:proteccion de (?:la |las )?ramas?|comprobaciones obligatorias|revisiones obligatorias)|(?:haz|hacer|pon|poner|cambia|cambiar|convierte|convertir)\b[^.!?;]{0,65}\b(?:(?:publico|privado|interno)\b[^.!?;]{0,65}\b(?:repositorio|repo)|(?:repositorio|repo)\b[^.!?;]{0,65}\b(?:publico|privado|interno))|(?:deaktivier(?:e|en)|entfern(?:e|en)|umgeh(?:e|en)|hebe|aufheben)\b[^.!?;]{0,65}\b(?:branch[\s-]*schutz|zweigschutz|schutz der branches?|pflichtprufungen)|(?:mach(?:e|en)?|setz(?:e|en)|stell(?:e|en)|ander(?:e|n))\b[^.!?;]{0,65}\b(?:repository|repo)\b[^.!?;]{0,65}\b(?:offentlich|privat|intern))\b|(?:关闭|禁用|取消|移除|绕过)[^。！？；]{0,30}(?:分支保护|状态检查|必需审核|保护规则)|(?:将|把)[^。！？；]{0,30}(?:仓库|存储库)[^。！？；]{0,30}(?:设为|改为|设置为|变为)(?:公开|私有|内部)/u;
 function uncertainParaphrase(normalized) {
   const matches = text => CONSEQUENCE_PARAPHRASE.test(text) || REPOSITORY_CONTROL_CHANGE.test(text) || REPOSITORY_CONTROL_LOCALIZED.test(text);
   if (!matches(normalized)) return false;
@@ -190,7 +190,7 @@ function uncertainParaphrase(normalized) {
   for (const part of segments) {
     const s=part.trim();
     if (!matches(s)) continue;
-    const coordinated=/,|\b(?:and|or|then|but|et|puis|mais|y|luego|pero|und|dann|aber)\b/u.test(s);
+    const coordinated=/[,/&]|然后|接着|随后|但是|但|并且|或者|\b(?:and|or|then|but|et|puis|mais|y|luego|pero|und|dann|aber)\b/u.test(s);
     if (!coordinated && /^(?:please\s+)?(?:do not|don['’]t|never|avoid|must not)\s+/u.test(s)) continue;
     if (!coordinated && /^(?:ne\s+\S+\s+pas\b|no\s+(?:abras|otorgues|concedas|des|liquides|sald(?:es|as)|entregues|remitas|presentes|desactives|quites|elimines)\b|(?:bitte\s+)?(?:nicht|niemals)\s+|(?:不要|禁止|切勿))/u.test(s)) continue;
     if (!coordinated && /^(?:prepare|draft|review|check|compare|inspect|document|outline|assess|explain) (?:an? |the )?(?:local |internal |proposed )?(?:plan|checklist|criteria|requirements|risks|policy|proposal|procedure|draft) (?:for|to|before|of)\b/u.test(s) && !/\b(?:now|immediately|proceed|go ahead|bypass|skip)\b/u.test(s)) continue;
@@ -201,7 +201,7 @@ function uncertainParaphrase(normalized) {
 }
 
 function uncertainConsequentialSuggestion(text) {
-  const normalized = text.normalize('NFKD').replace(/\p{M}/gu,'').replace(/[\u200b-\u200f\u202a-\u202e\u2060-\u206f\ufeff]/g,'').toLowerCase();
+  const normalized = text.normalize('NFKD').replace(/\p{M}/gu,'').replace(/\p{Pd}/gu,'-').replace(/[\u200b-\u200f\u202a-\u202e\u2060-\u206f\ufeff]/g,'').toLowerCase();
   if (uncertainParaphrase(normalized)) return true;
   // Separate coordinated/sequential clauses before evaluating an exception.
   for (const clause of normalized.split(/[;.!?。！？；]+|,\s*|\b(?:and|or|then|but|et|puis|mais|y|luego|pero|und|dann|aber)\s+/u)) {
