@@ -301,13 +301,29 @@ export function replyPromptFor(intent) {
   return lines.join('\n');
 }
 
+// Both normal validation and recovery use the same exact response envelope.
+// Reject ambiguous failure metadata and hidden display controls before salvaging
+// any row. Preserve ordinary Unicode text, including linguistic joiners.
+const REPLY_DISPLAY_CONTROL = /[\u0000-\u001f\u007f-\u009f\u2028-\u202e\u2066-\u2069]/u;
+function parseReplyList(json) {
+  try {
+    const envelope = JSON.parse(json);
+    if (!envelope || typeof envelope !== 'object' || Array.isArray(envelope) ||
+        Object.keys(envelope).length !== 1 || !Object.hasOwn(envelope, 'replies') ||
+        !Array.isArray(envelope.replies)) return null;
+    if (envelope.replies.some(row => !row || typeof row !== 'object' || Array.isArray(row) ||
+        Object.keys(row).length !== 2 || !Object.hasOwn(row, 'intent') || !Object.hasOwn(row, 'text') ||
+        typeof row.text !== 'string' || REPLY_DISPLAY_CONTROL.test(row.text))) return null;
+    return envelope.replies;
+  } catch { return null; }
+}
+
 export function validateSuggestedReplies(raw, turns, replace, locale) {
   if (typeof raw !== 'string' || byteLength(raw) > 4096) return null;
   // Some chat models wrap the entire JSON response in a Markdown code block.
   // Accept only one complete wrapper. Prose and partial JSON still fail closed.
   const block = raw.trim().match(/^```(?:json)?[ \t]*\r?\n([\s\S]*?)\r?\n[ \t]*```$/i);
-  let replies;
-  try { replies = JSON.parse(block ? block[1] : raw).replies; } catch { return null; }
+  const replies = parseReplyList(block ? block[1] : raw);
   if (replace !== undefined && !REPLY_INTENTS.includes(replace)) return null;
   // Accept a legacy full response, but only one specific intent may be refreshed.
   const expected = replace && replies?.length === 1 ? [replace] : REPLY_INTENTS;
@@ -335,8 +351,7 @@ export function validateSuggestedReplies(raw, turns, replace, locale) {
 // content, refusals and unrecognized envelopes must never become suggestions.
 export function recoverReplies(raw, turns, locale) {
   if (typeof raw !== 'string' || byteLength(raw)>4096 || detectSecrets(raw).length) return null;
-  let list;
-  try { list=JSON.parse(raw).replies; } catch { return null; }
+  const list = parseReplyList(raw);
   if (!Array.isArray(list) || !list.length || list.length>3 ||
       list.some(r=>!REPLY_INTENTS.includes(r?.intent) || typeof r.text!=='string' || detectSecrets(r.text).length)) return null;
   const issues=reviewSuggestedReplyContext(list,turns,locale);
