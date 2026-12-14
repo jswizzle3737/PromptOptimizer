@@ -283,10 +283,39 @@ async function verifyProjectMemory(extensionId) {
         $('draft').dispatchEvent(new Event('input'));
         const remote=await import(chrome.runtime.getURL('shared/memory.js')+'?external-delete');
         const latest=await memory.snapshot(one.id);
-        await remote.changeProject(latest.project,{forget:true},{});
-        await wait(()=>$('mode').textContent==='Temporary' && $('project').value==='','external project deletion');
-        ensure(!$('draft').value && !$('output').value && $('response').hidden,'deleted project left draft or result in temporary mode');
-        ensure(await denies(()=>memory.snapshot(one.id)),'delete failed');
+        // Use the local fixture gateway only. No real credentials or cloud fallback.
+        const settingsKey='promptcraft_settings';
+        const prior=(await chrome.storage.local.get(settingsKey))[settingsKey];
+        await chrome.storage.local.set({[settingsKey]:{...prior,freellmapiApiKey:'synthetic-memory-fixture',freellmapiModel:'auto',routeModels:false,allowCloudFallback:false,fallback1Engine:'',fallback2Engine:''}});
+        try {
+          $('engine').value='freellmapi';
+          $('engine').dispatchEvent(new Event('input'));
+          await wait(()=>$('results').querySelector('input:not(:disabled)'),'consent context');
+          $('results').querySelector('input:not(:disabled)').click();
+          $('run').click();
+          await wait(()=>$('approve').open,'provider approval');
+          ensure($('outgoing').textContent.includes('Chromium'),'approval omitted selected memory');
+          // Synthetic clicks must not authorize transmission.
+          $('send').click();
+          ensure($('approve').open,'untrusted click authorized request');
+          $('decline').click();
+          await wait(()=>$('response').hidden && !$('approve').open && !$('run').disabled,'declined approval');
+          ensure(!$('outgoing').textContent && !$('output').value,'declined consent retained private text');
+          $('run').click();
+          await wait(()=>$('approve').open,'second provider approval');
+          await remote.changeProject(latest.project,{forget:true},{});
+          await wait(()=>$('mode').textContent==='Temporary' && $('project').value==='','external project deletion');
+          ensure(!$('approve').open && !$('outgoing').textContent,'deleted project retained approval');
+          $('send').click();
+          ensure(!$('draft').value && !$('output').value && $('response').hidden,'deleted project left draft or result in temporary mode');
+          ensure(await denies(()=>memory.snapshot(one.id)),'delete failed');
+          ensure(await denies(()=>memory.selectedRecords(latest.project,[item.id])),'deleted memory selectable');
+          ensure(await denies(()=>memory.changeProject(latest.project,{entries:[entry]},{})),'stale write recreated deleted project');
+          ensure(await history()===before,'cancelled private run leaked into history');
+        } finally {
+          if(prior===undefined) await chrome.storage.local.remove(settingsKey);
+          else await chrome.storage.local.set({[settingsKey]:prior});
+        }
         const beforeExpiry=await memory.snapshot(two.id);
         const expiring=await memory.changeProject(beforeExpiry.project,{entries:[{...entry,text:'Expiry fixture',expires:Date.now()+600}]},{});
         await new Promise(r=>setTimeout(r,700));

@@ -207,3 +207,42 @@ test('Drive picker abort and closed-dialog responses fail closed and clean up on
     assert.equal(chooseDriveFile('https://picker.example/picker.html',dialog,new AbortController().signal),null);
   } finally {globalThis.window=previousWindow;globalThis.confirm=previousConfirm;}
 });
+
+// This holdout was authored separately from the rollback development corpus.
+test('rollback vocabulary and independent retrieval holdout preserve project isolation',async()=>{
+  const cases=[
+    ['Release recovery','Revert to the earlier stable distribution after the update broke production.','undo a bad deployment'],
+    ['Browser permissions','Restrict Chromium addon access to approved origins.','plugin authorization scope'],
+    ['Writing convention','Keep explanations terse and use familiar language.','concise response style'],
+    ['Payment review','Compare subscription charges and recurring invoice amounts.','billing costs'],
+    ['Case law research','Find binding judicial precedents for the litigation issue.','court legal authorities'],
+    ['Provider availability','Requests to the inference gateway are timing out.','AI API latency'],
+    ['Restore saved settings','Recover a lost preference from an archived configuration.','retrieve stored instructions'],
+    ['Consent withdrawal','Remove permission to send confidential excerpts after approval is revoked.','cancel private data authorization'],
+    ['Accessible theme','Test readable typography and contrast with keyboard navigation.','UI accessibility checks'],
+    ['Project handoff','List incomplete tasks and dependencies before transferring responsibility.','outstanding work blockers'],
+    ['Document filing','Import selected text attachments with the original reference.','upload research files'],
+    ['Meeting schedule','Agree on a time for the next staff discussion.','calendar team call'],
+    ['Security review','Redact API credentials before publishing diagnostic logs.','protect authentication keys'],
+    ['Contract changes','Revise terms to clarify the parties’ obligations.','edit agreement clauses'],
+    ['Acceptance testing','Verify the release candidate with deterministic browser fixtures.','validate distribution regression'],
+    ['Project scope','Identify objectives and boundaries of the workspace plan.','context workflow goals'],
+    ['Response quality','Correct an assistant answer that ignores the instruction.','repair model reply'],
+    ['Storage expiration','Remove obsolete archived records from the local database.','delete old saved memory']
+  ];
+  const rows=cases.map(([title,text],i)=>row('t'+i,text,{title}));
+  for(let i=0;i<cases.length;i++){
+    rows.push(row('noise'+i,cases[(i+5)%cases.length][1]+' '+cases[i][2].split(' ')[0],{title:'General notes'}));
+    rows.push(row('foreign'+i,cases[i][2],{project:'other',title:cases[i][0]}));
+  }
+  let first=0,five=0;
+  for(let i=0;i<cases.length;i++){
+    const out=await search(rows,'one',cases[i][2]);
+    assert.ok(out.every(x=>x.row.project==='one'));
+    const rank=out.findIndex(x=>x.row.id==='t'+i)+1;
+    first+=rank===1;five+=rank>0&&rank<=5;
+  }
+  console.log('Independent rollback holdout top1/top5',first,five,cases.length);
+  assert.ok(first>=11);
+  assert.ok(five>=17);
+});
