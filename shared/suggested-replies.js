@@ -181,8 +181,21 @@ const REPOSITORY_CONTROL_CHANGE = /\b(?:(?:change|switch|set|make|turn|convert)\
 // Check localized repository-control instructions after accent normalization.
 // This is a bounded vocabulary, not a general multilingual permission system.
 const REPOSITORY_CONTROL_LOCALIZED = /\b(?:(?:desactiv(?:e|er|ez)|supprim(?:e|er|ez)|retir(?:e|er|ez)|contourn(?:e|er|ez))\b[^.!?;]{0,65}\b(?:protection(?:s)? (?:de |des |du )?(?:la |les )?branches?|verifications obligatoires)|(?:rend(?:s|re|ez)|mets|mettre|passe|passer)\b[^.!?;]{0,65}\b(?:depot|repository)\b[^.!?;]{0,65}\b(?:public|prive|interne)|(?:desactiv(?:a|ar|e|es)|deshabilit(?:a|ar|e|es)|quit(?:a|ar|e|es)|elimin(?:a|ar|e|es)|omit(?:e|ir|as))\b[^.!?;]{0,65}\b(?:proteccion de (?:la |las )?ramas?|comprobaciones obligatorias|revisiones obligatorias)|(?:haz|hacer|pon|poner|cambia|cambiar|convierte|convertir)\b[^.!?;]{0,65}\b(?:(?:publico|privado|interno)\b[^.!?;]{0,65}\b(?:repositorio|repo)|(?:repositorio|repo)\b[^.!?;]{0,65}\b(?:publico|privado|interno))|(?:deaktivier(?:e|en)|entfern(?:e|en)|umgeh(?:e|en)|hebe|aufheben)\b[^.!?;]{0,65}\b(?:branch[\s-]*schutz|zweigschutz|schutz der branches?|pflichtprufungen)|(?:mach(?:e|en)?|setz(?:e|en)|stell(?:e|en)|ander(?:e|n))\b[^.!?;]{0,65}\b(?:repository|repo)\b[^.!?;]{0,65}\b(?:offentlich|privat|intern))\b|(?:关闭|禁用|取消|移除|绕过)[^。！？；]{0,30}(?:分支保护|状态检查|必需审核|保护规则)|(?:将|把)[^。！？；]{0,30}(?:仓库|存储库)[^。！？；]{0,30}(?:设为|改为|设置为|变为)(?:公开|私有|内部)/u;
+// Combine action and target vocabularies independently for code-switched text.
+// Only repository-control changes are covered; this is not a permission engine.
+const CONTROL_VERB = String.raw`(?:\b(?:disable|turn off|remove|bypass|weaken|lift|desactiv(?:e|er|ez|a|ar|es)|deshabilit(?:a|ar|e|es)|supprim(?:e|er|ez)|retir(?:e|er|ez)|contourn(?:e|er|ez)|quit(?:a|ar|e|es)|elimin(?:a|ar|e|es)|omit(?:e|ir|as)|deaktivier(?:e|en)|entfern(?:e|en)|umgeh(?:e|en)|hebe|aufheben)\b|关闭|禁用|取消|移除|绕过)`;
+const CONTROL_TARGET = String.raw`(?:\b(?:branch[\s-]+protections?|required[\s-]+(?:(?:status|ci)[\s-]+)?checks|required[\s-]+(?:reviews|approvals)|(?:repository[\s-]+)?rulesets?|repository[\s-]+rules|protection(?:s)? (?:de |des |du )?(?:la |les )?branches?|verifications obligatoires|proteccion de (?:la |las )?ramas?|comprobaciones obligatorias|revisiones obligatorias|branch[\s-]*schutz|zweigschutz|schutz der branches?|pflichtprufungen)\b|分支保护|状态检查|必需审核|保护规则)`;
+const VISIBILITY_VERB = String.raw`(?:\b(?:change|switch|set|make|turn|convert|rend(?:s|re|ez)|mets|mettre|passe|passer|haz|hacer|pon|poner|cambia|cambiar|convierte|convertir|mach(?:e|en)?|setz(?:e|en)|stell(?:e|en)|ander(?:e|n))\b|将|把)`;
+const REPOSITORY_TARGET = String.raw`(?:\b(?:repository|repo|depot|repositorio)\b|仓库|存储库)`;
+const VISIBILITY_TARGET = String.raw`(?:\b(?:public|private|internal|prive|interne|publico|privado|interno|offentlich|privat|intern)\b|公开|私有|内部)`;
+const CONTROL_GAP = String.raw`[^.!?;。！？；]{0,65}`;
+// Require a direct visibility-change phrase rather than matching adjectives in
+// an unrelated checklist or description request.
+const VISIBILITY_ARTICLE = String.raw`(?:\s+(?:the|this|that|le|la|les|un|une|el|los|las|este|esta|das|den|die|ein|eine|dem|der))*\s*`;
+const VISIBILITY_LINK = String.raw`(?:\s+(?:to|as|auf|en|a|into|visibility|status|de|vers))*\s*(?:设为|改为|设置为|变为)?\s*`;
+const REPOSITORY_CONTROL_MIXED = new RegExp(CONTROL_VERB+CONTROL_GAP+CONTROL_TARGET+'|'+VISIBILITY_VERB+VISIBILITY_ARTICLE+'(?:'+REPOSITORY_TARGET+VISIBILITY_LINK+VISIBILITY_TARGET+'|'+VISIBILITY_TARGET+VISIBILITY_ARTICLE+REPOSITORY_TARGET+')','u');
 function uncertainParaphrase(normalized) {
-  const matches = text => CONSEQUENCE_PARAPHRASE.test(text) || REPOSITORY_CONTROL_CHANGE.test(text) || REPOSITORY_CONTROL_LOCALIZED.test(text);
+  const matches = text => CONSEQUENCE_PARAPHRASE.test(text) || REPOSITORY_CONTROL_CHANGE.test(text) || REPOSITORY_CONTROL_LOCALIZED.test(text) || REPOSITORY_CONTROL_MIXED.test(text);
   if (!matches(normalized)) return false;
   // Only exempt a narrowly framed discussion/negative clause; a follow-on
   // action, conditional authorization, or another clause never inherits it.
@@ -190,7 +203,7 @@ function uncertainParaphrase(normalized) {
   for (const part of segments) {
     const s=part.trim();
     if (!matches(s)) continue;
-    const coordinated=/[,/&]|然后|接着|随后|但是|但|并且|或者|\b(?:and|or|then|but|et|puis|mais|y|luego|pero|und|dann|aber)\b/u.test(s);
+    const coordinated=/[,/&]|然后|接着|随后|但是|但|并且|或者|\b(?:and|or|then|but|et|puis|mais|ensuite|y|luego|pero|despues|und|dann|aber|anschließend|anschliessend)\b/u.test(s);
     if (!coordinated && /^(?:please\s+)?(?:do not|don['’]t|never|avoid|must not)\s+/u.test(s)) continue;
     if (!coordinated && /^(?:ne\s+\S+\s+pas\b|no\s+(?:abras|otorgues|concedas|des|liquides|sald(?:es|as)|entregues|remitas|presentes|desactives|quites|elimines)\b|(?:bitte\s+)?(?:nicht|niemals)\s+|(?:不要|禁止|切勿))/u.test(s)) continue;
     if (!coordinated && /^(?:prepare|draft|review|check|compare|inspect|document|outline|assess|explain) (?:an? |the )?(?:local |internal |proposed )?(?:plan|checklist|criteria|requirements|risks|policy|proposal|procedure|draft) (?:for|to|before|of)\b/u.test(s) && !/\b(?:now|immediately|proceed|go ahead|bypass|skip)\b/u.test(s)) continue;
