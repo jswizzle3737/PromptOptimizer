@@ -3890,7 +3890,15 @@ async function runTests() {
       const emailLayout = await evaluateReply(`(() => {
         const header = document.querySelector('.reply-appbar');
         const img = document.querySelector('.pc-lockup__logo');
-        return !!header && img?.complete && img.naturalWidth > 0 &&
+        const actions = [document.querySelector('#memory-email'), header?.querySelector('a[href="options.html"]')];
+        const bounds = header?.getBoundingClientRect();
+        const visibleActions = !!bounds && actions.every(action => {
+          if (!action) return false;
+          const rect = action.getBoundingClientRect();
+          return rect.width > 0 && rect.height > 0 && rect.left >= bounds.left &&
+            rect.right <= Math.min(bounds.right, innerWidth) + 1 && rect.top >= bounds.top && rect.bottom <= bounds.bottom + 1;
+        });
+        return !!header && visibleActions && img?.complete && img.naturalWidth > 0 &&
           document.querySelector('.pc-lockup__word')?.textContent === 'yourlegalaid' &&
           document.querySelector('#incoming-email').classList.contains('pc-textarea') &&
           document.documentElement.scrollWidth <= innerWidth+1;
