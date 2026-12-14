@@ -26,11 +26,11 @@ Open the toolbar popup or press **Alt+O** on a supported page. Enter a draft, se
 
 <img src="assets/popup-live.png" width="440" alt="Toolbar popup with GC Review selected and a sample NDA request">
 
-### Project memory · 2.0 draft
+### Project memory
 
 Open **Memory** or press **Alt+Shift+M**. Choose a project to find related notes, decisions and earlier work. New entries start private. Check individual excerpts before a rewrite or a suggested reply in ChatGPT, Claude or Gemini. Temporary mode skips workspace history and draft recovery.
 
-[Try Memory offline, manage privacy and set up optional Google Drive selection](docs/project-memory.md). This feature is in the draft build. The latest published download is still 1.16.0.
+[Try Memory offline, manage privacy and set up optional Google Drive selection](docs/project-memory.md).
 
 ### Quick commands and automatic choices
 

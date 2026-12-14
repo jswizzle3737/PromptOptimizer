@@ -1,6 +1,6 @@
 # PromptOptimizer changes
 
-## 2.0.0 · Draft
+## 2.0.0
 
 - Add [project memory](docs/project-memory.md) with temporary sessions, private entries, searchable notes, retention controls and portable backups.
 - Rank related work locally with verified offline embeddings, concepts and keywords. Review individual excerpts before sending a rewrite or chat reply.

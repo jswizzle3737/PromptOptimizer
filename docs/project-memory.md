@@ -1,10 +1,10 @@
-# Project memory · 2.0 draft
+# Project memory · 2.0
 
-Use a project to bring the same decisions, requirements and examples into different chats. A project stays in this Chrome profile. The published 1.16.0 download predates Memory.
+Use a project to bring the same decisions, requirements and examples into different chats. A project stays in this Chrome profile. Memory requires version 2.0 or later.
 
 ## Try it offline
 
-1. In the draft build, open **Memory** from the toolbar or Settings, or press **Alt+Shift+M**. A new workspace starts in **Temporary**. This workspace skips history and draft recovery. Existing popup history, email recovery and any separately enabled site rules keep their own settings.
+1. Open **Memory** from the toolbar or Settings, or press **Alt+Shift+M**. A new workspace starts in **Temporary**. This workspace skips history and draft recovery. Existing popup history, email recovery and any separately enabled site rules keep their own settings.
 2. Choose **＋ Project**, name it, then choose **＋ New**. Try a **Requirement** called “Browser support” with the text “Keep compatibility with Chrome 140.”
 3. Clear **Keep private** for this example and choose **Save memory**. Private entries remain searchable but cannot enter a rewrite or reply.
 4. Type “Plan the browser extension upgrade” in **Draft**. Check the relevant entry and read **Context preview**. Choose the offline engine and **Optimize**. Edit or copy the result. Removing a reference clears the old result.
@@ -46,7 +46,7 @@ To save manual rewrites automatically, add one exact HTTPS origin per line and c
 
 **Synced files** work without Google sign-in in the extension. Choose **Import → Google Drive → Choose synced Drive file** and pick a supported text file in your local Drive folder. The same file chooser works for locally available OneDrive files. For Gmail and Outlook use selected text or the Email replies workspace.
 
-**Web Picker** requires a separately hosted companion. The draft includes the [source page](../integrations/picker.html). It is excluded from the extension ZIP so that Google scripts run only on the external page. No hosted instance or Google credentials are supplied.
+**Web Picker** requires a separately hosted companion. The repository includes the [source page](../integrations/picker.html). It is excluded from the extension ZIP so that Google scripts run only on the external page. No hosted instance or Google credentials are supplied.
 
 1. In one Google Cloud project enable the Google Picker API and Google Drive API. Configure OAuth consent and any required test users. See [Google Picker setup](https://developers.google.com/workspace/drive/picker/guides/overview) and [Drive scopes](https://developers.google.com/workspace/drive/api/guides/api-specific-auth).
 2. Create a **Web application** OAuth client. Allow the exact HTTPS origin you control. Restrict a browser API key to Google Picker API and the HTTPS site's referrers. Use a dedicated trusted origin with no third-party analytics.
@@ -59,4 +59,4 @@ The companion requests Google's per-file `drive.file` scope, which permits chang
 
 Run `node --test unit/*.test.mjs`, `node release-tools/memory-benchmark.mjs` and `node package.mjs`. The benchmark times searches over 5,000 short generated records, excluding model loading, disk and rendering. The retrieval comparison uses 20 authored paraphrases and is specific to that sample. Model conversion and input integrity checks are in [pack-embeddings.py](../release-tools/pack-embeddings.py).
 
-Chrome CI uses synthetic chat pages, mock providers and unpacked upgrade tests. Picker tests simulate Google responses. Before release, use non-sensitive test data on each live chat site, verify consent and insertion without submission, and check that navigating away blocks stale insertion. For a deployed companion, test account denial, cancellation, one document export and revocation with an authorized test account.
+Chrome CI uses synthetic chat pages, mock providers and unpacked upgrade tests. Picker tests simulate Google responses. To verify your setup, use non-sensitive test data on each live chat site, verify consent and insertion without submission, and check that navigating away blocks stale insertion. For a deployed companion, test account denial, cancellation, one document export and revocation with an authorized test account.
