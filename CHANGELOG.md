@@ -1,5 +1,12 @@
 # PromptOptimizer changes
 
+## 1.16.1
+
+- Strengthen suggested-reply checks for consequential repository changes, including mixed-language instructions and Unicode punctuation.
+- Reject unexpected response fields, hidden display controls and contradictory refusal or tool-call output; recover valid fenced partial responses.
+- Clarify that detected credential values are redacted before provider requests; keep explicit consent and charge warnings.
+- Add security, provider compatibility, multilingual and storage-quota regressions. No new extension permissions.
+
 ## 1.16.0
 
 - Verify FreeLLMAPI text generation before saving a setup. Test fast and reasoning routes separately and distinguish model discovery from generation.
