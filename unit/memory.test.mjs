@@ -44,10 +44,17 @@ test('memory bridge fails closed for content, child frames and forged paths',()=
   } finally {globalThis.chrome=prev;}
 });
 test('memory capacity counts updates across projects',()=>{
-  assert.throws(()=>checkCapacity([{bytes:LIMITS.bytes}],1,1,50));
+  assert.throws(()=>checkCapacity([{bytes:LIMITS.bytes,count:1}],1,1,50));
   assert.throws(()=>checkCapacity([],1,5001,50));
   assert.throws(()=>checkCapacity([],1,1,51));
-  assert.doesNotThrow(()=>checkCapacity([{bytes:LIMITS.bytes}],-10,5000,50));
+  assert.doesNotThrow(()=>checkCapacity([{bytes:LIMITS.bytes,count:1}],-10,4999,50));
+  const full=[{bytes:100,count:4999},{bytes:100,count:1}];
+  assert.throws(()=>checkCapacity(full,100,1,50));
+  assert.doesNotThrow(()=>checkCapacity([{bytes:100,count:4998},{bytes:100,count:1}],100,1,50));
+  assert.doesNotThrow(()=>checkCapacity(full,100,0,50));
+  const legacy=[{bytes:100,count:5001},{bytes:100,count:1}];
+  assert.doesNotThrow(()=>checkCapacity(legacy,-10,-1,50));
+  assert.throws(()=>checkCapacity(legacy,100,1,50));
 });
 const corpus=[
   ['Troubleshoot Chromium addon crashes','instructions I used when fixing browser integration failures'],

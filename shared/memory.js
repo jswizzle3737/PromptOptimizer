@@ -49,10 +49,11 @@ export function normalizeRecord(input, settings, now=Date.now()) {
   return row;
 }
 
-export function checkCapacity(projects, delta, count, limit) {
+export function checkCapacity(projects, delta, countDelta, limit) {
   if (!Number.isSafeInteger(limit) || limit<1 || limit>50) throw Error('Choose a limit between 1 and 50 MiB.');
   const total = projects.reduce((sum,p)=>sum+p.bytes,0);
-  if (total+delta>LIMITS.bytes || count>LIMITS.items) throw Error('Memory limit reached. Export and remove unused entries.');
+  const totalCount = projects.reduce((sum,p)=>sum+p.count,0);
+  if (total+delta>LIMITS.bytes || (countDelta>0 && totalCount+countDelta>LIMITS.items)) throw Error('Memory limit reached. Export and remove unused entries.');
 }
 
 let opening;
@@ -201,7 +202,7 @@ export async function changeProject(expected, change, settings) {
       added++;
     }
     const size=kept.reduce((n,row)=>n+bytes(row),0);
-    checkCapacity(projects,size-before,kept.length,project.limit);
+    checkCapacity(projects,size-before,kept.length-project.count,project.limit);
     if (size>project.limit*1024*1024) throw Error('Project storage limit reached. Increase the limit or delete entries.');
     Object.assign(project,{bytes:size,count:kept.length,revision:project.revision+1});
     p.put(project);
