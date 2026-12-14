@@ -35,7 +35,7 @@ test('ship list contains only runtime files and covers relative module and HTML 
   assert.equal(files.length, new Set(files).size);
   for (const file of files) {
     assert.ok(lstatSync(new URL('../' + file, import.meta.url)).isFile(), file);
-    assert.match(file, /^(?:manifest\.json|assets\/logo\.png|icons\/icon-\d+\.png|(?:background|content|offscreen|options|popup|shared)\/[\w-]+\.(?:css|html|js))$/);
+    assert.match(file, /^(?:manifest\.json|assets\/(?:logo\.png|potion-q4\.bin|potion-LICENSE\.txt)|icons\/icon-\d+\.png|(?:background|content|offscreen|options|popup|shared)\/[\w-]+\.(?:css|html|js))$/);
     if (!/\.(js|html)$/.test(file)) continue;
     const references = file.endsWith('.html')
       ? /\b(?:src|href)=["']([^"']+\.(?:js|css|png))["']/g

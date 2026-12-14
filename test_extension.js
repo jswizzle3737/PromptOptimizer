@@ -237,6 +237,7 @@ async function verifyProjectMemory(extensionId) {
           };
         });
         const before=await history();
+        await wait(()=>$('match').options[0].textContent.includes('local vectors'),'verified packaged embeddings');
         const one=await memory.newProject('One',{}), two=await memory.newProject('Two',{});
         const entry={type:'Instruction',text:'Check Chromium extension compatibility.',title:'Protocol',private:false};
         const original=await memory.changeProject(one,{entries:[entry,entry,{...entry,text:'Private sentinel',private:true}]},{});

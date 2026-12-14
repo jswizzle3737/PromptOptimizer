@@ -9,6 +9,7 @@ import { maskSensitive } from '../shared/secrets.js';
 import { TYPES, active, allowed, assertSafe, changeProject, listProjects, newProject, observeMemory, purgeExpired, selectedRecords, snapshot } from '../shared/memory.js';
 import { conflicts, search, pack, contextLimit } from '../shared/memory-search.js';
 import { REPLY_INTENT_LABELS, REPLY_HOSTS, continuationText } from '../shared/suggested-replies.js';
+import { loadVectors } from '../shared/embeddings.js';
 import { chooseDriveFile } from './picker.js';
 
 if (window.top!==window || !(await requireProtectedStorageUI())) throw Error('Private storage unavailable.');
@@ -57,6 +58,7 @@ document.querySelector('main').hidden=false;
 
 let project=null,rows=[],capture={},current=null,operation=0,loading=0,queryRun,editing,shown=15,resultIsReply=false;
 const picks=new Map();
+let vectors;
 let importVersion=0, exportVersion=0, driveController=null, targetProjectId='', pendingConsent=null;
 function invalidateImports() {
   importVersion++;
@@ -164,7 +166,7 @@ async function refresh() {
   const draft=$('draft').value.trim() || capture.turns?.at(-1)?.text || '';
   const suggest=!q && !!draft && !$('archive').checked;
   try {
-    const options=filters();
+    const options={...filters(),vectors};
     const matches=await search(rows,project?.id,q || (suggest?draft:''),{...options,suggest},signal);
     if (signal.aborted) return;
     // Preserve access to the rest of the project when suggestions are scarce.
@@ -533,6 +535,14 @@ window.addEventListener('pageshow',e=>{if(e.persisted) location.reload();});
 try {
   await purgeExpired();
   await load();
+  loadVectors().then(rank=>{
+    vectors=rank;
+    $('match').options[0].textContent='Hybrid · local vectors';
+    refresh();
+  }).catch(()=>{
+    $('match').options[0].textContent='Keywords + concepts';
+    notice('Offline embeddings unavailable. Keyword and concept search remain available.');
+  });
   if (location.hash) {
     const res=await chrome.runtime.sendMessage({type:'TAKE_MEMORY',id:location.hash.slice(1)});
     if (!res.success) throw Error('Capture expired. Reopen Memory from the original page.');

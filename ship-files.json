@@ -2,6 +2,8 @@
   "//": "Explicit runtime files shared by package.mjs and the browser fixture. Never include folders, development files or documentation images.",
   "files": [
     "assets/logo.png",
+    "assets/potion-LICENSE.txt",
+    "assets/potion-q4.bin",
     "background/email-style-bridge.js",
     "background/memory.js",
     "background/service-worker.js",
@@ -33,6 +35,7 @@
     "shared/clarify.js",
     "shared/components.css",
     "shared/email-draft.js",
+    "shared/embeddings.js",
     "shared/engines.js",
     "shared/frameworks.js",
     "shared/icons.js",
