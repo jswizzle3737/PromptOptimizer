@@ -26,6 +26,12 @@ Open the toolbar popup or press **Alt+O** on a supported page. Enter a draft, se
 
 <img src="assets/popup-live.png" width="440" alt="Toolbar popup with GC Review selected and a sample NDA request">
 
+### Project memory
+
+Open **Memory** or press **Alt+Shift+M**. Choose a project to find related notes, decisions and earlier work. New entries start private. Check individual excerpts before a rewrite or a suggested reply in ChatGPT, Claude or Gemini. Temporary mode skips workspace history and draft recovery.
+
+[Try Memory offline, manage privacy and set up optional Google Drive selection](docs/project-memory.md).
+
 ### Quick commands and automatic choices
 
 - Type `/improve`, `/shorten` or `/review` followed by a space and your draft in an enabled editor. Press **Ctrl + Space** to open the optimizer. Check the framework, then select **Optimize**.

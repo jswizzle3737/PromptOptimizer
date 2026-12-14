@@ -1,0 +1,78 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="referrer" content="strict-origin">
+<title>Choose a Drive file · PromptOptimizer</title>
+<style>
+ body{font:16px/1.5 system-ui;max-width:42rem;margin:8vh auto;padding:1rem;color-scheme:light dark}
+ button{font:inherit;padding:.7em 1.1em;cursor:pointer}
+</style>
+<h1>Choose one Google Drive file</h1>
+<p>Open a Google Doc, plain text or Markdown file. Review it in PromptOptimizer before saving. The extension receives only the file name and text.</p>
+<button disabled>Sign in and choose a file</button>
+<p role="status">Loading Google Picker…</p>
+<script src="https://accounts.google.com/gsi/client"></script>
+<script src="https://apis.google.com/js/api.js"></script>
+<script>
+'use strict';
+// Configure on a dedicated HTTPS origin. This standalone page is never packaged.
+const extension='chrome-extension://REPLACE_WITH_EXTENSION_ID';
+const clientId='REPLACE_WITH_WEB_CLIENT_ID';
+const appId='REPLACE_WITH_PROJECT_NUMBER';
+const apiKey='REPLACE_WITH_REFERRER_RESTRICTED_PICKER_KEY';
+const button=document.querySelector('button'), statusLine=document.querySelector('[role=status]');
+const nonce=location.hash.slice(1);
+history.replaceState(null,'',location.pathname);
+const scope='https://www.googleapis.com/auth/drive.file';
+const types=['text/plain','text/markdown','application/vnd.google-apps.document'];
+function reset() {
+  statusLine.textContent='Unable to import. Check your authorization and choose a supported file up to 100,000 characters.';
+  button.disabled=false;
+}
+async function readFile(file,token) {
+  if (!types.includes(file.mimeType) || !/^[a-zA-Z0-9_-]+$/.test(file.id)) throw Error();
+  const suffix=file.mimeType===types[2]?'/export?mimeType=text%2Fplain':'?alt=media';
+  const response=await fetch('https://www.googleapis.com/drive/v3/files/'+file.id+suffix,{
+    headers:{Authorization:'Bearer '+token},redirect:'error',credentials:'omit',cache:'no-store',signal:AbortSignal.timeout(30000)
+  });
+  if (!response.ok) throw Error();
+  const reader=response.body.getReader(),decoder=new TextDecoder('utf-8',{fatal:true});
+  let text='';
+  try {
+    for (;;) {
+      const {done,value}=await reader.read();
+      if (done) break;
+      text+=decoder.decode(value,{stream:true});
+      if (text.length>100000) throw Error();
+    }
+    text+=decoder.decode();
+  } finally {await reader.cancel();}
+  if (!text.trim() || text.length>100000) throw Error();
+  window.opener.postMessage({type:'po-drive-selection',nonce,name:file.name,text},extension);
+  statusLine.textContent='Return to PromptOptimizer to review the file.';
+}
+if (window.opener && /^[a-f0-9-]{36}$/.test(nonce) && /^chrome-extension:\/\/[a-p]{32}$/.test(extension)) {
+  if (!window.gapi || !window.google?.accounts?.oauth2) {
+    statusLine.textContent='Google services could not load. Close this window and choose a synced file or try again.';
+  } else gapi.load('picker',()=>{
+    const client=google.accounts.oauth2.initTokenClient({
+      client_id:clientId,scope,include_granted_scopes:false,
+      error_callback:reset,
+      callback:response=>{
+        if (!response.access_token || response.error || !google.accounts.oauth2.hasGrantedAllScopes(response,scope)) return reset();
+        const picker=new google.picker.PickerBuilder().setAppId(appId).setDeveloperKey(apiKey)
+          .setOAuthToken(response.access_token).addView(new google.picker.DocsView().setMimeTypes(types.join(',')))
+          .setCallback(data=>{
+            if (data.action==='picked') readFile(data.docs?.[0],response.access_token).catch(reset);
+            if (data.action==='cancel') button.disabled=false;
+          }).build();
+        picker.setVisible(true);
+      }
+    });
+    statusLine.textContent='Ready. Google will ask for access to files you choose.';
+    button.disabled=false;
+    button.onclick=()=>{button.disabled=true;client.requestAccessToken();};
+  });
+} else statusLine.textContent='Configure this companion first, then open it from PromptOptimizer Memory.';
+</script>
+</html>

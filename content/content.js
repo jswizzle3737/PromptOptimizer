@@ -593,6 +593,7 @@
               <span class="pc-switch__track"><span class="pc-switch__thumb"></span></span>
               <span class="pc-switch__label">Use page context</span>
             </label>
+            <button type="button" class="pc-btn pc-btn--ghost pc-btn--sm" id="pc-memory" title="Review this draft privately with project memory">Memory</button>
             <button type="button" class="pc-btn pc-btn--ghost pc-btn--sm" id="pc-ask-btn"
                     title="Answer up to three questions before the rewrite">
               <span data-icon="brain" data-icon-size="13"></span><span>Ask me first</span>
@@ -600,6 +601,7 @@
           </div>
           <div id="pc-answer-slot" hidden>
             <label><input type="checkbox" id="pc-answer-toggle"> Include the last answer excerpt once</label>
+            <button type="button" class="pc-linkbtn" id="pc-memory-chat">Review visible chat in Memory</button>
             <textarea id="pc-answer-preview" class="pc-textarea" rows="3" readonly hidden aria-label="Last answer excerpt to share"></textarea>
           </div>
           <div id="pc-secret-slot"></div>
@@ -718,6 +720,50 @@
     const assistRow = $('#pc-assist-row');
     const contextToggle = $('#pc-context-toggle');
     const adapter = suggestedReplies?.createReplyAdapter(location.hostname);
+    let transfer;
+    function visibleChat() {
+      const previous=backdrop.style.visibility;
+      try {
+        backdrop.style.visibility='hidden';
+        if (!adapter || adapter.streaming()) return null;
+        return suggestedReplies.visibleReplySnapshot(adapter);
+      } catch { return null; }
+      finally {backdrop.style.visibility=previous;}
+    }
+    async function openWorkspace(event,withChat) {
+      if (!event.isTrusted || busy || !siteAvailable || !isModalOpen) return;
+      const snap=withChat ? visibleChat() : null;
+      if (withChat && !snap) return toast('Scroll to a completed answer and try again.','neutral');
+      const target=adapter?.composer();
+      const ticket=target ? crypto.randomUUID() : null;
+      transfer={ticket,target,initial:target && getElementValue(target),route:location.href,snap,expires:Date.now()+1800000};
+      const input={ticket,draft:rawInput.value,turns:snap?.context,
+        text:withChat ? snap.context.map(t=>t.role+' · '+t.text).join('\n\n') : latest || rawInput.value,
+        type:withChat?'Conversation':'Prompt'};
+      try {
+        const result=await chrome.runtime.sendMessage({type:'OPEN_MEMORY',input});
+        if (!result?.success) throw Error();
+      } catch {toast('Open Memory from the toolbar.','danger');}
+    }
+    $('#pc-memory').onclick=e=>openWorkspace(e,false);
+    $('#pc-memory-chat').onclick=e=>openWorkspace(e,true);
+    chrome.runtime.onMessage.addListener((m,sender,respond)=>{
+      if (sender.id!==chrome.runtime.id || !['CHECK_CHAT','INSERT_MEMORY'].includes(m?.type)) return;
+      const t=transfer;
+      if (!t?.ticket || t.ticket!==m.ticket || !siteAvailable || busy || Date.now()>t.expires ||
+          t.route!==location.href || t.target!==adapter?.composer() || !t.target.isConnected ||
+          getElementValue(t.target)!==t.initial || (t.snap && !suggestedReplies.sameReplySnapshot(t.snap,visibleChat()))) {
+        respond(false); return;
+      }
+      if (m.type==='CHECK_CHAT') {respond(true); return;}
+      if (sender.url?.split('#')[0]!==chrome.runtime.getURL('options/memory.html') ||
+          !document.hasFocus() || typeof m.text!=='string' || !m.text.trim() || (m.reply && t.initial.trim())) {respond(false);return;}
+      transfer=null;
+      if (isModalOpen) closeModal();
+      const ok=getElementValue(t.target)===t.initial && insertTextIntoElement(t.target,m.text,{onlyIfEmpty:!!m.reply});
+      if (ok) offerInsertionUndo(t.target,t.initial);
+      respond(!!ok);
+    });
     const answerToggle = $('#pc-answer-toggle');
     const answerPreview = $('#pc-answer-preview');
     $('#pc-answer-slot').hidden = !adapter;
@@ -1706,6 +1752,7 @@
         setStatus('Done', 'success');
         toast(data.refinement ? 'Prompt refined' : 'Prompt optimized', 'success');
       }
+      if (data.memoryWarning) toast(data.memoryWarning,'neutral');
       if (data.historyWarning) toast(data.historyWarning, 'neutral');
       editableCtrl?.setEditable(Boolean(latest && !busy));
       resultActions?.update(actionState());
@@ -1852,7 +1899,7 @@
       return lines.join('\n');
     }
 
-    async function runOptimization() {
+    async function runOptimization(event) {
       if (busy) { (currentRun || clarifyRun)?.cancel(); return; }
       const text = rawInput.value.trim();
       if (!text) {
@@ -1868,7 +1915,8 @@
       const conversation = attachedAnswer?.signature;
       answerToggle.disabled = true;
       try {
-        await runRequest({ action: 'optimize', text, variantCount, context: pageContext(text), conversation });
+        await runRequest({ action: 'optimize', text, variantCount, context: pageContext(text), conversation,
+          rememberApproved:Boolean(event?.isTrusted && adapter && !conversation) });
       } finally {
         resetAnswer();
         answerToggle.disabled = false;
@@ -1880,7 +1928,7 @@
     rawInput.addEventListener('keydown', e => {
       if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
         e.preventDefault();
-        runOptimization();
+        runOptimization(e);
       }
     });
 

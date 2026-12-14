@@ -1,5 +1,12 @@
 # PromptOptimizer changes
 
+## 2.0.0
+
+- Add [project memory](docs/project-memory.md) with temporary sessions, private entries, searchable notes, retention controls and portable backups.
+- Rank related work locally with verified offline embeddings, concepts and keywords. Review individual excerpts before sending a rewrite or chat reply.
+- Capture selected text, visible conversations and email drafts on request. Import local or synced text files and optionally connect a separately hosted Google Drive picker.
+- Check chat insertion on ChatGPT, Claude and Gemini fixtures and verify upgrades from 1.7.2, 1.8.0 and 1.16.0.
+
 ## 1.16.0
 
 - Verify FreeLLMAPI text generation before saving a setup. Test fast and reasoning routes separately and distinguish model discovery from generation.

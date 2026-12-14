@@ -25,15 +25,20 @@ export function detectSecrets(text) {
   return PATTERNS.filter(([, re]) => re.test(s)).map(([label]) => label);
 }
 
-// The table lives in this request closure only. Never restore credentials:
-// an untrusted model could echo a secret into a different part of a draft.
-export function maskSensitive(value) {
-  const original = String(value ?? '');
+export function redactCredentials(original) {
   let text = original.replace(/-----BEGIN (?:[A-Z]+ )*PRIVATE KEY-----[\s\S]*?(?:-----END (?:[A-Z]+ )*PRIVATE KEY-----|$)/g, '[REDACTED]');
   for (const [, pattern] of PATTERNS) {
     text = text.replace(new RegExp(pattern.source, pattern.flags + 'g'), '[REDACTED]');
   }
   text = text.replace(/\b(?:authorization\s*:\s*bearer\s+|(?:api[_-]?key|access[_-]?token|client[_-]?secret)\s*[:=]\s*)[^\s<>,;]{6,}/gi, '[REDACTED]');
+  return text;
+}
+
+// The table lives in this request closure only. Never restore credentials:
+// an untrusted model could echo a secret into a different part of a draft.
+export function maskSensitive(value) {
+  const original = String(value ?? '');
+  let text = redactCredentials(original);
   const table = new Map();
   const ids = new Map();
   const prefix = 'PO_' + crypto.randomUUID().replaceAll('-', '').slice(0, 12) + '_';
