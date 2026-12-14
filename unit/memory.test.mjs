@@ -161,3 +161,13 @@ test('concept ranking resists incidental keyword matches without cross-project l
   assert.equal((await search(identifiers,'one','ZXQ907',{keyword:true}))[0].row.id,'exact');
   assert.equal((await search(identifiers,'one','ZXQ907'))[0].row.id,'exact');
 });
+
+// Expiry must be checked again after asynchronous search yields.
+test('search excludes a memory that expires during a yield',async()=>{
+  const rows=Array.from({length:129},(_,i)=>row(String(i),'Chrome permission'));
+  const pending=search(rows,'one','Chrome');
+  queueMicrotask(()=>{rows[0].expires=1;});
+  const results=await pending;
+  assert.equal(results.length,128);
+  assert.ok(!results.some(x=>x.row.id==='0'));
+});

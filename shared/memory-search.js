@@ -68,15 +68,21 @@ function similarity(a,b) {
 const cache=new WeakMap();
 export async function search(rows,project,query='',filter={},signal) {
   const docs=[],freq=new Map(),conceptFreq=new Map();
-  const q=encode(query);
-  let total=0;
+  const q=encode(query), hasQuery=!!query.trim(), semanticEnabled=!filter.keyword && q.vector.size>0;
+  const queryTerms=[...q.terms.keys()];
+  const literalQuery=hasQuery && !q.length ? fold(query) : '';
+  const sourceFilter=filter.source ? fold(filter.source) : '';
+  let total=0, lastYield=performance.now();
   for (let i=0;i<rows.length;i++) {
-    if (i && i%128===0) await (globalThis.scheduler?.yield?.() ?? new Promise(resolve=>setTimeout(resolve,0)));
+    if (i && i%128===0 && (i===128 || performance.now()-lastYield>=8)) {
+      await (globalThis.scheduler?.yield?.() ?? new Promise(resolve=>setTimeout(resolve,0)));
+      lastYield=performance.now();
+    }
     signal?.throwIfAborted();
     const r=rows[i];
     if (r.project!==project || !active(r) || !!r.archived!==!!filter.archive ||
       (filter.type && r.type!==filter.type) || (filter.platform && filter.platform!==r.platform) ||
-      (filter.source && !fold(r.source).includes(fold(filter.source))) ||
+      (sourceFilter && !fold(r.source).includes(sourceFilter)) ||
       r.created<(filter.from||0) || r.created>=(filter.until||Infinity)) continue;
     let doc=cache.get(r);
     if (!doc || doc.updated!==r.updated) {
@@ -90,24 +96,31 @@ export async function search(rows,project,query='',filter={},signal) {
     }
     docs.push({row:r,doc});
     total+=doc.length;
-    for (const k of q.terms.keys()) if (doc.terms.has(k)) freq.set(k,(freq.get(k)||0)+1);
-    for (const k of q.vector) if (doc.vector.has(k)) conceptFreq.set(k,(conceptFreq.get(k)||0)+1);
+    for (const k of queryTerms) if (doc.terms.has(k)) freq.set(k,(freq.get(k)||0)+1);
+    if (semanticEnabled) for (const k of q.vector) if (doc.vector.has(k)) conceptFreq.set(k,(conceptFreq.get(k)||0)+1);
   }
   const size=docs.length, mean=total/size || 1, out=[];
   // Weight uncommon concepts and reward coverage of the query, especially in titles.
-  const weights=new Map([...q.vector].map(k=>[k,Math.log(1+(size-(conceptFreq.get(k)||0)+.5)/((conceptFreq.get(k)||0)+.5))]));
-  const weightTotal=[...weights.values()].reduce((a,b)=>a+b,0);
-  const coverage=vector=>weightTotal ? [...weights].reduce((sum,[k,w])=>sum+(vector.has(k)?w:0),0)/weightTotal : 0;
+  const weights=semanticEnabled ? [...q.vector].map(k=>[k,Math.log(1+(size-(conceptFreq.get(k)||0)+.5)/((conceptFreq.get(k)||0)+.5))]) : [];
+  const weightTotal=weights.reduce((sum,[,w])=>sum+w,0);
+  const coverage=vector=>{
+    let sum=0;
+    for (const [k,w] of weights) if (vector.has(k)) sum+=w;
+    return weightTotal ? sum/weightTotal : 0;
+  };
+  const idf=new Map([...freq].map(([t,n])=>[t,Math.log(1+(size-n+.5)/(n+.5))]));
   for (const {row,doc} of docs) {
+    signal?.throwIfAborted();
+    if (!active(row)) continue;
     let lexical=0;
-    for (const t of q.terms.keys()) {
+    for (const t of queryTerms) {
       const hits=doc.terms.get(t);
-      if (hits) lexical+=Math.log(1+(size-freq.get(t)+.5)/(freq.get(t)+.5))*hits*2.2/(hits+1.2*(.25+.75*doc.length/mean));
+      if (hits) lexical+=idf.get(t)*hits*2.2/(hits+1.2*(.25+.75*doc.length/mean));
     }
-    const semantic=filter.keyword ? 0 : (similarity(q.vector,doc.vector)+coverage(doc.vector)+coverage(doc.titleVector))/3;
+    const semantic=!semanticEnabled ? 0 : (similarity(q.vector,doc.vector)+coverage(doc.vector)+coverage(doc.titleVector))/3;
     const pinned=['Instruction','Preference','Requirement'].includes(row.type) && filter.suggest;
-    const literal=query.trim() && !q.length && fold(row.title+' '+row.text).includes(fold(query));
-    if (query.trim() && !lexical && !semantic && !pinned && !literal) continue;
+    const literal=literalQuery && fold(row.title+' '+row.text).includes(literalQuery);
+    if (hasQuery && !lexical && !semantic && !pinned && !literal) continue;
     const score=lexical+semantic*8+(pinned?1:0)+(literal?2:0);
     out.push({row,score,reason:lexical||literal ? semantic?'Words + concepts':'Keyword' : semantic?'Concept match':pinned?'Project guidance':'Recent'});
   }
