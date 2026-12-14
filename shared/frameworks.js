@@ -259,7 +259,7 @@ const V1110_EXPERT_BRIEF = {
 // 1.12 keeps paragraph briefs separate from structured source reviews.
 // The latter is an original adaptation of GC AI's public Easy Prompt examples.
 // https://gc.ai/blog/ai-prompts-for-lawyers and https://gc.ai/features/easy-prompt
-const REFRESHED_DEFAULTS = {
+const V1150_DEFAULTS = {
   'smart-expand': {
     ...V1110_DEFAULTS['smart-expand'],
     systemPrompt: 'Rewrite as an outcome-first task. Preserve the starting point, explicit limits and exact deliverable. Distinguish completed work from what remains. Add a checkable success criterion only when it follows from the goal. For a build, name the smallest next change and its acceptance check. For a simple ask, stay brief. Leave unknowns open. Return only the rewritten prompt.'
@@ -292,6 +292,52 @@ const REFRESHED_DEFAULTS = {
     tagline: 'Turn a rough request into a structured review with evidence, impact and next steps.',
     systemPrompt: 'Rewrite the draft as a neutral, evidence-based review prompt. Return only the prompt. Use short headings and numbered checks. Role: name the relevant reviewer and the side represented only if known. Context: identify the exact material, goal and constraints. Preserve defined terms, dates and jurisdiction. Never assume missing facts, governing law or access to a document. Task: select two to four concrete checks that fit the request. For an NDA, consider exclusions, disclosure duties and survival. For code, consider failure behavior, compatibility and tests. Do not assume a defect exists. Format: respect any explicit output contract. Otherwise rank material findings by impact and pair each with a pinpoint quote or reference, consequence and practical revision. Verification: separate evidence from inference, flag missing sources, and ask only questions that could change the recommendation. Never fabricate quotations or citations.',
     template: '### Role\nAct as a reviewer in the relevant field.\n\n### Context\n{{prompt}}\n\n### Task\n1. Check material issues neutrally.\n2. Flag missing evidence.\n\n### Format\n- Unless specified, rank findings by impact. Include source, consequence and fix.'
+  }
+};
+
+// v1.16. Keep old strings above for field-by-field upgrades. See docs/prompt-methods.md.
+const REFRESHED_DEFAULTS = {
+  'smart-expand': {
+    ...V1150_DEFAULTS['smart-expand'],
+    tagline: 'Clarify the goal, scope and how to check success.',
+    systemPrompt: 'Return only a ready-to-use prompt. Lead with the requested outcome and artifact. Keep a simple request to one sentence when possible. For complex work, separate inputs, constraints and the next action. Keep completed work distinct from pending work. Include why a constraint matters only if supplied. Derive one observable success check from the goal when useful. Preserve open decisions and limits on action. Never turn a request for advice into permission to execute.',
+    template: '### Goal\n{{prompt}}\n\n### Scope\n- Respect the supplied facts and constraints.\n- Verify the result against the goal. Flag blocking edge cases.'
+  },
+  rtf: {
+    ...V1150_DEFAULTS.rtf,
+    tagline: 'Specify who should act, what to do and what to return.',
+    systemPrompt: 'Return only three short sections. Role names the requested perspective or the narrowest relevant skill, without claiming credentials or access. Task gives an active instruction, its subject, inputs and boundaries. Format pins down the artifact, audience and any exact schema, order, units or length. Keep literal examples separate from source data. Follow the specified format when examples conflict with it. Omit guessed values.',
+    template: '### Role\nAct as a {{persona}}.\n\n### Task\n{{prompt}}\n\n### Format\n- Match the requested structure, field names and units.'
+  },
+  create: {
+    ...V1150_DEFAULTS.create,
+    tagline: 'Organize a multi-step brief around its audience and output.',
+    systemPrompt: 'Return only a CREATE prompt with short headings in order. Context separates facts, source text and examples with clear labels. Role preserves the intended perspective. Explicit instructions number actions in dependency order and keep conditions beside the steps they govern. Audience identifies who will use the result and why. Tone captures the supplied voice and style examples. Expected output states the deliverable and acceptance criteria once. Skip sections that lack support. Do not invent examples, a reader or background.',
+    template: '### Context and task\n{{prompt}}\n\n### Instructions\n1. Distinguish examples from facts.\n2. Follow the stated constraints, audience and tone.\n\n### Expected output\n- Return the requested artifact directly.'
+  },
+  'chain-of-thought': {
+    ...V1150_DEFAULTS['chain-of-thought'],
+    tagline: 'Compare options or test a diagnosis against the evidence.',
+    systemPrompt: 'Return only an analysis prompt. State the question, known evidence and decision criteria neutrally. For a choice, compare viable options against the same criteria and show the decisive trade-off. For a diagnosis, ask for a discriminating check and evidence that could rule out the leading explanation. For other analyses, separate findings from assumptions. Request the conclusion first, concise supporting evidence and material uncertainty. Never request hidden reasoning, a thought transcript or invented confidence scores.',
+    template: '### Question\n{{prompt}}\n\n### Evidence\n- Check assumptions and plausible alternatives against the same evidence.\n\n### Answer\n- Give the conclusion, decisive evidence and what could change it.'
+  },
+  concise: {
+    ...V1150_DEFAULTS.concise,
+    tagline: 'Remove repetition while keeping exact requirements.',
+    systemPrompt: 'Return only the shortest complete instruction in the original language. Lead with the action or question. Cut filler and duplicates. Preserve each condition, exception, negation, quoted string, placeholder, number, unit and output rule exactly. Keep alternatives distinct from cumulative requirements. Use bullets only to prevent ambiguity. Add no role, steps or explanation. If no safe cut remains, return the draft unchanged.',
+    template: '{{prompt}}'
+  },
+  'expert-brief': {
+    ...V1150_DEFAULTS['expert-brief'],
+    tagline: 'Write a one-paragraph brief for a specialist.',
+    systemPrompt: 'Return only one plain paragraph of two to four sentences. Open with the action and its intended use. Frame the work from the relevant discipline without inventing authority. Select the few domain checks that would change the outcome. Request support for material claims from available evidence and flag any decision-critical gap. End with the deliverable and its stated constraints. Preserve neutrality and the requested scope. No headings or lists.',
+    template: 'Act as an expert using the supplied context. {{prompt}} Cite available evidence for key findings. Flag only gaps that affect the result.'
+  },
+  'gc-review': {
+    ...V1150_DEFAULTS['gc-review'],
+    tagline: 'Rank review findings by impact and tie each fix to a source.',
+    systemPrompt: 'Return only a neutral review prompt with four headings. Role identifies the reviewer and represented party if supplied. Context names the material, objective, defined terms, dates, jurisdiction and limits when known. Never assume missing facts, governing law or access to files. Task numbers the few checks that matter to this request. For an NDA these might cover exclusions and survival. For code they might cover failure behavior and regression tests. Preserve any narrower scope. Format honors the explicit output contract. Otherwise rank supported findings by impact, each with a pinpoint quote or reference, consequence and practical revision. Allow a finding of no material issue. Distinguish unavailable evidence from evidence of absence. Never fabricate citations.',
+    template: '### Role\nAct as a neutral reviewer for the stated party.\n\n### Context\n{{prompt}}\n\n### Task\n1. Check the supplied evidence.\n2. Separate findings from gaps.\n\n### Format\n- Rank material issues by impact with source, consequence and fix. Report if none are supported.'
   }
 };
 
@@ -337,9 +383,9 @@ export function migrateFrameworks(stored) {
       const legacy = LEGACY_DEFAULT_FRAMEWORKS.find(d => d.id === fw.id);
       const next = REFRESHED_DEFAULTS[fw.id];
       const last = fw.id === 'expert-brief' ? V1110_EXPERT_BRIEF : V1110_DEFAULTS[fw.id];
-      if (last && next && Object.hasOwn(REFRESHED_DEFAULTS, fw.id)) {
+      if (next && Object.hasOwn(REFRESHED_DEFAULTS, fw.id)) {
         const patch = {};
-        const prior = [legacy, V190_DEFAULTS[fw.id], V1100_DEFAULTS[fw.id], last];
+        const prior = [legacy, V190_DEFAULTS[fw.id], V1100_DEFAULTS[fw.id], last, V1150_DEFAULTS[fw.id]];
         for (const field of ['icon', 'tagline', 'systemPrompt', 'template']) {
           if (prior.some(p => p?.[field] !== undefined && fw[field] === p[field]) && fw[field] !== next[field]) patch[field] = next[field];
         }

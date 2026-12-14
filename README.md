@@ -13,9 +13,12 @@ Rewrite a draft in your browser, compare alternatives and insert the one you wan
 
 ### Connect FreeLLMAPI
 
-Start FreeLLMAPI at `http://127.0.0.1:31415` on the computer running Chrome. In Settings → API keys, paste your local key, fetch models, select a supported model, then test and save. The extension uses the OpenAI-compatible `/v1/models` and `/v1/chat/completions` endpoints. The server may forward requests upstream.
+1. Start [FreeLLMAPI](https://github.com/tashfeenahmed/freellmapi/blob/main/docs/en/clients/01-agent-clients.md) at `http://127.0.0.1:31415` on the computer running Chrome. Enable at least one upstream account and check it in the FreeLLMAPI Playground.
+2. In **Settings → API keys & models**, paste your unified key. Select **Use Auto** or fetch models and choose a chat model.
+3. Click **Test & save**. A short request to `/v1/chat/completions` must return text before the extension saves the key, model and timeout. A gateway can forward requests to a paid provider. A failed test keeps the previous setup. The general **Save changes** button saves edits without testing.
+4. Select **FreeLLMAPI** under **Engine & defaults** if needed. If task routing is enabled, test the fast and reasoning models separately under **Guidelines**. Clear either override to use the primary model and click **Save changes**.
 
-The popup shows local connectivity and models when FreeLLMAPI is selected. Choose a model from the dropdown if the server does not support `auto`. Offline templates work without a key. In **API keys & models**, the FreeLLMAPI prompt and email timeout ranges from 30 seconds to 2 minutes. The default is 45 seconds.
+**Online** in the popup means the model list loaded from `/v1/models`. If generation fails, check the selected model and the gateway logs for routing, account or quota errors. For slower models, increase the prompt and email timeout from the default 45 seconds to as much as 2 minutes. Offline templates work without a key.
 
 ## Quick tour
 
@@ -29,8 +32,16 @@ Open the toolbar popup or press **Alt+O** on a supported page. Enter a draft, se
 - With Replies enabled in a supported chat, type `/reply` or `/continue` alone and press **Ctrl + Space**. The first opens suggestions or consent. The second inserts a local continuation. Neither sends your message.
 - **Settings → Guidelines** lets you start on **Auto** and override its framework by selecting any tab. Optional FreeLLMAPI routing uses your fast model for grammar and suggested replies and your reasoning model for other provider tasks. Leave an ID blank to keep your usual model.
 - In the in-page optimizer, **Include visible excerpt of last answer once** previews up to 4,000 bytes from the latest visible answer. Approve sharing for the rewrite. This option resets after use and the rewrite skips history.
-- The popup separates session drafts by page URL. A local check flags changed requirements, references, scope and quantities. Review the result yourself since the check can miss changes in meaning.
+- The popup separates session drafts by tab and page URL. A local check flags changed requirements, references, scope and quantities. Review the result yourself since the check can miss changes in meaning.
 - Before provider requests, common email addresses, North American phone numbers and US Social Security numbers are replaced with temporary codes. Matching codes in a response are restored locally. Recognized credentials are redacted. This is a best-effort filter. Remove sensitive data yourself, especially from page context, examples and chat excerpts.
+
+### Reply preferences and diagnostics
+
+- **Settings → Suggested replies** saves separate chat and email languages. Auto follows the conversation. Set a tone per site, with optional overrides for engineering and email chats.
+- Use **Retry** for a missing suggestion after the cooldown. Undo a chat insertion within ten seconds while the editor is unchanged.
+- **Settings → Usage & backup → Check connection** tests the saved FreeLLMAPI key against the local model list. Download a JSON report with version, model counts, availability and request timing. It excludes model IDs, keys and conversation content.
+- Explicitly routed models must appear in the first 500 accepted model IDs. Discovery caps the response at 1 MiB and retries a connection failure once.
+- On update, recognized secrets and personal details in existing prompt history are replaced with labels. Redaction is permanent for matching history text and can miss sensitive content. Draft recovery stores the actual draft for the browser session.
 
 ### Quick controls
 
@@ -81,7 +92,7 @@ For Gmail, open the toolbar popup while Gmail is active and turn on the **Gmail 
 
 Answer first. Use short headings and bullets for longer prose. Keep the fewest words that preserve meaning and evidence. Explicit requirements for length, language, tone and output format take priority. A JSON-only request should produce JSON without prose or Markdown.
 
-The seven frameworks and task modes apply this guidance to provider and offline rewrites. Upgrades refresh untouched built-in fields and preserve edited fields and custom frameworks.
+The seven [frameworks and their sources](docs/prompt-methods.md) describe how we apply this guidance to provider and offline rewrites. Upgrades refresh untouched built-in fields and preserve edited fields and custom frameworks.
 
 | Framework | What it does |
 |---|---|

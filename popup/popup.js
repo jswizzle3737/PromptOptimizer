@@ -106,7 +106,7 @@ document.addEventListener('DOMContentLoaded', async () => {
   function updateResultTabs() { resultTabs.refresh(state.latest, state.original, state.busy); }
   // Scope work to the conversation without storing a browsing URL in the key.
   const sessionTab = await activeTab();
-  const namespace = sessionTab?.url || 'tab-' + (sessionTab?.id ?? 'standalone');
+  const namespace = JSON.stringify([sessionTab?.id ?? 'standalone', sessionTab?.url || '']);
   const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(namespace));
   const SESSION_KEY = 'promptcraft_popup_session.' + Array.from(new Uint8Array(digest), b => b.toString(16).padStart(2, '0')).join('');
   const undoStack = createUndoStack(25);
@@ -236,14 +236,15 @@ document.addEventListener('DOMContentLoaded', async () => {
       const ids = await discoverModels(key);
       if (revision !== generation) return;
       list(ids);
-      health.textContent = 'Connected';
-      health.title = 'FreeLLMAPI · '+ids.length+' models advertised';
-      health.dataset.state = 'ok';
+      const missing = current !== 'auto' && !ids.includes(current);
+      health.textContent = missing ? 'Unlisted' : 'Online';
+      health.title = 'Gateway reachable · '+ids.length+' models listed. Test generation in Settings → API keys & models.';
+      health.dataset.state = missing ? 'offline' : 'ok';
       check.textContent = 'Refresh';
     } catch(error) {
       if (revision !== generation) return;
       health.dataset.state = 'offline';
-      health.textContent = 'Offline';
+      health.textContent = /key/i.test(error.message) ? 'Check key' : 'Offline';
       health.title = error.message;
     } finally {
       if (revision === generation) {
@@ -252,7 +253,7 @@ document.addEventListener('DOMContentLoaded', async () => {
       }
     }
   }
-  check.onclick = () => check.textContent==='Set up' ? chrome.runtime.openOptionsPage() : refreshLocal();
+  check.onclick = () => check.textContent==='Set up' ? chrome.tabs.create({url:chrome.runtime.getURL('options/options.html#sec-keys')}) : refreshLocal();
   models.onchange = async () => {
     models.disabled = true;
     try { await writeUserData('saveSettings',{freellmapiModel:models.value}); }
@@ -1065,6 +1066,7 @@ document.addEventListener('DOMContentLoaded', async () => {
         return;
       }
       if (preRunSnapshot) pushUndoSnapshot(preRunSnapshot);
+      else if (isOptimize) pushUndoSnapshot({ text:payload.text, original:payload.text, framework:state.framework });
       if (payload.kind === 'custom') resultActions.clearCustomInput();
       applyResult(data, isOptimize ? payload.text : state.original);
     } catch (err) {
@@ -1142,7 +1144,7 @@ document.addEventListener('DOMContentLoaded', async () => {
           structured_tokens:'Structured references preserved',drift_rejected:'Correction changed too much'}[result.skipped] || 'No correction needed'));
         return;
       }
-      pushUndoSnapshot();
+      pushUndoSnapshot(currentSnapshot() || {text, original:text, framework:state.framework});
       applyResult({...result,optimized:result.repaired},text);
       setStatus('Grammar checked','success');
     } catch(error) {setStatus('Check failed','danger');toast(error.message,'danger');}
