@@ -573,7 +573,10 @@ async function testReplyIntegration({ optionsClient, saveSiteSettings, requests,
         await until("document.querySelector('#results input:not(:disabled)')!==null",'save');
         await read("document.querySelector('#results input').click();document.querySelector('#replies').click()");
         await until("document.querySelector('#approve').open",'consent');
-        if (!await read("document.querySelector('#outgoing').textContent.includes('Verify the offline build.')")) throw Error('Missing memory preview');
+        const preview=await read("Array.from(document.querySelectorAll('#outgoing article'),a=>[a.firstChild.textContent,a.lastChild.textContent])");
+        if (preview.at(-1)?.[1]!=='Verify the offline build.' || !preview.at(-1)[0].includes('M1 · Requirement · Checklist rule') ||
+            request.turns.some((t,i)=>preview[i]?.[0]!== (t.role==='user'?'You':'Assistant') || preview[i]?.[1]!==t.text))
+          throw Error('Consent must show the original chat roles, exact text and the selected memory');
         const count=memoryRequests.length;
         await realClick('send');
         await until("!document.querySelector('#response').hidden",'suggestions');

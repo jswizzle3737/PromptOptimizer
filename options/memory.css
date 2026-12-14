@@ -42,10 +42,10 @@ article strong{font-size:15px}
 article label{color:var(--text-primary);flex:1}
 article small{display:block;margin-top:4px}
 #results article:has(:checked){border-color:var(--accent)}
-pre,#preview{white-space:pre-wrap;overflow-wrap:anywhere;background:var(--bg-canvas);border:1px solid var(--border-default);border-radius:10px;padding:14px;font:inherit;font-size:13px;max-height:320px;overflow:auto}
-#preview article:first-child{padding-top:0;border:0}
-#preview article:last-child{padding-bottom:0}
-#preview article p{display:block;overflow:visible}
+pre,#preview,#outgoing{white-space:pre-wrap;overflow-wrap:anywhere;background:var(--bg-canvas);border:1px solid var(--border-default);border-radius:10px;padding:14px;font:inherit;font-size:13px;max-height:320px;overflow:auto}
+:is(#preview,#outgoing) article:first-child{padding-top:0;border:0}
+:is(#preview,#outgoing) article:last-child{padding-bottom:0}
+:is(#preview,#outgoing) article p{display:block;overflow:visible;white-space:pre-wrap}
 #notice:not(:empty),#feedback:not(:empty),dialog [role=alert]{padding:10px 14px;background:var(--accent-soft);border-left:3px solid var(--accent);margin-top:12px}
 #choices button,#existingList button{text-align:left;width:100%;margin-bottom:6px;overflow-wrap:anywhere}
 dialog{width:min(580px,94vw);margin:auto;max-height:90dvh;overflow:auto;color:var(--text-primary);box-shadow:var(--shadow-2)}

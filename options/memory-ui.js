@@ -90,7 +90,7 @@ function route(mode) {
   const budget=contextLimit(engine,draft,isReply);
   const context=pack(selected(),draft,budget);
   const memory={project:project && {id:project.id,revision:project.revision},ids:[...picks.keys()],preview:context.serialized};
-  return {draft,budget,context,memory};
+  return {draft,budget,context,memory,isReply};
 }
 function preview() {
   const area=$('preview');
@@ -410,7 +410,19 @@ $('drive').onclick=guard(async()=>{
 function approve(destination,plan,extra='') {
   pendingConsent?.(false);
   $('destination').textContent=destination+' May use a paid provider. Includes your configured instructions. Excerpts may contain personal information.';
-  $('outgoing').textContent=[plan.draft,extra,plan.context.serialized].filter(Boolean).join('\n\n');
+  const outgoing=$('outgoing');
+  outgoing.replaceChildren();
+  const section=(label,body)=>{
+    const card=node('article','');
+    card.append(node('strong',label),node('p',body));
+    outgoing.append(card);
+  };
+  if (plan.isReply) {
+    for (const turn of JSON.parse(plan.draft)) section(turn.role==='user'?'You':'Assistant',turn.text);
+  } else section('Draft',plan.draft);
+  if (extra) section('Reply settings',extra);
+  for (const item of plan.context.items) section([item.ref,item.type,item.title,item.date].join(' · '),item.text);
+  outgoing.scrollTop=0;
   const dialog=$('approve');
   const version=operation;
   dialog.returnValue='';

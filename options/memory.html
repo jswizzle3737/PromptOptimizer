@@ -102,7 +102,7 @@
   <label>Existing prompts<select id="existing"><option value="">Choose a source</option><option value="library">Saved prompts</option><option value="history">Optimization history</option></select></label>
   <div id="existingList"></div><div class="row"><button class="push" data-close>Close</button></div>
 </dialog>
-<dialog id="approve"><h2>Review provider request</h2><p id="destination"></p><pre id="outgoing"></pre>
+<dialog id="approve"><h2>Review provider request</h2><p id="destination"></p><div id="outgoing" role="region" aria-label="Text for review" tabindex="0"></div>
   <div class="row"><button id="decline" class="push">Cancel</button><button id="send" class="primary">Approve &amp; send</button></div>
 </dialog>
 <script type="module" src="memory-ui.js"></script>
