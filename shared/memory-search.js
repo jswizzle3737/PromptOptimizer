@@ -70,6 +70,7 @@ export async function search(rows,project,query='',filter={},signal) {
   const docs=[],freq=new Map(),conceptFreq=new Map();
   const q=encode(query), hasQuery=!!query.trim(), semanticEnabled=!filter.keyword && q.vector.size>0;
   const queryTerms=[...q.terms.keys()];
+  const prioritizeConcepts=semanticEnabled && queryTerms.length>1 && q.vector.size>1 && queryTerms.every(t=>concepts.has(t));
   const literalQuery=hasQuery && !q.length ? fold(query) : '';
   const sourceFilter=filter.source ? fold(filter.source) : '';
   let total=0, lastYield=performance.now();
@@ -121,7 +122,7 @@ export async function search(rows,project,query='',filter={},signal) {
     const pinned=['Instruction','Preference','Requirement'].includes(row.type) && filter.suggest;
     const literal=literalQuery && fold(row.title+' '+row.text).includes(literalQuery);
     if (hasQuery && !lexical && !semantic && !pinned && !literal) continue;
-    const score=lexical+semantic*8+(pinned?1:0)+(literal?2:0);
+    const score=lexical*(prioritizeConcepts ? .6 : 1)+semantic*(prioritizeConcepts ? 12 : 8)+(pinned?1:0)+(literal?2:0);
     out.push({row,score,reason:lexical||literal ? semantic?'Words + concepts':'Keyword' : semantic?'Concept match':pinned?'Project guidance':'Recent'});
   }
   return out.sort((a,b)=>b.score-a.score || b.row.updated-a.row.updated || a.row.id.localeCompare(b.row.id));

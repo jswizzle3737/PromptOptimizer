@@ -246,3 +246,51 @@ test('rollback vocabulary and independent retrieval holdout preserve project iso
   assert.ok(first>=11);
   assert.ok(five>=17);
 });
+
+// Frozen synthetic holdout, separate from the development corpora used to choose weights.
+test('recognized multi-term queries prioritize coherent concepts and preserve exact identifiers',async()=>{
+  const cases=[
+    ['Browser consent renewal','Require a new grant before reconnecting a Chromium addon.','extension access approval'],
+    ['Deadline tracker','Show upcoming filing dates and calendar reminders.','court schedule milestone'],
+    ['Service diagnostics','Investigate a slow gateway and broken connections.','server latency troubleshoot'],
+    ['Confidential export','Keep private project files within authorized storage.','secure document archive'],
+    ['Corrective release','Restore a previously published build after a regression.','rollback broken version'],
+    ['Client summary','Summarize the buyer discussion and next commitments.','customer meeting recap'],
+    ['Draft response','Compose a professional reply to an incoming email.','write correspondence answer'],
+    ['Contract risk','Review indemnity obligations in the agreement.','legal terms liability'],
+    ['Price comparison','Estimate recurring subscription fees and charges.','invoice cost budget'],
+    ['Design accessibility','Assess keyboard navigation, readable colors and visual contrast.','UI usability check'],
+    ['Evidence review','Locate cited authorities and supporting research for a case.','legal source references'],
+    ['Database lifecycle','Remove obsolete stored records after the retention deadline.','purge memory history'],
+    ['Prompt style','Prefer short direct explanations that follow user constraints.','concise instruction tone'],
+    ['Integration tests','Validate interoperability of the adapter against synthetic fixtures.','plugin compatibility verification'],
+    ['Provider configuration','Set the inference endpoint and model selection.','AI gateway preference'],
+    ['Project responsibilities','Assign team members to outstanding tasks in the plan.','staff backlog workflow'],
+    ['Credential safety','Never include passwords or bearer tokens in diagnostics.','protect API secrets'],
+    ['Document import','Save selected plain text files and their source labels.','upload attachments reference']
+  ];
+  const rows=cases.map(([title,text],i)=>row('t'+i,text,{title}));
+  for(let i=0;i<cases.length;i++){
+    rows.push(row('noise'+i,cases[(i+7)%cases.length][1]+' '+cases[i][2].split(' ')[0],{title:'Miscellaneous'}));
+    rows.push(row('foreign'+i,cases[i][2],{project:'other',title:cases[i][0]}));
+  }
+  let first=0,five=0;
+  for(let i=0;i<cases.length;i++){
+    const out=await search(rows,'one',cases[i][2]);
+    assert.ok(out.every(x=>x.row.project==='one'));
+    const rank=out.findIndex(x=>x.row.id==='t'+i)+1;
+    first+=rank===1;five+=rank>0&&rank<=5;
+  }
+  console.log('Recognized-query precision holdout top1/top5',first,five,cases.length);
+  assert.ok(first>=16);
+  assert.equal(five,cases.length);
+  const identifiers=[row('a','Identifier ZXQ907 and QuuxBar service name'),row('b','Repair browser extension compatibility and verify API configuration',{title:'Browser integration'}),row('c','ZXQ907 QuuxBar browser test',{project:'other'})];
+  for(const q of ['ZXQ907','QuuxBar','browser extension ZXQ907','QuuxBar browser extension']) {
+    const keyword=await search(identifiers,'one',q,{keyword:true});
+    assert.ok(keyword.some(x=>x.row.id==='a'));
+    const hybrid=await search(identifiers,'one',q);
+    assert.ok(hybrid.some(x=>x.row.id==='a'));
+    assert.ok(hybrid.every(x=>x.row.project==='one'));
+  }
+  assert.equal((await search(identifiers,'one','ZXQ907'))[0].row.id,'a');
+});

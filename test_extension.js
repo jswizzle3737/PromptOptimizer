@@ -222,6 +222,20 @@ async function verifyProjectMemory(extensionId) {
         const ensure=(value,label)=>{if(!value) throw Error(label);};
         const denies=async fn=>{try{await fn();return false;}catch{return true;}};
         const history=async()=>JSON.stringify(await chrome.storage.local.get('promptcraft_history'));
+        // Inspect the actual object stores, not the snapshot API that hides expired rows.
+        const rawRows=()=>new Promise((resolve,reject)=>{
+          const open=indexedDB.open('promptoptimizer-memory',1);
+          open.onerror=()=>reject(open.error);
+          open.onsuccess=()=>{
+            const db=open.result;
+            const tx=db.transaction('memories','readonly');
+            const req=tx.objectStore('memories').getAll();
+            let records;
+            req.onsuccess=()=>{records=req.result;};
+            tx.oncomplete=()=>{db.close();resolve(records);};
+            tx.onabort=()=>{db.close();reject(tx.error);};
+          };
+        });
         const before=await history();
         const one=await memory.newProject('One',{}), two=await memory.newProject('Two',{});
         const entry={type:'Instruction',text:'Check Chromium extension compatibility.',title:'Protocol',private:false};
@@ -303,6 +317,14 @@ async function verifyProjectMemory(extensionId) {
           ensure(!$('outgoing').textContent && !$('output').value,'declined consent retained private text');
           $('run').click();
           await wait(()=>$('approve').open,'second provider approval');
+          $('draft').value='changed draft while approval pending';
+          $('draft').dispatchEvent(new Event('input'));
+          await wait(()=>$('response').hidden && !$('approve').open && !$('run').disabled,'changed draft cancelled approval');
+          ensure(!$('outgoing').textContent && !$('output').value,'changed draft retained obsolete approval');
+          $('send').click();
+          $('run').click();
+          await wait(()=>$('approve').open,'third provider approval');
+          ensure($('outgoing').textContent.includes('changed draft while approval pending'),'stale approval preview');
           await remote.changeProject(latest.project,{forget:true},{});
           await wait(()=>$('mode').textContent==='Temporary' && $('project').value==='','external project deletion');
           ensure(!$('approve').open && !$('outgoing').textContent,'deleted project retained approval');
@@ -311,6 +333,9 @@ async function verifyProjectMemory(extensionId) {
           ensure(await denies(()=>memory.snapshot(one.id)),'delete failed');
           ensure(await denies(()=>memory.selectedRecords(latest.project,[item.id])),'deleted memory selectable');
           ensure(await denies(()=>memory.changeProject(latest.project,{entries:[entry]},{})),'stale write recreated deleted project');
+          const persisted=await rawRows();
+          ensure(!persisted.some(r=>r.project===one.id),'deleted project records remain in IndexedDB');
+          ensure(persisted.some(r=>r.project===two.id),'deletion removed another project’s records');
           ensure(await history()===before,'cancelled private run leaked into history');
         } finally {
           if(prior===undefined) await chrome.storage.local.remove(settingsKey);
@@ -324,6 +349,12 @@ async function verifyProjectMemory(extensionId) {
         const afterExpiry=await memory.snapshot(two.id);
         ensure(afterExpiry.project.count===beforeExpiry.project.count && afterExpiry.project.bytes===beforeExpiry.project.bytes,'expired record not physically removed or quota not reclaimed');
         ensure(afterExpiry.project.revision>expiring.project.revision,'purge did not invalidate revisions');
+        const persistedAfterExpiry=await rawRows();
+        ensure(!persistedAfterExpiry.some(r=>r.project===two.id && r.text==='Expiry fixture'),'expired record remains in IndexedDB');
+        ensure(persistedAfterExpiry.some(r=>r.project===two.id && r.text.startsWith('Decision ')),'purge removed an active record');
+        await memory.purgeExpired();
+        const repeated=await memory.snapshot(two.id);
+        ensure(repeated.project.revision===afterExpiry.project.revision && repeated.project.bytes===afterExpiry.project.bytes,'repeated purge changed counters or revision');
         for (const p of await memory.listProjects()) {
           if (['One','Two','UI test'].includes(p.name)) await memory.changeProject(p,{forget:true},{});
         }
