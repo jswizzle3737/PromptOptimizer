@@ -17,6 +17,9 @@ test('consent defaults, origin minimization, secrets and expiry',()=>{
   for(const source of ['data:text/html,abc','https://alice:pwd@example.org','chrome://history']) assert.equal(sourceOrigin(source),'');
   for(const field of ['source','platform','title','text']) assert.throws(()=>normalizeRecord({...input,[field]:'private-marker'}, {openaiApiKey:'private-marker'}));
   assert.throws(()=>assertSafe('password = s3cr3tstuff',{}));
+  assert.doesNotThrow(()=>assertSafe('History already sanitized [REDACTED]',{}));
+  assert.throws(()=>assertSafe('[REDACTED] Authorization: Bearer still-sensitive',{}));
+  assert.throws(()=>assertSafe('client_secret=still-sensitive',{}));
   assert.throws(()=>normalizeRecord({...input,expires:1},{}));
   assert.equal(active({expires:101},100),true);
   assert.equal(active({expires:101},101),false);
@@ -40,7 +43,7 @@ test('memory bridge fails closed for content, child frames and forged paths',()=
     assert.ok(workspace(sender));
     for (const spoof of [{frameId:2},{url:'https://chatgpt.com/'},{url:sender.url.replace('.html','.html.backup')},{id:'different'},{tab:{}}]) assert.ok(!workspace({...sender,...spoof}));
     const manifest=JSON.parse(readFileSync(new URL('../manifest.json',import.meta.url)));
-    assert.ok(manifest.web_accessible_resources.every(g=>g.resources.every(path=>!/(memory|picker\.js$)/.test(path.replace('theme-picker.js','')))));
+    assert.ok(manifest.web_accessible_resources.every(g=>g.resources.every(path=>!/(memory|picker\.js$|embeddings|potion)/.test(path.replace('theme-picker.js','')))));
   } finally {globalThis.chrome=prev;}
 });
 test('memory capacity counts updates across projects',()=>{

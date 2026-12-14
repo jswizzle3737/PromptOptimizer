@@ -68,9 +68,9 @@ English
 | Permission | Type | Justification |
 |---|---|---|
 | `storage` | permissions | Stores the user's engine choice, frameworks, chosen design, recent optimization history, saved prompts and their labels, and any API keys the user enters, locally in the browser. Also remembers which extra sites the user has turned the button on for. |
-| `contextMenus` | permissions | Adds the "Optimize with PromptOptimizer" item to the right-click menu when text is selected or a text field is right-clicked. |
-| `activeTab` | permissions | When the user presses the keyboard shortcut or uses the right-click menu on a page that is not one of the listed AI sites, this temporary access lets the optimizer panel open on that one page. It is never used in the background. |
-| `scripting` | permissions | Opens the optimizer panel on the current page in the situation above, and on sites the user has enabled, including optional Gmail drafting. Only the extension's own panel is injected. |
+| `contextMenus` | permissions | Adds actions to optimize text or review selected text and page excerpts in Memory. |
+| `activeTab` | permissions | When the user presses the keyboard shortcut or uses the right-click menu on a page that is not one of the listed AI sites, this temporary access lets the optimizer panel open or extract a page excerpt for review on that one page. |
+| `scripting` | permissions | Opens the optimizer panel on the current page in the situation above, and on sites the user has enabled, including optional Gmail drafting. Also reads visible text on request for Memory review. |
 | `offscreen` | permissions | Reads saved email style from extension local storage for Gmail replies. |
 | `http://127.0.0.1/*` | host permissions | FreeLLMAPI model discovery and generation on port 31415. |
 | Content script on `chatgpt.com`, `chat.openai.com`, `claude.ai`, `gemini.google.com`, `aistudio.google.com`, `www.perplexity.ai`, `perplexity.ai`, `chat.deepseek.com`, `chat.mistral.ai`, `grok.com`, `copilot.microsoft.com`, `poe.com` | content_scripts (host access) | Shows the Optimize button beside the chat box and, after approval, uses visible chat excerpts for suggested replies. Reads the draft on request and writes the optimized prompt back. These are the AI chat sites the extension is built for. The script ignores password and credential fields. |
@@ -80,6 +80,7 @@ English
 | `https://api.anthropic.com/*` | host_permissions | Lets the extension call the Anthropic API directly when the user selects Claude and supplies their own key. |
 | `https://openrouter.ai/*` | host_permissions | Lets the extension call the OpenRouter API directly when the user selects OpenRouter and supplies their own key, and load OpenRouter's public model list in Options. |
 | `web_accessible_resources` (`shared/*.css`, `shared/*.js`) | manifest | The optimizer panel runs inside a page and loads the extension's own stylesheets and scripts from the extension package. No page content is exposed through these files. |
+| Keyboard command open-memory (Alt+Shift+M) | commands | Opens the project workspace in temporary mode. |
 | Keyboard command `open-optimizer` (Alt+O) | commands | Opens the optimizer panel from the keyboard. The user can change or remove the shortcut at chrome://extensions/shortcuts. |
 
 ---
@@ -94,14 +95,18 @@ PromptOptimizer has no developer-operated server. It stores data in the browser.
 
 | Data Type | Handled? | Transmitted Off-Device? | Purpose | Shared with Third Parties? |
 |---|---|---|---|---|
-| Personally identifiable info | No | No | N/A | No |
+| Personally identifiable info | May appear in user content | If included in a request | User-directed drafting and retrieval | Selected provider or gateway and optional picker for selected files |
 | Health info | No | No | N/A | No |
 | Financial info | No | No | N/A | No |
 | Authentication info (API keys the user enters) | Stored locally | Only to the provider the key belongs to | Authenticating the user's own requests | Only to that provider |
-| Personal communications and website content | Read on demand or during approved chat suggestions | When the user selects a provider or approves a configured fallback | Prompt rewriting, chat suggestions and email drafts | The selected or approved provider or gateway |
+| Personal communications and website content | Read on demand, during approved chat suggestions or saved locally under project rules | On provider requests or optional Drive file selection | Project memory, prompt rewriting, chat suggestions and email drafts | The selected provider, gateway or optional picker for selected files |
 | Location | No | No | N/A | No |
-| Web history | No | No | N/A | No |
+| Web history | Source labels and addresses on saved excerpts only | Addresses can appear in user-provided content or opted-in page context | Attribution | Selected provider or gateway if included |
 | User activity | No | No | N/A | No |
+
+Memory stores reviewed content and source labels in extension IndexedDB. The user can enable private auto-saving of manual draft and rewrite pairs for individual supported origins. Search and embeddings run locally. Users can delete entries, expire records, delete projects or export readable project backups. A Memory request includes only selected eligible references alongside the draft or approved chat excerpts. The extension requests approval for each provider destination.
+
+The optional external Google Picker page uses Google Identity Services and per-file Drive authorization. The chosen companion reads the selected file and passes its name and text to the extension for review. Google access tokens stay outside the extension. Synced file selection uses the local file chooser.
 
 Recent optimizations (original and optimized text) are kept in the browser's local extension storage, up to a limit the user sets, and can be cleared from the popup. Prompts the user chooses to save, with their names and labels, are kept the same way, up to 500, and can be edited or deleted one by one from the options page.
 
@@ -121,7 +126,7 @@ The optional Gmail reply star reads the visible conversation and text in the rep
 **Privacy Policy URL**: **TODO (you supply)** — must be a live page that matches this section before submission.
 
 ### Summary
-PromptOptimizer is local-first and has no servers, analytics, or trackers. Settings, history, and API keys are stored in browser extension storage. A selected provider or gateway receives the prompt and any additional text needed for the action, such as an edited rewrite, custom instruction, opted-in page context, visible conversation excerpts or selected email style material. Cloud fallback is off by default. Each send to a configured fallback displays the destination and requires approval. The extension also pauses when it detects likely credentials in the outgoing text.
+PromptOptimizer is local-first and has no servers, analytics, or trackers. Settings, history, API keys and project memories are stored locally in the browser. The optional web picker shares the chosen file with a user-configured companion and uses Google services. Reviewed project excerpts can be included in approved provider requests. A selected provider or gateway receives the prompt and any additional text needed for the action, such as an edited rewrite, custom instruction, opted-in page context, visible conversation excerpts or selected email style material. Cloud fallback is off by default. Each send to a configured fallback displays the destination and requires approval. The extension also pauses when it detects likely credentials in the outgoing text.
 
 ---
 

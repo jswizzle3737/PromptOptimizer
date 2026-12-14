@@ -1,5 +1,5 @@
 // Extension pages and worker only. Never include this module in web_accessible_resources.
-import { detectSecrets, maskSensitive } from './secrets.js';
+import { redactCredentials } from './secrets.js';
 
 export const TYPES = ['Note','Instruction','Preference','Decision','Task','Requirement','Workflow','Prompt','Answer','Conversation','Research','Document','Email'];
 export const LIMITS = { items:5000, projects:50, bytes:50*1024*1024, text:100000 };
@@ -10,7 +10,7 @@ export const fold = text => text.normalize('NFKC').toLowerCase().replace(/\s+/gu
 
 export function assertSafe(value, settings) {
   const text = String(value);
-  if (detectSecrets(text).length || maskSensitive(text).text.includes('[REDACTED]') ||
+  if (redactCredentials(text)!==text ||
     Object.entries(settings).some(([name,key]) => name.endsWith('ApiKey') && typeof key==='string' && key.trim() && text.includes(key.trim())))
     throw Error('Remove possible credentials before continuing.');
 }

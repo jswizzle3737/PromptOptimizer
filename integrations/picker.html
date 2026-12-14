@@ -1,7 +1,7 @@
 <!doctype html>
 <html lang="en">
 <meta charset="utf-8">
-<meta name="referrer" content="no-referrer">
+<meta name="referrer" content="strict-origin">
 <title>Choose a Drive file · PromptOptimizer</title>
 <style>
  body{font:16px/1.5 system-ui;max-width:42rem;margin:8vh auto;padding:1rem;color-scheme:light dark}
@@ -23,6 +23,7 @@ const apiKey='REPLACE_WITH_REFERRER_RESTRICTED_PICKER_KEY';
 const button=document.querySelector('button'), statusLine=document.querySelector('[role=status]');
 const nonce=location.hash.slice(1);
 history.replaceState(null,'',location.pathname);
+const scope='https://www.googleapis.com/auth/drive.file';
 const types=['text/plain','text/markdown','application/vnd.google-apps.document'];
 function reset() {
   statusLine.textContent='Unable to import. Check your authorization and choose a supported file up to 100,000 characters.';
@@ -51,16 +52,18 @@ async function readFile(file,token) {
   statusLine.textContent='Return to PromptOptimizer to review the file.';
 }
 if (window.opener && /^[a-f0-9-]{36}$/.test(nonce) && /^chrome-extension:\/\/[a-p]{32}$/.test(extension)) {
-  gapi.load('picker',()=>{
+  if (!window.gapi || !window.google?.accounts?.oauth2) {
+    statusLine.textContent='Google services could not load. Close this window and choose a synced file or try again.';
+  } else gapi.load('picker',()=>{
     const client=google.accounts.oauth2.initTokenClient({
-      client_id:clientId,scope:'https://www.googleapis.com/auth/drive.file',include_granted_scopes:false,
+      client_id:clientId,scope,include_granted_scopes:false,
       error_callback:reset,
       callback:response=>{
-        if (!response.access_token || response.error) return reset();
+        if (!response.access_token || response.error || !google.accounts.oauth2.hasGrantedAllScopes(response,scope)) return reset();
         const picker=new google.picker.PickerBuilder().setAppId(appId).setDeveloperKey(apiKey)
           .setOAuthToken(response.access_token).addView(new google.picker.DocsView().setMimeTypes(types.join(',')))
           .setCallback(data=>{
-            if (data.action==='picked') readFile(data.docs[0],response.access_token).catch(reset);
+            if (data.action==='picked') readFile(data.docs?.[0],response.access_token).catch(reset);
             if (data.action==='cancel') button.disabled=false;
           }).build();
         picker.setVisible(true);
