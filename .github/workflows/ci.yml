@@ -141,6 +141,11 @@ jobs:
             --output "$RUNNER_TEMP/promptoptimizer-1.8.0.zip"
           printf '%s  %s\n' '78c3bed31482dc37dd89d709953c34d9f18aff7db311f8a1eeb1fd508f1c2072' "$RUNNER_TEMP/promptoptimizer-1.8.0.zip" | sha256sum --check --strict
           node test_upgrade.mjs "$RUNNER_TEMP/promptoptimizer-1.8.0.zip" "dist/promptoptimizer-$version.zip"
+          curl --fail --silent --show-error --retry 3 --location \
+            'https://raw.githubusercontent.com/jswizzle3737/PromptOptimizer/01059ceacf85d39c6736c9f0fe7e7892ec77b36d/promptoptimizer-1.16.0.zip' \
+            --output "$RUNNER_TEMP/promptoptimizer-1.16.0.zip"
+          printf '%s  %s\n' 'd26d57d5698b3c4c7cb0adffbf1407fc21745784bf038d6a41c10eb7d7130159' "$RUNNER_TEMP/promptoptimizer-1.16.0.zip" | sha256sum --check --strict
+          node test_upgrade.mjs "$RUNNER_TEMP/promptoptimizer-1.16.0.zip" "dist/promptoptimizer-$version.zip"
         timeout-minutes: 6
 
       - name: Record validated package identity
