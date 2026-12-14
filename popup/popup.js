@@ -26,6 +26,11 @@ import { requireProtectedStorageUI } from '../shared/storage-guard.js';
 document.addEventListener('DOMContentLoaded', async () => {
   if (!(await requireProtectedStorageUI())) return;
   hydrateIcons(document);
+  document.getElementById('open-memory').onclick=async ()=>{
+    const draft=el.rawPrompt.value;
+    const result=await chrome.runtime.sendMessage({type:'OPEN_MEMORY',input:{draft,text:state.latest || draft,type:'Prompt'}});
+    if (result?.success) window.close();
+  };
 
   const el = {
     onboardingView: document.getElementById('onboarding-view'),

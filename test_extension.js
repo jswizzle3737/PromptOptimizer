@@ -195,6 +195,84 @@ function prepareTestExtension() {
 // Exercise the production content script, consent port, service worker and HTTP
 // request together. Chrome intercepts each host document before any network I/O.
 // Only the loopback fixture receives synthetic conversation text.
+// Exercise the packaged extension's own origin, IndexedDB transactions and worker.
+// All text here is synthetic. The offline run must bypass normal history.
+async function verifyProjectMemory(extensionId) {
+  const tab=await (await cdpFetch('/json/new',{method:'PUT'})).json();
+  const client=await createCdpClient(tab.webSocketDebuggerUrl);
+  try {
+    await client.send('Page.navigate',{url:'chrome-extension://'+extensionId+'/options/memory.html'});
+    await client.send('Page.bringToFront');
+    for (let i=0;i<80;i++) {
+      const ready=await client.send('Runtime.evaluate',{expression:"!!document.querySelector('#project option')"});
+      if (ready.result.value) break;
+      await sleep(100);
+    }
+    const result=await client.send('Runtime.evaluate',{awaitPromise:true,returnByValue:true,
+      expression:'('+ (async()=>{
+        const memory=await import(chrome.runtime.getURL('shared/memory.js'));
+        const $=id=>document.getElementById(id);
+        const wait=async (check,name)=>{
+          for(let i=0;i<80;i++) {
+            if(check()) return;
+            await new Promise(r=>setTimeout(r,60));
+          }
+          throw Error('Memory timeout '+name+' '+$('feedback').textContent);
+        };
+        const ensure=(value,label)=>{if(!value) throw Error(label);};
+        const denies=async fn=>{try{await fn();return false;}catch{return true;}};
+        const history=async()=>JSON.stringify(await chrome.storage.local.get('promptcraft_history'));
+        const before=await history();
+        const one=await memory.newProject('One',{}), two=await memory.newProject('Two',{});
+        const entry={type:'Instruction',text:'Check Chromium extension compatibility.',title:'Protocol',private:false};
+        const original=await memory.changeProject(one,{entries:[entry,entry,{...entry,text:'Private sentinel',private:true}]},{});
+        ensure(original.skipped===1,'missing dedupe');
+        const state=await memory.snapshot(one.id);
+        ensure(state.rows.length===2,'transaction failed');
+        const item=state.rows.find(r=>!r.private), other=state.rows.find(r=>r.private);
+        ensure(await denies(()=>memory.selectedRecords(two,[item.id])),'cross-project read');
+        ensure(await denies(()=>memory.selectedRecords(state.project,[other.id])),'private read');
+        ensure(await denies(()=>memory.changeProject(one,{remove:item.id},{})),'stale edit');
+        const policy={days:0,limit:1,blocked:[],auto:[]};
+        const capped=await memory.changeProject(two,{policy},{});
+        ensure(await denies(()=>memory.changeProject(capped.project,{entries:Array.from({length:12},(_,i)=>({...entry,text:'w'.repeat(95000)+i}))},{})),'quota bypass');
+        ensure(!(await memory.snapshot(two.id)).rows.length,'partial writes after quota failure');
+        const race=await Promise.allSettled([1,2].map(i=>memory.changeProject(capped.project,{entries:[{...entry,text:'Decision '+i}]},{})));
+        ensure(race.filter(r=>r.status==='fulfilled').length===1,'concurrent overwrite');
+        window.prompt=()=>'UI test';
+        $('create').click();
+        await wait(()=>$('project').selectedOptions[0]?.textContent==='UI test','project list');
+        $('project').value=one.id;
+        $('project').dispatchEvent(new Event('change'));
+        await wait(()=>$('results').querySelector('input:not(:disabled)'),'eligible entry');
+        $('engine').value='offline';
+        $('draft').value='Fix browser integration failures';
+        $('draft').dispatchEvent(new Event('input'));
+        await wait(()=>$('results').textContent.includes('Concept match'),'retrieval');
+        $('results').querySelector('input:not(:disabled)').click();
+        ensure($('preview').textContent.includes('Chromium'),'missing preview');
+        $('run').click();
+        await wait(()=>!$('response').hidden,'private optimization');
+        ensure($('output').value.includes('Chromium') && !$('output').value.includes('sentinel'),'incorrect context output');
+        ensure(await history()===before,'memory leaked into history');
+        $('preview').querySelector('button').click();
+        ensure($('response').hidden && !$('output').value,'excluded output remained');
+        for (const p of await memory.listProjects()) {
+          if (['One','Two','UI test'].includes(p.name)) await memory.changeProject(p,{forget:true},{});
+        }
+        ensure(await denies(()=>memory.snapshot(one.id)),'delete failed');
+        return 'ok';
+      }).toString()+')()'
+    });
+    if (result.result.value!=='ok') throw Error('Memory checks failed '+result.exceptionDetails?.exception?.description);
+    console.log('✓ Memory isolation, quota rollback, concurrent edits, offline context, exclusion and deletion');
+  } finally {
+    client.close();
+    await cdpFetch('/json/close/'+tab.id).catch(()=>{});
+  }
+}
+
+
 async function testReplyIntegration({ optionsClient, saveSiteSettings, requests, expected }) {
   await saveSiteSettings({
     preferredEngine: 'freellmapi', freellmapiApiKey: 'fixture-only', freellmapiModel: 'reply-fixture',
@@ -1180,6 +1258,8 @@ async function runTests() {
     if (!restoredProvider.result.value) throw new Error('Restoring history silently changed provider or failed to restore content.');
     console.log('✓ History restoration retains the selected provider and Compare shows the original and result');
     popupClient.close();
+
+    await verifyProjectMemory(extensionId);
 
     // 5. Test Options Page
     console.log('\n[5/5] Testing Options Page & Settings Storage...');

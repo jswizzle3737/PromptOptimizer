@@ -12,6 +12,7 @@ assert.ok(oldArg&&newArg&&process.env.BROWSER_PATH,'Usage: BROWSER_PATH=... node
 const oldZip=resolve(oldArg),newZip=resolve(newArg);
 // A published baseline is identified by its immutable SHA-256, not its filename.
 const publishedBaselines = Object.freeze({
+  'd26d57d5698b3c4c7cb0adffbf1407fc21745784bf038d6a41c10eb7d7130159': '1.16.0',
   'cfd88244c752fbf9bd5162431c06f712bcf59036490012a82db68de01dbb126e': '1.7.2',
   '78c3bed31482dc37dd89d709953c34d9f18aff7db311f8a1eeb1fd508f1c2072': '1.8.0'
 });
@@ -125,7 +126,8 @@ try{
       settingsMatch:Object.entries(fixture.settings).every(([k,v])=>saved[k]===v),defaults,customized};
   },{settings,history,library});
   assert.equal(old.id,id);assert.equal(old.version,oldVersion);assert.ok(old.settingsMatch);
-  assert.equal(old.defaults.length,5);
+  const originalCount=oldVersion==='1.16.0'?7:5;
+  assert.equal(old.defaults.length,originalCount);
   await stop();
   await unpack(newZip,newVersion);
   await launch(id);
@@ -144,10 +146,10 @@ try{
   assert.equal(after.id,id,'Stable unpacked extension identity');
   assert.equal(after.version,newVersion);assert.ok(after.settingsMatch,'Settings and synthetic credential survived');
   assert.equal(after.frameworks.length,8);
-  assert.deepEqual(after.frameworks.slice(1,5),after.defaults.slice(1,5),'Untouched built-ins refreshed');
+  assert.deepEqual(after.frameworks.slice(1,originalCount),after.defaults.slice(1,originalCount),'Untouched built-ins refreshed');
   assert.deepEqual(after.frameworks[0],{...after.defaults[0],template:old.customized[0].template});
-  assert.deepEqual(after.frameworks[5],old.customized[5],'Custom framework survived');
-  assert.deepEqual(after.frameworks.slice(6),after.defaults.slice(5),'New defaults offered once to an existing install');
+  assert.deepEqual(after.frameworks[originalCount],old.customized[originalCount],'Custom framework survived');
+  assert.deepEqual(after.frameworks.slice(originalCount+1),after.defaults.slice(originalCount),'New defaults offered once to an existing install');
   assert.deepEqual(after.frameworks,after.second,'Idempotent framework migration');
   assert.deepEqual(after.frameworks,after.persisted,'Migrated frameworks persisted');
   assert.deepEqual(after.history,history);assert.deepEqual(after.library,library);

@@ -1,3 +1,6 @@
+import { checkReferences, checkChat, workspace } from './memory.js';
+import { observeMemory } from '../shared/memory.js';
+import { REFERENCE_RULE } from '../shared/memory-search.js';
 import { gatewayText, verifyRoute, routeModel, LOCAL_BASE, recordUsage, tokenCount } from '../shared/local-tools.js';
 import { maskSensitive } from '../shared/secrets.js';
 import { replyToneFor, recoverReplies, replyDirection, repliesAllowed, allowedReplySender, validateReplyContext, validateSuggestedReplies, REPLY_PORT,
@@ -70,16 +73,17 @@ export function createSuggestedRepliesWorker({ requireStorageIsolation, getSetti
     } finally { try { await reader.cancel(); } catch {} }
   }
 
-  function connect(port) {
-    if (port.name !== REPLY_PORT) return;
-    if (!allowedReplySender(port.sender, api.runtime.id)) {
+  function connect(port, privateMode=false) {
+    if (port.name !== (privateMode ? 'memory-replies' : REPLY_PORT)) return;
+    if (privateMode ? !workspace(port.sender) : !allowedReplySender(port.sender, api.runtime.id)) {
       port.disconnect(); return;
     }
+    let chat, references='', memory, expectedTurns, stop, route=port.sender.url;
     let provider, approvedExample, approvedKey, timeoutMs = REPLY_TIMEOUT;
     let closed = false, preparing = false, prepared = false, consent = false, model = '', controller = null;
     const close = () => {
       if (closed) return;
-      closed = true; consent = false; controller?.abort(); sessions.delete(close);
+      stop?.(); closed = true; consent = false; controller?.abort(); sessions.delete(close);
       try { port.disconnect(); } catch {}
     };
     const post = m => { if (!closed) { try { port.postMessage(m); } catch { close(); } } };
@@ -95,7 +99,16 @@ export function createSuggestedRepliesWorker({ requireStorageIsolation, getSetti
           if (closed || !(await current(port)) || closed) { close(); return; }
           const settings = await getSettings();
           if (closed) return;
-          const config = replyConfig(settings, port.sender.url);
+          if (privateMode) {
+            chat=m.chat;
+            expectedTurns=validateReplyContext(m.turns);
+            if (!expectedTurns || !(await checkChat(chat)) || closed) { close(); return; }
+            route=chat.url;
+            memory=m.memory;
+            stop=observeMemory(id=>{if(id===memory?.project?.id) close();});
+            references=await checkReferences(memory,JSON.stringify(expectedTurns),settings.replyProvider,settings,true);
+          }
+          const config = replyConfig(settings, route);
           const { key, model:candidate, example } = config;
           if (!config.enabled || !key) {
             post({ type: 'unavailable', code: 'NO_KEY' }); return;
@@ -114,15 +127,16 @@ export function createSuggestedRepliesWorker({ requireStorageIsolation, getSetti
         finally { preparing = false; }
         return;
       }
-      if (m?.type === 'approve' && prepared && model && !consent && m.approved === true && m.model === model && m.route === port.sender.url) {
+      if (m?.type === 'approve' && prepared && model && !consent && m.approved === true && m.model === model && m.route === route) {
         consent = true; post({ type: 'enabled' }); return;
       }
-      if (m?.type !== 'generate' || !consent || m.route !== port.sender.url ||
+      if (m?.type !== 'generate' || !consent || m.route !== route ||
           typeof m.id !== 'string' || !/^[a-zA-Z0-9-]{1,64}$/.test(m.id)) return;
       const finish = (code, extra = {}) => post({type:'result', id:m.id, code, ...extra});
       if (controller || active) { finish('RATE_LIMIT',{retryMs:REPLY_COOLDOWN}); return; }
       const turns = validateReplyContext(m.turns);
       if (m.regenerate !== undefined && !REPLY_INTENTS.includes(m.regenerate)) { finish('UNSAFE_OR_EMPTY'); return; }
+      if (privateMode && JSON.stringify(turns)!==JSON.stringify(expectedTurns)) { close(); return; }
       if (!turns) { finish('UNSAFE_OR_EMPTY'); return; }
       controller = new AbortController();
       const signal = controller.signal;
@@ -135,7 +149,7 @@ export function createSuggestedRepliesWorker({ requireStorageIsolation, getSetti
       async function stillCurrent() {
         if (closed) return false;
         if (signal.aborted) { finish(abortCode()); return false; }
-        if (!(await current(port))) { close(); return false; }
+        if (!(await current(port)) || (privateMode && !(await checkChat(chat)))) { close(); return false; }
         if (closed) return false;
         if (signal.aborted) { finish(abortCode()); return false; }
         return true;
@@ -146,7 +160,7 @@ export function createSuggestedRepliesWorker({ requireStorageIsolation, getSetti
         const matchesApproval = config => config.enabled && config.key && config.key === approvedKey &&
           config.model === model && config.provider === provider && config.example === approvedExample;
         const initial = await getSettings();
-        if (!matchesApproval(replyConfig(initial, port.sender.url))) {
+        if (!matchesApproval(replyConfig(initial, route))) {
           finish('SETTINGS_CHANGED'); return;
         }
         if (containsConfiguredCredential(turns.map(t => t.text).join('\n'),initial)) { finish('UNSAFE_OR_EMPTY'); return; }
@@ -161,14 +175,18 @@ export function createSuggestedRepliesWorker({ requireStorageIsolation, getSetti
         const settings = await getSettings();
         if (closed) return;
         if (signal.aborted) { finish(abortCode()); return; }
-        const config = replyConfig(settings, port.sender.url);
+        if (privateMode) {
+          await checkReferences(memory,JSON.stringify(turns),provider,settings,true);
+          if (!(await stillCurrent())) return;
+        }
+        const config = replyConfig(settings, route);
         if (!matchesApproval(config)) { finish('SETTINGS_CHANGED'); return; }
         const { key, example } = config;
         if ([model, example, turns.map(t => t.text).join('\n')].some(text => containsConfiguredCredential(text,settings))) {
           finish('UNSAFE_OR_EMPTY'); return;
         }
         const words = {Short:8, Medium:16, Detailed:24}[settings.replyLength] || 16;
-        const tone = replyToneFor(settings,new URL(port.sender.url).hostname,turns);
+        const tone = replyToneFor(settings,new URL(route).hostname,turns);
         const locale = settings.replyLocale || 'Auto';
         const masks = turns.map(t => maskSensitive(t.text));
         const conversation = turns.map((t,i) => ({ ...t, text:masks[i].text }));
@@ -180,8 +198,8 @@ export function createSuggestedRepliesWorker({ requireStorageIsolation, getSetti
           method:'POST', redirect:'error', credentials:'omit', cache:'no-store', signal,
           headers:{'Authorization':'Bearer '+key, 'Content-Type':'application/json'},
           body:JSON.stringify({model,max_tokens:provider==='freellmapi' ? (m.regenerate ? 1024 : 1536) : (m.regenerate ? 144 : 384),messages:[
-            {role:'system',content:replyPromptFor(m.regenerate)+style+(!m.regenerate || m.regenerate==='advance' ? ' Focus for advance: '+replyDirection(turns).hint : '')},
-            {role:'user',content:JSON.stringify({conversation})}
+            {role:'system',content:replyPromptFor(m.regenerate)+style+(references?'\n'+REFERENCE_RULE:'')+(!m.regenerate || m.regenerate==='advance' ? ' Focus for advance: '+replyDirection(turns).hint : '')},
+            {role:'user',content:JSON.stringify({conversation,...(references && {projectReferences:JSON.parse(maskSensitive(references).text)})})}
           ]})
         });
         if (response.status === 429) {
@@ -206,6 +224,10 @@ export function createSuggestedRepliesWorker({ requireStorageIsolation, getSetti
         if (data?.error || data?.type === 'error' || choice?.error || choice?.message?.refusal ||
             (choice?.finish_reason != null && choice.finish_reason !== 'stop')) {
           finish('PROVIDER_ERROR'); return;
+        }
+        if (privateMode) {
+          await checkReferences(memory,JSON.stringify(turns),provider,settings,true);
+          if (!(await stillCurrent())) return;
         }
         const raw = provider==='freellmapi' ? gatewayText(choice?.message?.content) : choice?.message?.content;
         const output = typeof raw === 'string' ? masks.reduce((s,m) => m.restore(s),raw) : raw;

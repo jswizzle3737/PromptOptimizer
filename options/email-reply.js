@@ -24,6 +24,11 @@ const cancel = byId('cancel-draft');
 const copy = byId('copy-reply');
 const styleStatus = byId('style-status');
 const replyStatus = byId('reply-status');
+byId('memory-email').onclick=async()=>{
+  const text=[email.value,result.value].filter(Boolean).join('\n\n');
+  const response=await chrome.runtime.sendMessage({type:'OPEN_MEMORY',input:{text,type:'Email',title:'Email excerpt'}});
+  if (!response?.success) replyStatus.textContent='Could not open Memory.';
+};
 let samples = [];
 let currentRun = null;
 let tracking = false;

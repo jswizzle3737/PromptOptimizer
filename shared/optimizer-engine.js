@@ -1,3 +1,4 @@
+import { REFERENCE_RULE } from './memory-search.js';
 import { gatewayKey, maskSensitive } from './secrets.js';
 import { gatewayText, gatewayIssue, verifyRoute, routeModel, recordUsage, tokenCount } from './local-tools.js';
 import { chooseFramework, getFrameworks, generateOfflineOptimization, analyzePromptSignals } from './frameworks.js';
@@ -501,6 +502,8 @@ export async function sendProviderRequest(engine, params, timeoutMs, io = {}) {
   for (let attempt = 0; attempt <= MAX_RETRIES; attempt++) {
     if (signal?.aborted) throw new CancelledError();
 
+    await io.verify?.(engine);
+    if (signal?.aborted) throw new CancelledError();
     const ctl = new AbortController();
     let timedOut = false;
     let timer = null;
@@ -915,10 +918,13 @@ export async function optimizePrompt(rawPrompt, options = {}) {
   const context = String(options.context || '').trim();
   if (context) systemPrompt += `\n\n${CONTEXT_RULE}`;
 
+  const reference = options.references || '';
+  if (reference) systemPrompt += '\n'+REFERENCE_RULE;
+  const offlineDraft = reference ? trimmed + '\n\n### Project references\n' + REFERENCE_RULE + '\n' + reference : trimmed;
   // If offline engine requested, return instant heuristic.
   // This is an explicit user choice, so it is NOT a degraded result.
   if (engine === 'offline') {
-    const offlineText = generateOfflineOptimization(trimmed, frameworkId, frameworks, { targetNote: targetProfile?.offlineNote, modeId: effectiveMode });
+    const offlineText = generateOfflineOptimization(offlineDraft, frameworkId, frameworks, { targetNote: targetProfile?.offlineNote, modeId: effectiveMode });
     return {
       optimized: offlineText,
       engine: 'offline',
@@ -928,16 +934,17 @@ export async function optimizePrompt(rawPrompt, options = {}) {
       techniques: offlineTechniques,
       target,
       score: buildScore(trimmed, offlineText, frameworkId, { score: scorePrompt(offlineText, { traitIds: contractTraitIds(frameworkId) }).score, method: 'rules' }),
-      variants: offlineVariants(trimmed, frameworks, frameworkId, variantCount, targetProfile?.offlineNote, effectiveMode)
+      variants: offlineVariants(offlineDraft, frameworks, frameworkId, variantCount, targetProfile?.offlineNote, effectiveMode)
     };
   }
 
   // Built up front: it is the visible fallback if the chosen engine fails.
-  const offlineResult = generateOfflineOptimization(trimmed, frameworkId, frameworks, { targetNote: targetProfile?.offlineNote, modeId: effectiveMode });
+  const offlineResult = generateOfflineOptimization(offlineDraft, frameworkId, frameworks, { targetNote: targetProfile?.offlineNote, modeId: effectiveMode });
   return runLLMOptimization({
     engine,
     trimmed,
     task: { systemPrompt, userMessage: buildUserMessage(trimmed, { context }) +
+      (reference ? '\n\n<project_references>\n'+reference+'\n</project_references>' : '') +
       (conversation ? '\n\n<prior_answer>\n' + conversation.replaceAll('<','&lt;').replaceAll('>','&gt;') + '\n</prior_answer>' : '') },
     timeoutMs,
     settings,
@@ -1044,7 +1051,8 @@ async function runLLMOptimization({
     onToken: options.onToken,
     onStart: options.onStart,
     onStatus: options.onStatus,
-    beforeSend: options.beforeSend
+    beforeSend: options.beforeSend,
+    verify: options.verify
   };
   const requestedModel = resolveEngineModel(engine, settings);
   try {
