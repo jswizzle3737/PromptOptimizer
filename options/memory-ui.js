@@ -6,7 +6,7 @@ import { getLibrary } from '../shared/library.js';
 import { ENGINES } from '../shared/engines.js';
 import { startRun } from '../shared/run-client.js';
 import { maskSensitive } from '../shared/secrets.js';
-import { TYPES, active, allowed, assertSafe, changeProject, listProjects, newProject, observeMemory, purgeExpired, selectedRecords, snapshot } from '../shared/memory.js';
+import { TYPES, active, unexpired, allowed, assertSafe, changeProject, listProjects, newProject, observeMemory, purgeExpired, selectedRecords, snapshot } from '../shared/memory.js';
 import { conflicts, search, pack, contextLimit } from '../shared/memory-search.js';
 import { REPLY_INTENT_LABELS, REPLY_HOSTS, continuationText } from '../shared/suggested-replies.js';
 import { loadVectors } from '../shared/embeddings.js';
@@ -391,8 +391,10 @@ $('file').onchange=guard(async()=>{
   if (!backup) return reviewFile(file.name,text,platform);
   const data=JSON.parse(text);
   if (data?.format!=='PromptOptimizer.memory.1' || !Array.isArray(data.entries) || data.entries.length>5000) throw Error('Invalid memory backup.');
-  if (confirm('Import '+data.entries.length+' entries as private into '+project.name+'? Existing entries stay unchanged.')) {
-    await save({entries:data.entries.map(r=>({...r,private:true}))});
+  const entries=unexpired(data.entries), expired=data.entries.length-entries.length;
+  if (!entries.length) throw Error('Every entry in this backup has expired. Nothing to import.');
+  if (confirm('Import '+entries.length+' entries as private into '+project.name+'?'+(expired?' '+expired+' expired entries will be skipped.':'')+' Existing entries stay unchanged.')) {
+    await save({entries:entries.map(r=>({...r,private:true}))});
   }
 });
 $('drive').onclick=guard(async()=>{

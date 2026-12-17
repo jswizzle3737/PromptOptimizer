@@ -1,5 +1,9 @@
 # PromptOptimizer changes
 
+## 2.0.2
+
+- Importing a Memory backup no longer fails when an entry has expired since the export. Expired entries are skipped and the import confirmation says how many.
+
 ## 2.0.1
 
 - Explain that a detected credential is replaced with [REDACTED] and never sent. The approval button now reads "Send without it".
