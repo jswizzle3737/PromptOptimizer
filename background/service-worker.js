@@ -6,6 +6,8 @@
  * lives in chrome.storage.
  */
 
+import { launch, consume, capturePage, workspace, checkReferences, autoSave } from './memory.js';
+import { observeMemory, purgeExpired } from '../shared/memory.js';
 import {
   optimizePrompt, refinePrompt, clarifyPrompt, repairPrompt, draftEmailReply,
   CancelledError
@@ -17,7 +19,7 @@ import { detectSecrets } from '../shared/secrets.js';
 import { validateReplyContext, allowedReplySender } from '../shared/suggested-replies.js';
 import { createSuggestedRepliesWorker } from './suggested-replies.js';
 import {
-  addHistoryEntry, removeHistoryEntry, clearHistory, saveSettings, getSettings, getSites, optimizationPatch, setPendingPrompt, SITES_KEY, migrateTheme, isFreeOpenRouterModel
+  protectHistory, addHistoryEntry, removeHistoryEntry, clearHistory, saveSettings, getSettings, getSites, optimizationPatch, setPendingPrompt, SITES_KEY, migrateTheme, isFreeOpenRouterModel
 } from '../shared/storage.js';
 import { saveToLibrary, updateLibraryEntry, deleteLibraryEntry, getLibrary, collectLabels } from '../shared/library.js';
 import { getFrameworks, saveFrameworks, upsertFramework, deleteFramework, resetFrameworksToDefault } from '../shared/frameworks.js';
@@ -47,7 +49,7 @@ async function requireStorageIsolation() {
 }
 const suggestedReplies = createSuggestedRepliesWorker({ requireStorageIsolation, getSettings });
 const PUBLIC_SETTINGS = ['theme', 'preferredEngine', 'preferredFramework', 'variantCount',
-  'autoFramework', 'includePageContext', 'repliesChatGPT', 'repliesGemini', 'repliesClaude', 'suggestedRepliesEnabled', 'enableFloatingWidget', 'quickRepairEnabled', 'modeId', 'preferredTarget', 'optimizationIntensity'];
+  'replyLocale', 'autoFramework', 'includePageContext', 'repliesChatGPT', 'repliesGemini', 'repliesClaude', 'suggestedRepliesEnabled', 'enableFloatingWidget', 'quickRepairEnabled', 'modeId', 'preferredTarget', 'optimizationIntensity'];
 function publicSettings(value) {
   return Object.fromEntries(PUBLIC_SETTINGS.filter(key => value && Object.hasOwn(value, key) &&
     ['boolean', 'number', 'string'].includes(typeof value[key])).map(key => [key, value[key]]));
@@ -76,6 +78,7 @@ chrome.storage.onChanged.addListener(async (changes, area) => {
   if (changes.promptcraft_settings) {
     const {oldValue = {}, newValue = {}} = changes.promptcraft_settings;
     if (['openrouterApiKey', 'openrouterModel', 'freellmapiApiKey', 'freellmapiModel',
+      'replyLocale', 'toneChatGPT', 'toneClaude', 'toneGemini', 'toneCode', 'toneEmail',
       'routeModels', 'fastModel', 'replyProvider', 'replyTimeout', 'replyTone', 'replyLength', 'replyExample', 'repliesChatGPT',
       'repliesClaude', 'repliesGemini', 'suggestedRepliesEnabled'].some(key => oldValue[key] !== newValue[key])) suggestedReplies.invalidate();
   }
@@ -102,9 +105,12 @@ const activeSiteRuns = new Map();
 
 chrome.runtime.onInstalled.addListener(async () => {
   if (!(await storageIsolationReady)) return;
+  try { await purgeExpired(); } catch { console.warn('Could not purge expired memories.'); }
+  try { await writeUserData(protectHistory); } catch { console.warn('Could not protect older history entries.'); }
   // removeAll first: reloading an unpacked extension re-fires onInstalled and a
   // second create() with the same id fails with "duplicate id".
   await chrome.contextMenus.removeAll();
+  chrome.contextMenus.create({id:'po-memory',title:'Review in PromptOptimizer Memory',contexts:['selection','page']});
   chrome.contextMenus.create({
     id: MENU_ID,
     title: 'Optimize with PromptOptimizer',
@@ -124,7 +130,9 @@ chrome.runtime.onInstalled.addListener(async () => {
 });
 
 chrome.runtime.onStartup.addListener(async () => {
-  if (await storageIsolationReady) await writeUserData(syncSiteScripts);
+  if (!(await storageIsolationReady)) return;
+  try { await purgeExpired(); } catch { console.warn('Could not purge expired memories.'); }
+  await writeUserData(syncSiteScripts);
 });
 
 chrome.permissions.onRemoved.addListener(async () => {
@@ -183,6 +191,7 @@ async function openPopupWithText({ text = '', autoRun = false } = {}) {
 }
 
 chrome.contextMenus.onClicked.addListener(async (info, tab) => {
+  if (info.menuItemId==='po-memory' && await storageIsolationReady) return capturePage(tab,info.selectionText);
   if (info.menuItemId !== MENU_ID) return;
   const text = (info.selectionText || '').trim();
   // With no selection the menu was opened on an editable field; the content
@@ -191,6 +200,7 @@ chrome.contextMenus.onClicked.addListener(async (info, tab) => {
 });
 
 chrome.commands.onCommand.addListener(async (command, tab) => {
+  if (command==='open-memory' && await storageIsolationReady) return launch();
   if (command !== 'open-optimizer') return;
   const target = tab || (await chrome.tabs.query({ active: true, lastFocusedWindow: true }))[0];
   // The content script applies the "selection runs immediately" rule.
@@ -318,6 +328,27 @@ async function runFromSender(payload, sender, controller, io = {}) {
     runs.add(controller);
   }
   try {
+    if (payload.memory !== undefined) {
+      if (!workspace(sender) || payload.action!=='optimize' || !io.requestApproval || !isEngine(payload.engine))
+        throw Error('Open the private Memory workspace.');
+      const verify=async destination=>{
+        if (controller.signal.aborted) throw new CancelledError();
+        try {
+          return await checkReferences(payload.memory,payload.text,destination||payload.engine,await getSettings());
+        } catch { throw new CancelledError(); }
+      };
+      const stop=observeMemory(id=>{ if (id===payload.memory.project?.id) controller.abort(); });
+      try {
+        const references=await verify();
+        const result=await runRequest({action:'optimize',text:payload.text,engine:payload.engine,
+          frameworkId:payload.frameworkId,variantCount:1},sender,{
+          ...io,onToken:undefined,signal:controller.signal,privateRun:true,references,verify
+        });
+        await verify();
+        if (controller.signal.aborted) throw new CancelledError();
+        return result;
+      } finally { stop(); }
+    }
     return await runRequest(payload, sender, { ...io, signal: controller.signal });
   } finally {
     runs?.delete(controller);
@@ -361,8 +392,8 @@ async function runRequest(payload = {}, sender, io = {}) {
     async beforeSend({ engine: destination, model, origin, fallback, systemPrompt, userMessage }) {
       const secrets = [...new Set([...detectSecrets(systemPrompt), ...detectSecrets(userMessage)])];
       const mayIncurCharges = destination === 'openrouter' && !isFreeOpenRouterModel(model);
-      if (!conversation && !email && !fallback && !secrets.length && !mayIncurCharges) return;
-      const approved = await io.requestApproval?.({ engine: destination, model, origin, fallback, secrets, ...(conversation && { conversation:true }), ...(email && { email: emailScope }), ...(mayIncurCharges && { mayIncurCharges }) });
+      if (!io.privateRun && !conversation && !email && !fallback && !secrets.length && !mayIncurCharges) return;
+      const approved = await io.requestApproval?.({ ...(io.privateRun && {privateRun:true}), engine: destination, model, origin, fallback, secrets, ...(conversation && { conversation:true }), ...(email && { email: emailScope }), ...(mayIncurCharges && { mayIncurCharges }) });
       if (!approved || io.signal?.aborted) throw new CancelledError();
     }
   };
@@ -387,7 +418,11 @@ async function runRequest(payload = {}, sender, io = {}) {
     : await optimizePrompt(text, { ...common, context, variantCount, conversation });
 
   if (io.signal?.aborted) throw new CancelledError();
-  if (conversation) return result;
+  if (conversation || io.privateRun) return result;
+  if (action==='optimize' && payload.rememberApproved===true && !context) {
+    try { await autoSave(sender,text,result.optimized,await getSettings()); }
+    catch { result.memoryWarning='Could not auto-save. Check credentials or project storage.'; }
+  }
   try {
     await writeUserData(() => addHistoryEntry({
       original: text,
@@ -412,6 +447,11 @@ async function runRequest(payload = {}, sender, io = {}) {
  * Posting { type: 'cancel' } or disconnecting aborts the request.
  */
 chrome.runtime.onConnect.addListener(port => {
+  if (port.name === 'memory-replies') {
+    if (!workspace(port.sender)) return port.disconnect();
+    suggestedReplies.connect(port,true);
+    return;
+  }
   if (port.name === 'suggested-replies-v1') { suggestedReplies.connect(port); return; }
   if (port.name !== 'optimize') return;
   const ctl = new AbortController();
@@ -523,6 +563,16 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       }
 
       switch (message.type) {
+        case 'OPEN_MEMORY': {
+          if (sender.id!==chrome.runtime.id || sender.frameId!==0 || sender.tab?.incognito ||
+              !(isOwnPage(sender) || allowedReplySender(sender,chrome.runtime.id) || (sender.tab?.url===sender.url && toOrigin(sender.url)))) throw Error('Unavailable on this page.');
+          await launch(message.input,sender);
+          sendResponse({success:true});
+          break;
+        }
+        case 'TAKE_MEMORY':
+          sendResponse({success:true,data:consume(message.id,sender)});
+          break;
         case 'STORAGE_STATUS':
           sendResponse({ success: true });
           break;

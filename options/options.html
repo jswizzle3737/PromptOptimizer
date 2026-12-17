@@ -59,6 +59,7 @@
         <a href="#sec-replies" class="pc-nav__item"><span data-icon="send"></span>Suggested replies</a>
         <a href="email-reply.html" class="pc-nav__item pc-nav__external" target="_blank" rel="noopener"><span data-icon="edit"></span>Email replies<span data-icon="external" data-icon-size="13"></span></a>
         <a href="#sec-frameworks" class="pc-nav__item"><span data-icon="layers"></span>Frameworks</a>
+        <a href="memory.html" class="pc-nav__item pc-nav__external" target="_blank" rel="noopener"><span data-icon="brain"></span>Memory<span data-icon="external" data-icon-size="13"></span></a>
         <a href="#sec-library" class="pc-nav__item"><span data-icon="bookmark"></span>Library</a>
         <span class="pc-label pc-nav__heading">Your data</span>
         <a href="#sec-sites" class="pc-nav__item"><span data-icon="shield"></span>Site access</a>
@@ -224,28 +225,22 @@
       <section class="pc-section" id="sec-keys">
         <header class="pc-section__head">
           <h2>API keys &amp; models</h2>
-          <p>FreeLLMAPI runs at 127.0.0.1:31415 and may forward requests to another provider.</p>
-          <p>Keys stay on this device and go only to the selected provider.</p>
+          <p>Credentials stay in this browser and are sent only to their provider.</p>
         </header>
-
-        <div class="pc-card">
+        <div class="pc-card" id="gateway-card">
           <div class="pc-keyrow">
-            <div class="pc-keyrow__head">
-              <span class="pc-keyrow__title">
-                <span data-icon="branch" data-icon-size="14"></span> FreeLLMAPI Gateway
-              </span>
-            </div>
-            <div class="pc-grid-2">
-              <div class="pc-field">
-                <label class="pc-field__label" for="freellmapi-base-url">Base URL</label>
-                <input readonly type="url" id="freellmapi-base-url" class="pc-input pc-input--mono" placeholder="http://127.0.0.1:31415/v1" autocomplete="off">
+            <div class="gateway-head">
+              <span class="gateway-mark"><span data-icon="branch" data-icon-size="20"></span></span>
+              <div><h3>FreeLLMAPI</h3>
+                <input readonly id="freellmapi-base-url" aria-label="FreeLLMAPI API base" type="text" autocomplete="off">
               </div>
-              <div class="pc-field">
-                <label class="pc-field__label" for="freellmapi-api-key">API key</label>
-                <div class="pc-input-group">
-                  <input type="password" id="freellmapi-api-key" class="pc-input pc-input--mono" placeholder="Bearer key" autocomplete="off">
-                  <button type="button" class="pc-btn pc-btn--secondary pc-btn--sm" data-api="freellmapi">Test</button>
-                </div>
+              <span class="pc-badge pc-badge--mono" id="gateway-badge">Local gateway</span>
+            </div>
+            <div class="pc-field">
+              <label class="pc-field__label" for="freellmapi-api-key">Unified API key</label>
+              <div class="pc-input-group">
+                <input type="password" id="freellmapi-api-key" class="pc-input pc-input--mono" placeholder="Paste the key from your FreeLLMAPI dashboard" autocomplete="off" spellcheck="false" autocapitalize="off">
+                <button type="button" class="pc-btn pc-btn--secondary pc-btn--sm" id="gateway-reveal" aria-pressed="false">Show</button>
               </div>
             </div>
             <div class="pc-grid-2">
@@ -263,19 +258,28 @@
                 <input type="text" id="freellmapi-model" class="pc-input pc-input--mono" placeholder="auto">
               </div>
             </div>
-            <label class="pc-field">Prompt and email timeout
-              <select class="pc-input" id="freellmapiTimeout">
-                <option value="30">30 seconds</option><option value="45">45 seconds</option>
-                <option value="60">60 seconds</option><option value="90">90 seconds</option>
-                <option value="120">2 minutes</option>
-              </select>
-              <span class="pc-field__hint">Time to wait for FreeLLMAPI. Each streamed update restarts the timer. Suggested replies have a separate timeout.</span>
-            </label>
-            <span class="pc-field__hint">Choose a model served by FreeLLMAPI. Your server may forward requests to other providers.</span>
+            <div class="pc-grid-2">
+              <label class="pc-field"><span class="pc-field__label">Request timeout</span>
+                <select class="pc-input" id="freellmapiTimeout">
+                  <option value="30">30 seconds</option><option value="45">45 seconds</option>
+                  <option value="60">60 seconds</option><option value="90">90 seconds</option>
+                  <option value="120">2 minutes</option>
+                </select>
+              </label>
+              <div class="gateway-actions">
+                <button type="button" id="gateway-auto" class="pc-linkbtn">Use Auto</button>
+                <button type="button" class="pc-btn pc-btn--primary pc-btn--md" data-api="freellmapi" id="gateway-test">Test &amp; save</button>
+              </div>
+            </div>
+            <div class="gateway-feedback">
+              <strong id="gateway-message" role="status">Test a chat model before you use it.</strong>
+              <span class="pc-field__hint">Sends “Reply only with OK” through the gateway, which may use a paid provider. A successful test saves the key, model and timeout.</span>
+              <span class="pc-field__hint" id="gateway-route"></span>
+              <a href="#sec-guidelines" class="pc-linkbtn" id="gateway-route-link" hidden>Review model routing</a>
+            </div>
           </div>
-
-          <hr class="pc-divider">
-
+        </div>
+        <div class="pc-card">
           <div class="pc-keyrow">
             <div class="pc-keyrow__head">
               <span class="pc-keyrow__title">
@@ -434,6 +438,12 @@
             <label class="pc-field">Fast · repairs and suggestions<input class="pc-input" id="fastModel" maxlength="200" placeholder="Default model"></label>
             <label class="pc-field">Reasoning · rewrites and email<input class="pc-input" id="reasoningModel" maxlength="200" placeholder="Default model"></label>
           </div>
+          <div class="route-checks">
+            <button type="button" class="pc-btn pc-btn--secondary" data-check-route="fastModel">Test fast model</button>
+            <button type="button" class="pc-btn pc-btn--secondary" data-check-route="reasoningModel">Test reasoning model</button>
+          </div>
+          <p class="pc-field__hint">Each test sends “Reply only with OK” using the key in <a href="#sec-keys">API keys &amp; models</a>. Use Save changes to keep your edits.</p>
+          <p id="route-result" role="status"></p>
         </div>
       </section>
 
@@ -443,6 +453,17 @@
           <p>Build on the latest answer, request a senior review, explore a new idea or simply continue. Choose a suggestion to insert it, then review and send it yourself.</p>
         </header>
         <div class="pc-card" id="reply-preferences">
+          <h3>Language and tone</h3>
+          <p class="pc-field__hint">Auto follows your conversation. A conversation-specific tone takes priority over a site choice. Default uses the next available preference.</p>
+          <div class="pc-grid-2">
+            <label class="pc-field">Chat language<select class="pc-input" id="replyLocale"><option>Auto</option><option>English</option><option>French</option><option>Spanish</option><option>German</option><option>Italian</option><option>Portuguese</option><option>Japanese</option><option>Chinese</option><option>Korean</option><option>Arabic</option><option>Hindi</option><option>Russian</option></select></label>
+            <label class="pc-field">Email language<select class="pc-input" id="emailLocale"><option>Auto</option><option>English</option><option>French</option><option>Spanish</option><option>German</option><option>Italian</option><option>Portuguese</option><option>Japanese</option><option>Chinese</option><option>Korean</option><option>Arabic</option><option>Hindi</option><option>Russian</option></select></label>
+            <label class="pc-field">ChatGPT<select class="pc-input" id="toneChatGPT"><option>Default</option><option>Friendly</option><option>Professional</option><option>Direct</option><option>Casual</option></select></label>
+            <label class="pc-field">Claude<select class="pc-input" id="toneClaude"><option>Default</option><option>Friendly</option><option>Professional</option><option>Direct</option><option>Casual</option></select></label>
+            <label class="pc-field">Gemini<select class="pc-input" id="toneGemini"><option>Default</option><option>Friendly</option><option>Professional</option><option>Direct</option><option>Casual</option></select></label>
+            <label class="pc-field">Engineering chats<select class="pc-input" id="toneCode"><option>Default</option><option>Friendly</option><option>Professional</option><option>Direct</option><option>Casual</option></select></label>
+            <label class="pc-field">Email chats<select class="pc-input" id="toneEmail"><option>Default</option><option>Friendly</option><option>Professional</option><option>Direct</option><option>Casual</option></select></label>
+          </div>
           <p class="pc-field__hint"><a href="#sec-overview">Turn replies on or off</a> in Quick controls. Each conversation requires approval before sharing visible excerpts. Charges may apply.</p>
           <div class="pc-grid-2">
             <label class="pc-field">Provider
@@ -564,6 +585,13 @@
         <div class="pc-card">
           <h3>Usage on this device</h3>
           <p id="usage-summary" class="pc-field__hint"></p>
+          <h3>FreeLLMAPI diagnostics</h3>
+          <p class="pc-field__hint">Check the local model list with your saved key. The report includes version, availability, latency and model counts. No drafts, model IDs or keys.</p>
+          <div class="reply-sites">
+            <button type="button" id="check-gateway" class="pc-btn pc-btn--secondary pc-btn--sm">Check connection</button>
+            <button type="button" id="export-diagnostics" class="pc-btn pc-btn--secondary pc-btn--sm" disabled>Download report</button>
+          </div>
+          <p id="gateway-status" role="status" class="pc-field__hint"></p>
           <h3>Back up preferences</h3>
           <p class="pc-field__hint">Includes appearance, replies, widget switches, intensity, mode, history preferences and variants. Excludes keys, provider destinations, examples, prompts, history and permissions.</p>
           <div class="reply-sites">

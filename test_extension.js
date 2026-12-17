@@ -195,7 +195,220 @@ function prepareTestExtension() {
 // Exercise the production content script, consent port, service worker and HTTP
 // request together. Chrome intercepts each host document before any network I/O.
 // Only the loopback fixture receives synthetic conversation text.
-async function testReplyIntegration({ optionsClient, saveSiteSettings, requests, expected }) {
+// Exercise the packaged extension's own origin, IndexedDB transactions and worker.
+// All text here is synthetic. The offline run must bypass normal history.
+async function verifyProjectMemory(extensionId) {
+  const tab=await (await cdpFetch('/json/new',{method:'PUT'})).json();
+  const client=await createCdpClient(tab.webSocketDebuggerUrl);
+  try {
+    await client.send('Page.navigate',{url:'chrome-extension://'+extensionId+'/options/memory.html'});
+    await client.send('Page.bringToFront');
+    for (let i=0;i<80;i++) {
+      const ready=await client.send('Runtime.evaluate',{expression:"!!document.querySelector('#project option')"});
+      if (ready.result.value) break;
+      await sleep(100);
+    }
+    const result=await client.send('Runtime.evaluate',{awaitPromise:true,returnByValue:true,
+      expression:'('+ (async()=>{
+        const memory=await import(chrome.runtime.getURL('shared/memory.js'));
+        const $=id=>document.getElementById(id);
+        const wait=async (check,name)=>{
+          for(let i=0;i<80;i++) {
+            if(check()) return;
+            await new Promise(r=>setTimeout(r,60));
+          }
+          throw Error('Memory timeout '+name+' '+$('feedback').textContent);
+        };
+        const ensure=(value,label)=>{if(!value) throw Error(label);};
+        const denies=async fn=>{try{await fn();return false;}catch{return true;}};
+        const history=async()=>JSON.stringify(await chrome.storage.local.get('promptcraft_history'));
+        // Inspect the actual object stores, not the snapshot API that hides expired rows.
+        const rawRows=()=>new Promise((resolve,reject)=>{
+          const open=indexedDB.open('promptoptimizer-memory',1);
+          open.onerror=()=>reject(open.error);
+          open.onsuccess=()=>{
+            const db=open.result;
+            const tx=db.transaction('memories','readonly');
+            const req=tx.objectStore('memories').getAll();
+            let records;
+            req.onsuccess=()=>{records=req.result;};
+            tx.oncomplete=()=>{db.close();resolve(records);};
+            tx.onabort=()=>{db.close();reject(tx.error);};
+          };
+        });
+        const before=await history();
+        await wait(()=>$('match').options[0].textContent.includes('local vectors'),'verified packaged embeddings');
+        const one=await memory.newProject('One',{}), two=await memory.newProject('Two',{});
+        const entry={type:'Instruction',text:'Check Chromium extension compatibility.',title:'Protocol',private:false};
+        const original=await memory.changeProject(one,{entries:[entry,entry,{...entry,text:'Private sentinel',private:true}]},{});
+        ensure(original.skipped===1,'missing dedupe');
+        const state=await memory.snapshot(one.id);
+        ensure(state.rows.length===2,'transaction failed');
+        const item=state.rows.find(r=>!r.private), other=state.rows.find(r=>r.private);
+        ensure(await denies(()=>memory.selectedRecords(two,[item.id])),'cross-project read');
+        ensure(await denies(()=>memory.selectedRecords(state.project,[other.id])),'private read');
+        ensure(await denies(()=>memory.changeProject(one,{remove:item.id},{})),'stale edit');
+        const policy={days:0,limit:1,blocked:[],auto:[]};
+        const capped=await memory.changeProject(two,{policy},{});
+        ensure(await denies(()=>memory.changeProject(capped.project,{entries:Array.from({length:12},(_,i)=>({...entry,text:'w'.repeat(95000)+i}))},{})),'quota bypass');
+        ensure(!(await memory.snapshot(two.id)).rows.length,'partial writes after quota failure');
+        const race=await Promise.allSettled([1,2].map(i=>memory.changeProject(capped.project,{entries:[{...entry,text:'Decision '+i}]},{})));
+        ensure(race.filter(r=>r.status==='fulfilled').length===1,'concurrent overwrite');
+        window.prompt=()=>'UI test';
+        $('create').click();
+        await wait(()=>$('project').selectedOptions[0]?.textContent==='UI test','project list');
+        $('project').value=one.id;
+        $('project').dispatchEvent(new Event('change'));
+        await wait(()=>$('results').querySelector('input:not(:disabled)'),'eligible entry');
+        $('engine').value='offline';
+        $('draft').value='Fix browser integration failures';
+        $('draft').dispatchEvent(new Event('input'));
+        await wait(()=>$('results').textContent.includes('Concept match'),'retrieval');
+        $('results').querySelector('input:not(:disabled)').click();
+        ensure($('preview').textContent.includes('Chromium'),'missing preview');
+        $('run').click();
+        await wait(()=>!$('response').hidden,'private optimization');
+        ensure($('output').value.includes('Chromium') && !$('output').value.includes('sentinel'),'incorrect context output');
+        ensure(await history()===before,'memory leaked into history');
+        $('preview').querySelector('button').click();
+        ensure($('response').hidden && !$('output').value,'excluded output remained');
+        // Export approval belongs to the original project and dialog session.
+        const originalConfirm=window.confirm, originalClick=HTMLAnchorElement.prototype.click;
+        const originalCreate=URL.createObjectURL;
+        let exported=[], downloads=0;
+        window.confirm=()=>true;
+        HTMLAnchorElement.prototype.click=function(){if(this.download==='project-memory.json') downloads++;else originalClick.call(this);};
+        URL.createObjectURL=function(blob){exported.push(blob);return originalCreate.call(URL,blob);};
+        try {
+          $('policy').click();
+          await $('export').onclick();
+          ensure(downloads===1 && exported.length===1,'approved export missing');
+          const backup=JSON.parse(await exported[0].text());
+          ensure(backup.name==='One' && backup.entries.length===2 && backup.entries.some(r=>r.text==='Private sentinel' && r.private),'approved export lost project identity or private entry');
+          const closed=$('export').onclick();
+          $('permissions').close();
+          await closed;
+          ensure(downloads===1 && exported.length===1,'closed dialog allowed stale export');
+          $('policy').click();
+          const reopened=$('export').onclick();
+          $('permissions').close();
+          $('policy').click();
+          await reopened;
+          ensure(downloads===1 && exported.length===1,'reopened dialog allowed stale export');
+          const switched=$('export').onclick();
+          $('project').value=two.id;
+          await $('project').onchange();
+          await switched;
+          ensure(downloads===1 && exported.length===1,'switched project allowed stale export');
+          $('project').value=one.id;
+          await $('project').onchange();
+          await wait(()=>$('results').querySelector('input:not(:disabled)'),'return to original project');
+        } finally {
+          window.confirm=originalConfirm;
+          HTMLAnchorElement.prototype.click=originalClick;
+          URL.createObjectURL=originalCreate;
+          if ($('permissions').open) $('permissions').close();
+        }
+        // A cancelled read must not populate a reopened import dialog.
+        $('import').click();
+        const read=File.prototype.arrayBuffer;
+        let release;
+        File.prototype.arrayBuffer=function(){return new Promise(resolve=>{release=resolve;});};
+        try {
+          const transfer=new DataTransfer();
+          transfer.items.add(new File(['stale import marker'],'stale.txt',{type:'text/plain'}));
+          $('file').files=transfer.files;
+          $('file').dispatchEvent(new Event('change'));
+          await wait(()=>!!release,'pending file read');
+          $('imports').close();
+          $('import').click();
+          release(new TextEncoder().encode('stale import marker').buffer);
+          await new Promise(r=>setTimeout(r,150));
+          ensure($('imports').open && !$('editor').open,'stale import populated reopened dialog');
+        } finally {
+          File.prototype.arrayBuffer=read;
+          if ($('imports').open) $('imports').close();
+          if ($('editor').open) $('editor').close();
+        }
+        // A separate module instance simulates another extension window.
+        $('draft').value='deleted project draft marker';
+        $('draft').dispatchEvent(new Event('input'));
+        const remote=await import(chrome.runtime.getURL('shared/memory.js')+'?external-delete');
+        const latest=await memory.snapshot(one.id);
+        // Use the local fixture gateway only. No real credentials or cloud fallback.
+        const settingsKey='promptcraft_settings';
+        const prior=(await chrome.storage.local.get(settingsKey))[settingsKey];
+        await chrome.storage.local.set({[settingsKey]:{...prior,freellmapiApiKey:'synthetic-memory-fixture',freellmapiModel:'auto',routeModels:false,allowCloudFallback:false,fallback1Engine:'',fallback2Engine:''}});
+        try {
+          $('engine').value='freellmapi';
+          $('engine').dispatchEvent(new Event('input'));
+          await wait(()=>$('results').querySelector('input:not(:disabled)'),'consent context');
+          $('results').querySelector('input:not(:disabled)').click();
+          $('run').click();
+          await wait(()=>$('approve').open,'provider approval');
+          ensure($('outgoing').textContent.includes('Chromium'),'approval omitted selected memory');
+          // Synthetic clicks must not authorize transmission.
+          $('send').click();
+          ensure($('approve').open,'untrusted click authorized request');
+          $('decline').click();
+          await wait(()=>$('response').hidden && !$('approve').open && !$('run').disabled,'declined approval');
+          ensure(!$('outgoing').textContent && !$('output').value,'declined consent retained private text');
+          $('run').click();
+          await wait(()=>$('approve').open,'second provider approval');
+          $('draft').value='changed draft while approval pending';
+          $('draft').dispatchEvent(new Event('input'));
+          await wait(()=>$('response').hidden && !$('approve').open && !$('run').disabled,'changed draft cancelled approval');
+          ensure(!$('outgoing').textContent && !$('output').value,'changed draft retained obsolete approval');
+          $('send').click();
+          $('run').click();
+          await wait(()=>$('approve').open,'third provider approval');
+          ensure($('outgoing').textContent.includes('changed draft while approval pending'),'stale approval preview');
+          await remote.changeProject(latest.project,{forget:true},{});
+          await wait(()=>$('mode').textContent==='Temporary' && $('project').value==='','external project deletion');
+          ensure(!$('approve').open && !$('outgoing').textContent,'deleted project retained approval');
+          $('send').click();
+          ensure(!$('draft').value && !$('output').value && $('response').hidden,'deleted project left draft or result in temporary mode');
+          ensure(await denies(()=>memory.snapshot(one.id)),'delete failed');
+          ensure(await denies(()=>memory.selectedRecords(latest.project,[item.id])),'deleted memory selectable');
+          ensure(await denies(()=>memory.changeProject(latest.project,{entries:[entry]},{})),'stale write recreated deleted project');
+          const persisted=await rawRows();
+          ensure(!persisted.some(r=>r.project===one.id),'deleted project records remain in IndexedDB');
+          ensure(persisted.some(r=>r.project===two.id),'deletion removed another project’s records');
+          ensure(await history()===before,'cancelled private run leaked into history');
+        } finally {
+          if(prior===undefined) await chrome.storage.local.remove(settingsKey);
+          else await chrome.storage.local.set({[settingsKey]:prior});
+        }
+        const beforeExpiry=await memory.snapshot(two.id);
+        const expiring=await memory.changeProject(beforeExpiry.project,{entries:[{...entry,text:'Expiry fixture',expires:Date.now()+600}]},{});
+        await new Promise(r=>setTimeout(r,700));
+        ensure(!(await memory.snapshot(two.id)).rows.some(r=>r.text==='Expiry fixture'),'expired record visible');
+        await memory.purgeExpired();
+        const afterExpiry=await memory.snapshot(two.id);
+        ensure(afterExpiry.project.count===beforeExpiry.project.count && afterExpiry.project.bytes===beforeExpiry.project.bytes,'expired record not physically removed or quota not reclaimed');
+        ensure(afterExpiry.project.revision>expiring.project.revision,'purge did not invalidate revisions');
+        const persistedAfterExpiry=await rawRows();
+        ensure(!persistedAfterExpiry.some(r=>r.project===two.id && r.text==='Expiry fixture'),'expired record remains in IndexedDB');
+        ensure(persistedAfterExpiry.some(r=>r.project===two.id && r.text.startsWith('Decision ')),'purge removed an active record');
+        await memory.purgeExpired();
+        const repeated=await memory.snapshot(two.id);
+        ensure(repeated.project.revision===afterExpiry.project.revision && repeated.project.bytes===afterExpiry.project.bytes,'repeated purge changed counters or revision');
+        for (const p of await memory.listProjects()) {
+          if (['One','Two','UI test'].includes(p.name)) await memory.changeProject(p,{forget:true},{});
+        }
+        return 'ok';
+      }).toString()+')()'
+    });
+    if (result.result.value!=='ok') throw Error('Memory checks failed '+result.exceptionDetails?.exception?.description);
+    console.log('✓ Memory isolation, quota rollback, concurrent edits, offline context, exclusion and deletion');
+  } finally {
+    client.close();
+    await cdpFetch('/json/close/'+tab.id).catch(()=>{});
+  }
+}
+
+
+async function testReplyIntegration({ optionsClient, saveSiteSettings, requests, expected, memoryRequests }) {
   await saveSiteSettings({
     preferredEngine: 'freellmapi', freellmapiApiKey: 'fixture-only', freellmapiModel: 'reply-fixture',
     replyProvider: 'freellmapi', replyExample: '', enableFloatingWidget: false, suggestedRepliesEnabled: true,
@@ -310,6 +523,76 @@ async function testReplyIntegration({ optionsClient, saveSiteSettings, requests,
       await waitFor(shadow + "?.querySelector('.pc-suggested-replies')?.hidden && " + shadow + "?.querySelector('.pc-sr-items')?.childElementCount===0", 'disable and clear');
       await saveSiteSettings({suggestedRepliesEnabled:true});
       await waitFor(shadow + "?.querySelector('.pc-suggested-replies:not([hidden]) > [aria-pressed=false]') != null", 'restore without approval');
+      // Exercise the actual trusted capture -> private approval -> reply -> insert
+      // round trip. Keep these requests separate from the normal reply counter.
+      await optionsClient.send('Runtime.evaluate',{awaitPromise:true,expression:`(async()=>{
+        await chrome.storage.session.remove('promptcraft_suggested_replies_next_at');
+        const [tab]=await chrome.tabs.query({active:true,lastFocusedWindow:true});
+        return chrome.tabs.sendMessage(tab.id,{type:'OPEN_OPTIMIZER_MODAL',payload:{text:''}});
+      })()`});
+      await waitFor(shadow+"?.querySelector('#pc-memory-chat')?.getBoundingClientRect().width","visible chat capture");
+      await sleep(300);
+      await click('#pc-memory-chat');
+      let target;
+      for(let i=0;i<60&&!target;i++){
+        const tabs=await (await cdpFetch('/json/list')).json();
+        target=tabs.find(t=>t.url.includes('/options/memory.html#'));
+        if (!target) await sleep(100);
+      }
+      if (!target) throw Error(host+' did not open the private review page');
+      const review=await createCdpClient(target.webSocketDebuggerUrl);
+      try {
+        const read=async expression=>{
+          const r=await review.send('Runtime.evaluate',{expression,awaitPromise:true,returnByValue:true});
+          if(r.exceptionDetails) throw Error(host+' memory '+r.exceptionDetails.exception?.description);
+          return r.result.value;
+        };
+        const until=async (expr,label)=>{
+          for(let i=0;i<60;i++) {
+            if(await read(expr))return;
+            await sleep(100);
+          }
+          throw Error(host+' memory '+label+' '+await read("document.querySelector('#notice')?.textContent+' '+document.querySelector('#feedback')?.textContent"));
+        };
+        const realClick=async id=>{
+          await read("document.getElementById('"+id+"').scrollIntoView({block:'center'})");
+          await sleep(120);
+          const point=await read("(()=>{const r=document.getElementById('"+id+"').getBoundingClientRect();return {x:r.x+r.width/2,y:r.y+r.height/2}})()");
+          for (const type of ['mousePressed','mouseReleased']) await review.send('Input.dispatchMouseEvent',{type,...point,button:'left',clickCount:1});
+        };
+        await until("document.querySelector('#capture')?.textContent.includes('Synthetic release answer.')",'capture');
+        if(await read("document.querySelector('#capture').textContent.includes('PRIVATE')")) throw Error('Captured hidden content');
+        await read("window.prompt=()=>'Project '+location.hash; document.querySelector('#create').click()");
+        await until("document.getElementById('project').value",'create');
+        await read(`(()=>{
+          const el=id=>document.getElementById(id);
+          el('add').click(); el('name').value='Checklist rule'; el('kind').value='Requirement';
+          el('body').value='Verify the offline build.'; el('private').checked=false;
+          el('edit').requestSubmit();
+        })()`);
+        await until("document.querySelector('#results input:not(:disabled)')!==null",'save');
+        await read("document.querySelector('#results input').click();document.querySelector('#replies').click()");
+        await until("document.querySelector('#approve').open",'consent');
+        const preview=await read("Array.from(document.querySelectorAll('#outgoing article'),a=>[a.firstChild.textContent,a.lastChild.textContent])");
+        if (preview.at(-1)?.[1]!=='Verify the offline build.' || !preview.at(-1)[0].includes('M1 · Requirement · Checklist rule') ||
+            request.turns.some((t,i)=>preview[i]?.[0]!== (t.role==='user'?'You':'Assistant') || preview[i]?.[1]!==t.text))
+          throw Error('Consent must show the original chat roles, exact text and the selected memory');
+        const count=memoryRequests.length;
+        await realClick('send');
+        await until("!document.querySelector('#response').hidden",'suggestions');
+        const received=memoryRequests[count];
+        if (memoryRequests.length!==count+1 || !received?.authorized || received.context?.length!==1 ||
+            received.context[0].text!=='Verify the offline build.' || JSON.stringify(received.turns)!==JSON.stringify(request.turns))
+          throw Error(host+' incorrect private reply request');
+        await read("window.confirm=()=>true");
+        await realClick('insert');
+        await waitFor("(()=>{const e=document.querySelector('textarea,[contenteditable]');return (e.value??e.innerText).trim()==='Prepare the release checklist.'})()",'memory insertion');
+        if(await evaluate('window.enters!==0')) throw Error(host+' memory auto-submitted a message');
+        console.log('✓ '+host+' memory capture, selected context, explicit consent and insertion');
+      } finally {
+        review.close();
+        await cdpFetch('/json/close/'+target.id).catch(()=>{});
+      }
       console.log('✓ ' + host + ' Replies through extension port and local HTTP, including approval, insertion and toggle');
     } finally {
       chat.close();
@@ -1181,6 +1464,8 @@ async function runTests() {
     console.log('✓ History restoration retains the selected provider and Compare shows the original and result');
     popupClient.close();
 
+    await verifyProjectMemory(extensionId);
+
     // 5. Test Options Page
     console.log('\n[5/5] Testing Options Page & Settings Storage...');
     const optionsUrl = `chrome-extension://${extensionId}/options/options.html`;
@@ -1858,7 +2143,7 @@ async function runTests() {
     console.log('\n[6/6] Testing Content Script & In-Page Floating Widget on Mock Chat Interface...');
     const http = require('http');
     const pendingMockTimers = new Set();
-    const replyRequests = [];
+    const replyRequests = [], memoryRequests=[];
     const expectedReplies = [
       {intent:'advance',text:'Prepare the release checklist.'},
       {intent:'verify',text:'Which checks remain unverified?'},
@@ -1901,11 +2186,25 @@ async function runTests() {
             }
           };
 
+          if (userMsg === 'Reply only with OK.') {
+            const {model} = JSON.parse(body);
+            if (req.headers.authorization !== 'Bearer setup-fixture') {
+              res.writeHead(401); res.end(); return;
+            }
+            if (model === 'missing') {
+              res.writeHead(404, { 'Content-Type':'application/json' });
+              res.end(JSON.stringify({error:{message:'model not found, private diagnostics'}}));
+              return;
+            }
+            respondJson([{type:'text',text:'OK'}]);
+            return;
+          }
           if (userMsg.includes('HIDDEN_PREHEADER') || userMsg.includes('WRONG_THREAD')) {
             res.writeHead(400); res.end(); return;
           }
           if (sys.startsWith('Write three possible next messages')) {
-            replyRequests.push({
+            const context=JSON.parse(userMsg).projectReferences;
+            (context?memoryRequests:replyRequests).push({context,
               authorized: req.headers.authorization === 'Bearer fixture-only' && JSON.parse(body).model === 'reply-fixture',
               turns: JSON.parse(userMsg).conversation
             });
@@ -2142,6 +2441,40 @@ async function runTests() {
     fixturePort = server.address().port;
 
     try {
+      const gatewaySetup = await optionsClient.send('Runtime.evaluate', {
+        awaitPromise:true, returnByValue:true,
+        expression: `(async () => {
+          const read = async () => (await chrome.storage.local.get('promptcraft_settings')).promptcraft_settings;
+          const previous = await read();
+          const el = id => document.getElementById(id);
+          const set = (id, value) => {
+            el(id).value = value;
+            el(id).dispatchEvent(new Event('input', {bubbles:true}));
+          };
+          const test = async () => {
+            el('gateway-test').click();
+            for (let i=0; i<100 && el('gateway-test').disabled; i++)
+              await new Promise(resolve => setTimeout(resolve, 50));
+            return el('gateway-card').dataset.state;
+          };
+          try {
+            set('freellmapi-api-key', 'Authorization: Bearer setup-fixture');
+            set('freellmapi-model', 'missing');
+            if (await test() !== 'error' || !el('gateway-message').textContent.includes('Model unavailable') ||
+                el('gateway-message').textContent.includes('private diagnostics')) return 'model error';
+            if ((await read()).freellmapiApiKey !== previous.freellmapiApiKey) return 'overwritten key';
+            el('gateway-auto').click();
+            if (await test() !== 'ok') return 'auto failed';
+            const saved = await read();
+            return saved.freellmapiApiKey === 'setup-fixture' && saved.freellmapiModel === 'auto' &&
+              saved.preferredEngine === previous.preferredEngine ? 'pass' : 'unexpected save';
+          } finally {
+            await chrome.storage.local.set({promptcraft_settings:previous});
+          }
+        })()`
+      });
+      if (gatewaySetup.result.value !== 'pass') throw Error('FreeLLMAPI setup regression: ' + (gatewaySetup.result.value || gatewaySetup.exceptionDetails?.exception?.description));
+      console.log('✓ FreeLLMAPI rejected model kept settings and tested Auto saved the normalized key');
       const pageTabRes = await cdpFetch('/json/new', { method: 'PUT' });
       const pageTab = await pageTabRes.json();
 
@@ -3763,7 +4096,15 @@ async function runTests() {
       const emailLayout = await evaluateReply(`(() => {
         const header = document.querySelector('.reply-appbar');
         const img = document.querySelector('.pc-lockup__logo');
-        return !!header && img?.complete && img.naturalWidth > 0 &&
+        const actions = [document.querySelector('#memory-email'), header?.querySelector('a[href="options.html"]')];
+        const bounds = header?.getBoundingClientRect();
+        const visibleActions = !!bounds && actions.every(action => {
+          if (!action) return false;
+          const rect = action.getBoundingClientRect();
+          return rect.width > 0 && rect.height > 0 && rect.left >= bounds.left &&
+            rect.right <= Math.min(bounds.right, innerWidth) + 1 && rect.top >= bounds.top && rect.bottom <= bounds.bottom + 1;
+        });
+        return !!header && visibleActions && img?.complete && img.naturalWidth > 0 &&
           document.querySelector('.pc-lockup__word')?.textContent === 'yourlegalaid' &&
           document.querySelector('#incoming-email').classList.contains('pc-textarea') &&
           document.documentElement.scrollWidth <= innerWidth+1;
@@ -4180,7 +4521,7 @@ async function runTests() {
       console.log('✓ Popped-out Gmail reply requires approval and follows light/dark themes');
       console.log('✓ Dark pop-out subject edits cancel stale approval and preserve protected text');
       gmail.close();
-      await testReplyIntegration({optionsClient, saveSiteSettings, requests:replyRequests, expected:expectedReplies});
+      await testReplyIntegration({optionsClient, saveSiteSettings, requests:replyRequests, expected:expectedReplies, memoryRequests});
       optionsClient.close();
       otherClient.close();
     } finally {

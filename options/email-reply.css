@@ -4,8 +4,9 @@
   align-items: center;
   justify-content: space-between;
   gap: var(--space-4);
-  height: 60px;
-  padding: 0 var(--space-6);
+  min-height: 60px;
+  flex-wrap: wrap;
+  padding: var(--space-2) var(--space-6);
   border-bottom: 1px solid var(--border-subtle);
   background: var(--bg-surface);
 }
@@ -77,7 +78,8 @@
 .reply-appbar .pc-brand__name { display: block; font-weight: 600; }
 .reply-appbar .pc-brand__sub { font-size: 13px; color: var(--text-secondary); }
 @media (max-width: 480px) {
-  .reply-appbar { padding: 0 12px; gap: 8px; }
+  .reply-appbar { padding: 8px 12px; gap: 8px; justify-content: flex-start; }
+  .reply-appbar .pc-brand { flex-basis: 100%; min-width: 0; }
   .reply-appbar .pc-brand__mark { display: none; }
 }
 .reply-workspace [hidden] { display:none !important; }

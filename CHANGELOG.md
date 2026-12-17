@@ -1,8 +1,30 @@
 # PromptOptimizer changes
 
-## 1.14.1
+## 2.0.1
 
 - Explain that a detected credential is replaced with [REDACTED] and never sent. The approval button now reads "Send without it".
+- Remove copied third-party web pages from the research folder.
+
+## 2.0.0
+
+- Add [project memory](docs/project-memory.md) with temporary sessions, private entries, searchable notes, retention controls and portable backups.
+- Rank related work locally with verified offline embeddings, concepts and keywords. Review individual excerpts before sending a rewrite or chat reply.
+- Capture selected text, visible conversations and email drafts on request. Import local or synced text files and optionally connect a separately hosted Google Drive picker.
+- Check chat insertion on ChatGPT, Claude and Gemini fixtures and verify upgrades from 1.7.2, 1.8.0 and 1.16.0.
+
+## 1.16.0
+
+- Verify FreeLLMAPI text generation before saving a setup. Test fast and reasoning routes separately and distinguish model discovery from generation.
+- Handle copied Bearer headers, multipart text, reasoning budgets and event streams. Show targeted recovery steps for gateway failures.
+- Refresh all seven built-in frameworks and offline templates while retaining custom edits. [Review the methods and sources](docs/prompt-methods.md).
+- Fit the prompt editor to narrow screens. Show framework guidance, disable unavailable output actions and report clipboard failures.
+
+## 1.15.0
+
+- Redact history, expand masking, isolate tabs and preserve draft recovery during profile changes.
+- Detect completed work, repeated requests and missing invoice details. Prioritize decisions and deadlines in long conversations.
+- Verify routed models, limit discovery response size and retry individual suggestions. Resolve conflicting learned preferences.
+- Add chat insertion Undo, language and tone preferences, gateway checks and local diagnostics.
 
 ## 1.14.0
 

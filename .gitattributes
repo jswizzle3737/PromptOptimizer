@@ -1,5 +1,6 @@
 # Keep the LF line endings the sources are written with, on every OS.
 * text=auto eol=lf
 *.png binary
+*.bin binary
 *.jpg binary
 *.ico binary

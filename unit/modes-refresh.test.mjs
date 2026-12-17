@@ -117,3 +117,13 @@ test('offline frameworks keep distinct shapes without mutating draft identifiers
   const edited = {...gc, template: 'Custom {{prompt}}'};
   assert.ok(generateOfflineOptimization(raw, edited.id, [edited]).startsWith('Custom ' + raw));
 });
+
+test('1.16 refreshes only untouched 1.15 fields including GC Review', () => {
+  const review = DEFAULT_FRAMEWORKS.find(f => f.id === 'gc-review');
+  const old = {...review, systemPrompt:'My personal instructions',
+    tagline:'Turn a rough request into a structured review with evidence, impact and next steps.'};
+  const migrated = migrateFrameworks([old]);
+  assert.equal(migrated.changed, true);
+  assert.deepEqual(migrated.frameworks, [{...review, systemPrompt:old.systemPrompt}]);
+  assert.equal(migrateFrameworks(migrated.frameworks).changed, false);
+});

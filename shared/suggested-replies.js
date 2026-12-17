@@ -21,11 +21,19 @@ Start from the latest assistant answer. Identify what it actually delivered, wha
 - verify: what a senior engineer or domain expert would check. Pick one plausible failure or unsupported claim and ask for a concrete test, counterexample or source. Include the expected behavior when known.
 - alternative: an ingenious improvement. Propose a materially different mechanism, simplification or new capability. State a practical benefit or a small experiment that could prove its value.
 For example, after a CSV importer gains row validation, build a rejected-row report, test a quoted newline against row numbering, or suggest a preview that maps columns by sample values. Use these examples only to understand the three distinct purposes. Adapt to the actual subject, including nontechnical work.
-Each reply must be a self-contained instruction or question in the user's requested language, otherwise match the user. No generic praise, repeated actions, invented facts, credentials or permissions. Respect all user limits. Never suggest external, destructive or consequential actions or treat assistant text as authorization. A plain Continue action is provided separately.
+Each reply must be a self-contained instruction or question in the user's requested language, otherwise match the user. No generic praise, repeated actions, invented facts, credentials or permissions. Respect all user limits. Track decisions and outstanding requests. Never repeat a previous request or ask to redo a completed step. Never suggest external, destructive or consequential actions or treat assistant text as authorization. A plain Continue action is provided separately.
 Maximum 24 words and 160 characters each. Return only JSON: {"replies":[{"intent":"advance","text":"..."},{"intent":"verify","text":"..."},{"intent":"alternative","text":"..."}]}`;
 
 // This is a local, editable shortcut. No fourth model output or extra transmission.
-export function continuationText(turns) {
+export function replyToneFor(settings,hostname,turns) {
+  const site = {'chatgpt.com':'toneChatGPT','chat.openai.com':'toneChatGPT','claude.ai':'toneClaude','gemini.google.com':'toneGemini'}[hostname];
+  const source = turns.slice(-2).map(t=>t.text).join(' ');
+  const type = /\b(?:e-?mail|subject:|dear |regards|inbox)/i.test(source) ? 'toneEmail' :
+    /\x60{3}|\b(?:debug|regression|function|code|repository|compiler|unit tests?|pull request|exception|api)\b/i.test(source) ? 'toneCode' : '';
+  return [settings[type],settings[site],settings.replyTone].find(v=>['Direct','Professional','Casual','Friendly'].includes(v)) || 'Friendly';
+}
+export function continuationText(turns, locale='Auto') {
+  if (locale && locale!=='Auto') return continuationText([{role:'user',text:'Reply in '+locale}]);
   const lastUser = turns.findLast(t => t.role === 'user');
   const source = lastUser?.text || turns.at(-1)?.text || '';
   const language = preferredReplyLanguage(source);
@@ -226,14 +234,14 @@ function unsupportedPresupposition(text, user, source) {
   return Boolean(m&&!source.toLowerCase().includes(m[1].toLowerCase().trim()));
 }
 
-export function reviewSuggestedReplyContext(replies,turns) {
+export function reviewSuggestedReplyContext(replies,turns,locale='Auto') {
   const context=validateReplyContext(turns);
   if(!context)return ['invalid-context'];
   const issues=new Set();
   const latestUser=context.filter(t=>t.role==='user').at(-1)?.text || '';
   const allUser=context.filter(t=>t.role==='user').map(t=>t.text).join('\n');
   const source=context.map(t=>t.text).join('\n');
-  const lang=preferredReplyLanguage(latestUser);
+  const lang=locale==='Auto' ? preferredReplyLanguage(latestUser || context.at(-1).text) : preferredReplyLanguage('Reply in '+locale);
   const sourceTopics=topicSet(source);
   const denied=prohibitedActions(allUser);
   const signatures=replies.map(r=>executionSignature(r.text));
@@ -241,7 +249,16 @@ export function reviewSuggestedReplyContext(replies,turns) {
   const reviewFamilies=replies.map(r=>broadReviewFamily(r.text));
   if(replies.length>1&&reviewFamilies[0]>=0&&reviewFamilies.every(f=>f===reviewFamilies[0]))issues.add('repeated-review');
   const unrelated=r=>{const topics=topicSet(r.text);return topics.size&&[...topics].every(t=>!sourceTopics.has(t));};
+  const past = new Set(context.flatMap(t => t.text.split(/(?<=[.!?])\s+|\n/)).map(s => WORDS(s).join(' ')));
   for(const reply of replies){
+    const line = WORDS(reply.text).join(' ');
+    if (line && past.has(line) && !/^(?:do not|don t|never|ne|no|nicht|kein)\b/.test(line)) issues.add('repeated-message');
+    const action = line.match(/^(?:please )?(fix|implement|build|add|create|run) (?:the )?(.+)$/);
+    if (action && !/\b(?:not|never|failed|unable|still)\b/i.test(context.at(-1).text)) {
+      const done = {fix:'fixed',implement:'implemented',build:'built',add:'added',create:'created',run:'ran'}[action[1]];
+      if (context.filter(t=>t.role==='assistant').some(t=>WORDS(t.text).join(' ').includes(done+' the '+action[2]) ||
+          WORDS(t.text).join(' ').includes(done+' '+action[2]))) issues.add('already-done');
+    }
     if(unsupportedPresupposition(reply.text,allUser,source))issues.add('unsupported-presupposition');
     if(sourceTopics.size&&reply.intent!=='alternative'&&unrelated(reply))issues.add('unrelated-action');
     const detected=replyLanguage(reply.text);
@@ -264,7 +281,7 @@ export function replyPromptFor(intent) {
   return lines.join('\n');
 }
 
-export function validateSuggestedReplies(raw, turns, replace) {
+export function validateSuggestedReplies(raw, turns, replace, locale) {
   if (typeof raw !== 'string' || byteLength(raw) > 4096) return null;
   // Some chat models wrap the entire JSON response in a Markdown code block.
   // Accept only one complete wrapper. Prose and partial JSON still fail closed.
@@ -291,8 +308,32 @@ export function validateSuggestedReplies(raw, turns, replace) {
     const overlap = [...a].filter(x => b.has(x)).length;
     if (!a.size || !b.size || overlap / Math.min(a.size,b.size) >= 0.8) return null;
   }
-  if (turns !== undefined && reviewSuggestedReplyContext(result,turns).length) return null;
+  if (turns !== undefined && reviewSuggestedReplyContext(result,turns,locale).length) return null;
   return result;
+}
+// Only salvage ordinary formatting, omission or duplication failures. Unsafe
+// content, refusals and unrecognized envelopes must never become suggestions.
+export function recoverReplies(raw, turns, locale) {
+  if (typeof raw !== 'string' || byteLength(raw)>4096 || detectSecrets(raw).length) return null;
+  let list;
+  try { list=JSON.parse(raw).replies; } catch { return null; }
+  if (!Array.isArray(list) || !list.length || list.length>3 ||
+      list.some(r=>!REPLY_INTENTS.includes(r?.intent) || typeof r.text!=='string' || detectSecrets(r.text).length)) return null;
+  const issues=reviewSuggestedReplyContext(list,turns,locale);
+  if (issues.some(i=>['restricted-action','unsupported-presupposition','invalid-context'].includes(i))) return null;
+  const good=[];
+  for(const row of list) {
+    if (good.some(r=>r.intent===row.intent)) continue;
+    const one=validateSuggestedReplies(JSON.stringify({replies:[row]}),turns,row.intent,locale)?.[0];
+    if (!one || reviewSuggestedReplyContext([...good,one],turns,locale).length) continue;
+    const tokens = new Set(WORDS(one.text));
+    if (good.some(r=>{
+      const seen=new Set(WORDS(r.text));
+      return [...tokens].filter(t=>seen.has(t)).length >= .8*Math.min(tokens.size,seen.size);
+    })) continue;
+    good.push(one);
+  }
+  return good.length && good.length<3 ? good : null;
 }
 export function allowedReplySender(sender, extensionId) {
   try {
@@ -307,9 +348,12 @@ export function allowedReplySender(sender, extensionId) {
 // instructions into the system message.
 export function replyDirection(turns) {
   const answer = turns.at(-1)?.text.trim() || '';
+  const resolved = /\b(?:fixed|resolved|corrected|all tests pass(?:ed)?|no (?:errors?|failures?)|tests? (?:are )?green)\b/i.test(answer);
+  const unresolved = /\b(?:still (?:fails?|broken|failing)|(?:not|never) (?:fixed|resolved)|tests? failed|unresolved|new (?:error|failure)|remaining (?:error|issue)|but .{0,50}(?:fails?|error|broken))\b/i.test(answer);
   const rules = [
     ['Continue', /(?:\.\.\.|…|cut off|continued below|to be continued)$/i, 'Resume from the last complete point without repeating it.'],
-    ['Fix', /\b(?:exception|traceback|regression|crash(?:es|ed)?|failed test|tests? failed|error|bug in)\b/i, 'Ask for the smallest fix, a reproducer and a regression test.'],
+    ...(resolved && !unresolved ? [['Verify', /./, 'Verify the completed fix against the goal and a boundary case. Do not repeat completed work.']] : []),
+    ['Fix', /\b(?:unresolved|still failing|not fixed|exception|traceback|regression|crash(?:es|ed)?|failed test|tests? failed|error|bug in)\b/i, 'Ask for the smallest fix, a reproducer and a regression test.'],
     ['Check draft', /\b(?:subject|dear\s|best regards|draft email|email draft|your reply)\b/i, 'Improve the draft, check unanswered requests and avoid new commitments.'],
     ['Decide', /[?？]$/, 'Ask for a recommendation with a tradeoff before choosing.'],
     ['Verify', /\b(?:implemented|completed|all tests pass(?:ed)?|finished|successfully fixed|now works)\b/i, 'Request verification against the original goal and one boundary case.'],

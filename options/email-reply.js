@@ -1,4 +1,4 @@
-import { checkEmail, styleFromEdit, createPartialReview, EMAIL_LIMITS, EMAIL_STYLE_KEY, normalizeEmailStyle } from '../shared/email-draft.js';
+import { mergeStyleTraits, checkEmail, styleFromEdit, createPartialReview, EMAIL_LIMITS, EMAIL_STYLE_KEY, normalizeEmailStyle } from '../shared/email-draft.js';
 import { ENGINES, ENGINE_LABELS } from '../shared/engines.js';
 import { getSettings } from '../shared/storage.js';
 import { applyTheme, watchTheme } from '../shared/theme-picker.js';
@@ -24,6 +24,11 @@ const cancel = byId('cancel-draft');
 const copy = byId('copy-reply');
 const styleStatus = byId('style-status');
 const replyStatus = byId('reply-status');
+byId('memory-email').onclick=async()=>{
+  const text=[email.value,result.value].filter(Boolean).join('\n\n');
+  const response=await chrome.runtime.sendMessage({type:'OPEN_MEMORY',input:{text,type:'Email',title:'Email excerpt'}});
+  if (!response?.success) replyStatus.textContent='Could not open Memory.';
+};
 let samples = [];
 let currentRun = null;
 let tracking = false;
@@ -180,7 +185,7 @@ watchTheme(theme => applyTheme(document.documentElement, theme));
 // Browser-session only. Never auto-apply a recovered profile or send its text.
 const recoveryPrefix = 'promptoptimizer.emailWorkspace.v1';
 const workspaceTab = await chrome.tabs?.getCurrent?.();
-const recoveryKey = recoveryPrefix + '.' + (workspaceTab?.id ?? 'standalone');
+let recoveryKey = recoveryPrefix + '.' + (workspaceTab?.id ?? 'standalone');
 const drafts = byId('workspace-drafts');
 let recoveries = {};
 const recovery = byId('recovery');
@@ -216,6 +221,9 @@ function saveRecovery() {
   const data = { name: currentName, time: Date.now(), email:email.value, notes:notes.value, draft:result.value, stale,
     profile:dirty ? JSON.parse(styleSnapshot()) : null };
   const hasWork = data.email || data.notes || data.draft || dirty;
+  // Never replace an unreviewed backup when switching profiles or starting new work.
+  if (savedWork && !hasWork) return;
+  if (savedWork && recoveries[recoveryKey]) recoveryKey += '.' + crypto.randomUUID();
   const storage = chrome.storage.session;
   if (!storage) return;
   const update = hasWork ? storage.set({ [recoveryKey]:data }) : storage.remove(recoveryKey);
@@ -240,19 +248,24 @@ if (styleLoaded) {
 }
 byId('restore-work').onclick = () => {
   if (!savedWork || currentRun) return;
-  email.value = savedWork.email;
-  notes.value = savedWork.notes;
-  result.value = savedWork.draft;
-  stale = Boolean(savedWork.stale);
-  if (profiles.has(savedWork.name)) loadProfile(savedWork.name);
-  if (savedWork.profile) {
-    const data = normalizeEmailStyle(savedWork.profile);
+  if (drafts.value.startsWith(recoveryKey + '.')) recoveryKey = drafts.value;
+  const restored = savedWork;
+  savedWork = null;
+  if (drafts.value !== recoveryKey && recoveries[recoveryKey]) recoveryKey += '.' + crypto.randomUUID();
+  email.value = restored.email;
+  notes.value = restored.notes;
+  result.value = restored.draft;
+  stale = Boolean(restored.stale);
+  if (profiles.has(restored.name)) loadProfile(restored.name);
+  if (restored.profile) {
+    const data = normalizeEmailStyle(restored.profile);
     style.value = data.instructions;
     samples = data.samples;
     renderSamples();
     status(styleStatus, 'Restored unsaved changes. Save to apply them in Gmail.');
   }
   recovery.hidden = true;
+  saveRecovery();
   updateDraft();
   status(replyStatus, stale ? 'Earlier draft. Review changes before copying.' : 'Session restored.');
 };
@@ -298,7 +311,7 @@ function traits() {
 }
 byId('learn-edit').onclick = event => {
   if (!event.isTrusted || !traits().length) return;
-  const next = [style.value.trim(), ...traits()].filter(Boolean).join('\n');
+  const next = mergeStyleTraits(style.value,traits());
   if (next.length > style.maxLength) { status(styleStatus,'Shorten style instructions first.',true); return; }
   style.value = next;
   style.dispatchEvent(new Event('input'));
@@ -328,7 +341,8 @@ function updateDraft() {
   for (const control of editButtons) control.disabled = !canEdit();
   revise.disabled = !canEdit() || !change.value.trim();
   change.disabled = Boolean(currentRun);
-  compare.disabled = undo.disabled = Boolean(currentRun) || !versions.length;
+  undo.disabled = Boolean(currentRun) || !versions.length;
+  compare.disabled = undo.disabled || !versions.at(-1);
   result.setAttribute('aria-invalid',String(stale));
 }
 function accept(response) {
@@ -343,7 +357,10 @@ function accept(response) {
   if (result.value.trim() && !stale) {
     versions.push(result.value);
     if (versions.length > 10) versions.shift();
-  } else clearVersions();
+  } else {
+    clearVersions();
+    if (!result.value.trim()) versions.push('');
+  }
   if (operation?.input.change) change.value = '';
   generated = response.truncated ? '' : response.draft;
   result.value = response.draft;
@@ -475,6 +492,7 @@ undo.onclick = () => {
   if (currentRun || !versions.length) return;
   invalidate();
   hideComparison();
+  generated = '';
   result.value = versions.pop();
   stale = false;
   updateDraft();

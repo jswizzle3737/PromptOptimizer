@@ -4,8 +4,8 @@ export const DEFAULT_MODE = 'general';
 // Shared by provider rewrites and copy-ready offline prompts.
 export const RESPONSE_STYLE = [
   'Answer first. Use the fewest words that preserve meaning and evidence.',
-  'Use short headings and bullet points for longer answers. One idea per bullet. Number steps. Skip filler.',
-  'Explicit user-requested formats, language, tone and length take priority. Omit Markdown for exact output.'
+  'Use short headings and bullet points for longer prose. Number ordered steps.',
+  'Explicit user-requested formats, language, tone and length take priority.'
 ].join('\n- ');
 
 export const MODES = [

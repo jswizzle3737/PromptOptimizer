@@ -93,6 +93,7 @@ test('reasoning model requests omit explicit temperature on OpenAI-compatible ro
     ['openai', 'gpt-6-luna'],
     ['openrouter', 'openai/o3'],
     ['openrouter', 'openai/gpt-5-mini'],
+    ['freellmapi', 'auto'],
     ['freellmapi', 'openai/o4-mini'],
     ['freellmapi', 'gpt-5-mini']
   ];
@@ -102,7 +103,7 @@ test('reasoning model requests omit explicit temperature on OpenAI-compatible ro
     assert.equal(body.model, model);
     assert.equal(Object.hasOwn(body, 'temperature'), false, engine + '/' + model);
   }
-  for (const [engine, model] of [['openai', 'gpt-4o-mini'], ['openrouter', 'anthropic/claude-sonnet'], ['freellmapi', 'auto']]) {
+  for (const [engine, model] of [['openai', 'gpt-4o-mini'], ['openrouter', 'anthropic/claude-sonnet']]) {
     const { init } = buildProviderRequest(engine, { rawPrompt: RAW, apiKey: 'fixture', model });
     assert.equal(JSON.parse(init.body).temperature, 0.7, engine + '/' + model);
   }
@@ -879,5 +880,39 @@ test('a successful HTTP status cannot override a rejected or incomplete connecti
   ]) {
     stubFetch(() => jsonResponse(data));
     await assert.rejects(verifyProvider(engine, { apiKey: 'fixture' }), /usable completion|incomplete|invalid text/, engine);
+  }
+});
+
+test('FreeLLMAPI verification uses a single Bearer header, exact model and visible output', async () => {
+  const calls = stubFetch(() => jsonResponse({choices:[{message:{content:[
+    {type:'reasoning', text:'internal'}, {type:'text', text:'OK'}
+  ]}}]}));
+  await verifyProvider('freellmapi', { apiKey:' Authorization: Bearer "synthetic-key"\u200b ', model:'custom/fast' });
+  assert.equal(calls.length, 1);
+  const {url,init} = calls[0];
+  assert.equal(url, 'http://127.0.0.1:31415/v1/chat/completions');
+  assert.equal(init.headers.Authorization, 'Bearer synthetic-key');
+  const body = JSON.parse(init.body);
+  assert.equal(body.model, 'custom/fast');
+  assert.equal(body.temperature, undefined);
+  assert.equal(body.max_tokens, 1024);
+  assert.equal(body.messages.at(-1).content, 'Reply only with OK.');
+  stubFetch(() => jsonResponse({choices:[{message:{content:[{type:'reasoning',text:'invisible'}]}}]}));
+  await assert.rejects(verifyProvider('freellmapi', {apiKey:'mock'}), /no text/);
+});
+
+test('FreeLLMAPI accepts an unsolicited event stream and hides failed provider diagnostics', async () => {
+  const event = data => new Response('data: ' + JSON.stringify(data) + '\n\ndata: [DONE]\n\n',
+    {headers:{'Content-Type':'text/event-stream'}});
+  stubFetch(() => event({choices:[{delta:{content:'OK'},finish_reason:'stop'}]}));
+  await verifyProvider('freellmapi', {apiKey:'mock'});
+  for (const failure of [
+    () => event({error:{message:'no available provider. secret diagnostic'}}),
+    () => jsonResponse({error:{message:'no available provider. secret diagnostic'}},400),
+    () => jsonResponse({error:{message:'no available provider. secret diagnostic'}})
+  ]) {
+    stubFetch(failure);
+    await assert.rejects(verifyProvider('freellmapi', {apiKey:'mock'}), e =>
+      /No usable route/.test(e.message) && !e.message.includes('secret diagnostic'));
   }
 });

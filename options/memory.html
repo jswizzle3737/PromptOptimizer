@@ -1,0 +1,109 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+<head>
+  <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Project memory · PromptOptimizer</title>
+  <link rel="stylesheet" href="../shared/theme.css">
+  <link rel="stylesheet" href="../shared/base.css">
+  <link rel="stylesheet" href="memory.css">
+</head>
+<body>
+<header><div class="wrap row">
+  <span class="mark" aria-hidden="true"><svg width="24" height="24" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8" fill="none" stroke-linejoin="round"><path d="M3 7l9-4 9 4-9 4zM3 12l9 4 9-4M3 17l9 4 9-4"/></svg></span>
+  <strong>PromptOptimizer</strong><span class="muted">/</span><span>Memory</span>
+  <a href="options.html" class="push">Settings</a>
+</div></header>
+<main class="wrap" hidden>
+  <div class="row bar">
+    <label>Workspace<select id="project"></select></label>
+    <button id="create">＋ Project</button>
+    <button id="policy">Privacy &amp; storage</button>
+    <span id="space" class="push muted"></span>
+  </div>
+  <div id="notice" role="status" aria-live="polite"></div>
+  <section id="inbox" hidden class="box">
+    <div class="row"><h2>Review capture</h2><span class="tag">Unsaved</span><button id="dismiss" class="push">Discard</button></div>
+    <pre id="capture"></pre>
+    <div class="row"><button id="remember">Review &amp; save</button><button id="answer">Save last answer</button><button id="use">Use as draft</button></div>
+  </section>
+  <div class="columns">
+    <section class="box" id="library">
+      <div class="row"><h2>Memory library</h2><button class="push" id="add">＋ New</button><button id="import">Import</button></div>
+      <input type="search" id="search" aria-label="Search memory" placeholder="Search by topic, phrase or question…" maxlength="500">
+      <details><summary>Search filters</summary>
+        <div class="grid">
+          <label>Type<select id="type"></select></label>
+          <label>Platform<select id="platform"></select></label>
+          <label>From<input type="date" id="from"></label><label>Through<input type="date" id="through"></label>
+          <label>Source<input id="source" placeholder="Domain or file"></label>
+          <label>Match<select id="match"><option>Hybrid</option><option>Keyword</option></select></label>
+        </div>
+        <div class="row"><label><input type="checkbox" id="archive"> Archived</label><button class="push" id="reset">Clear filters</button></div>
+      </details>
+      <div class="row"><strong class="eyebrow" id="count"></strong><button class="link push" id="suggest">Match draft</button></div>
+      <div id="results"></div><button hidden id="more">Show more</button>
+    </section>
+    <section class="box" id="compose">
+      <div class="row"><h2 id="title">Draft</h2><span id="mode" class="tag push">Temporary</span></div>
+      <p class="muted" id="intro"></p>
+      <textarea id="draft" maxlength="20000" rows="5" aria-label="Draft" placeholder="Describe your goal, constraints and expected output…"></textarea>
+      <div id="guidance" class="muted"></div>
+      <div class="row"><strong>Context preview</strong><span class="push muted" id="budget"></span></div>
+      <div id="preview"></div>
+      <p class="muted">Only checked excerpts are included. Removing one clears the previous result.</p>
+      <div class="grid"><label>Framework<select id="framework"></select></label><label>Engine<select id="engine"></select></label></div>
+      <div class="row">
+        <button id="run" class="primary">Optimize</button>
+        <button id="replies" hidden>Suggest replies</button>
+        <button id="cancel" hidden>Cancel</button>
+        <button id="saveDraft" class="link push">Save draft</button>
+      </div>
+      <div id="feedback" role="status"></div>
+      <div id="response" hidden>
+        <div class="row"><h3>Review result</h3><span id="used" class="push muted"></span></div>
+        <div id="choices"></div>
+        <textarea id="output" rows="7" aria-label="Editable result"></textarea>
+        <div class="row"><button id="copy">Copy</button><button id="saveResult">Save result</button><button id="insert" class="primary push" hidden>Insert into chat</button></div>
+      </div>
+    </section>
+  </div>
+</main>
+<dialog id="editor"><form id="edit">
+  <h2 id="editTitle">New memory</h2>
+  <label>Title<input id="name" maxlength="140" required></label>
+  <div class="grid"><label>Type<select id="kind"></select></label><label>Expires at end of day<input type="date" id="expires"></label></div>
+  <label>Content<textarea id="body" rows="8" maxlength="100000" required></textarea></label>
+  <div class="grid"><label>Source<input id="attribution" maxlength="240"></label><label>Platform<input id="site" maxlength="80"></label></div>
+  <label><input id="private" type="checkbox" checked> Keep private. Exclude from all prompt and reply context.</label>
+  <label><input id="archived" type="checkbox"> Archive this entry</label>
+  <p class="muted" id="sensitive"></p>
+  <div class="row"><button type="button" class="danger" id="remove">Delete</button><button type="button" class="push" data-close>Cancel</button><button class="primary">Save memory</button></div>
+</form></dialog>
+<dialog id="permissions"><form id="prefs">
+  <h2>Privacy &amp; storage</h2><p id="usage"></p><meter id="meter" min="0" max="1"></meter>
+  <div class="grid"><label>Limit in MiB<input type="number" id="limit" min="1" max="50" required></label><label>Keep new entries for days<input type="number" id="days" min="0" max="3650" required></label></div>
+  <p class="muted">Zero days keeps entries until their individual expiration or deletion. The total limit is 50 MiB across projects.</p>
+  <strong>Exclude from context</strong><div id="blocked"></div>
+  <label>Auto-save rewrites on these sites<textarea id="auto" rows="2" placeholder="Off by default. One HTTPS origin per line."></textarea></label>
+  <p class="muted">Only manual editor optimizations on ChatGPT, Claude or Gemini. Saves both draft and rewrite privately, with sensitive details masked where detected. No passive browsing capture. Remove an origin to revoke access.</p>
+  <div class="row"><button type="button" id="export">Export JSON</button><button type="button" id="forget" class="danger">Delete project</button></div>
+  <div class="row"><button type="button" class="push" data-close>Cancel</button><button class="primary">Save settings</button></div>
+</form></dialog>
+<dialog id="imports"><h2>Import into this project</h2>
+  <p class="muted">Review individual items before saving. Imported entries start private.</p>
+  <label>Text, Markdown or memory backup<input type="file" id="file" accept=".txt,.md,.markdown,.json"></label>
+  <details><summary>Google Drive</summary>
+    <p>Select a synced file from your Google Drive folder or connect an optional web picker. Only the file you select is read.</p>
+    <button id="synced">Choose synced Drive file</button>
+    <label>Google Picker companion URL<input type="url" id="picker" placeholder="https://your-host.example/picker.html"></label>
+    <button id="drive">Choose in Google Drive</button>
+    <p class="muted">Use a trusted installation of the companion. No account access is needed for synced files.</p>
+  </details>
+  <label>Existing prompts<select id="existing"><option value="">Choose a source</option><option value="library">Saved prompts</option><option value="history">Optimization history</option></select></label>
+  <div id="existingList"></div><div class="row"><button class="push" data-close>Close</button></div>
+</dialog>
+<dialog id="approve"><h2>Review provider request</h2><p id="destination"></p><div id="outgoing" role="region" aria-label="Text for review" tabindex="0"></div>
+  <div class="row"><button id="decline" class="push">Cancel</button><button id="send" class="primary">Approve &amp; send</button></div>
+</dialog>
+<script type="module" src="memory-ui.js"></script>
+</body></html>
