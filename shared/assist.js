@@ -282,7 +282,7 @@ export function createSendNotice({ labelForEngine } = {}) {
     <div class="pc-callout__body">
       <span class="pc-callout__title"></span>
       <span class="pc-callout__text"></span>
-      <button type="button" class="pc-btn pc-btn--ghost pc-btn--sm pc-btn--danger-text" data-act="send">Send anyway</button>
+      <button type="button" class="pc-btn pc-btn--ghost pc-btn--sm pc-btn--danger-text" data-act="send">Send</button>
       <button type="button" class="pc-btn pc-btn--ghost pc-btn--sm" data-act="cancel">Cancel</button>
     </div>
   `;
@@ -318,16 +318,17 @@ export function createSendNotice({ labelForEngine } = {}) {
       settle(false);
       const provider = labelForEngine?.(engine) || engine;
       const destination = [provider, model, origin].filter(Boolean).join(' · ');
-      title.textContent = secrets.length ? 'Possible credential in this request'
+      title.textContent = secrets.length ? 'Credential removed before sending'
         : mayIncurCharges ? 'Approve potentially chargeable request?'
         : conversation ? 'Share this answer excerpt?' : email ? 'Draft with this provider?' : 'Send to the fallback provider?';
       let message = fallback ? `Your selected engine failed. The next provider is ${destination}.` : `Destination is ${destination}.`;
       if (conversation) message += ' This shares your draft and the previewed answer excerpt for this rewrite. A gateway may forward it upstream.';
       if (email) message += ' ' + (typeof email === 'string' ? email : 'This sends the incoming email, your notes and style instructions, and the samples you selected.');
-      if (secrets.length) message += ` The request may contain ${secrets.join(', ')}.`;
+      // runEngineOnce masks every detectSecrets match, so the value itself never leaves the device.
+      if (secrets.length) message += ` Found ${secrets.join(', ')}. It is replaced with [REDACTED] and not sent.`;
       if (mayIncurCharges) message += ' This OpenRouter model may incur charges. Continue only if you accept that possibility.';
       text.textContent = message;
-      send.textContent = mayIncurCharges || conversation ? 'Approve and send' : secrets.length ? 'Send anyway' : email ? 'Approve and draft' : 'Send to fallback';
+      send.textContent = mayIncurCharges || conversation ? 'Approve and send' : secrets.length ? 'Send without it' : email ? 'Approve and draft' : 'Send to fallback';
       returnFocus = root.getRootNode().activeElement;
       root.hidden = false;
       cancel.focus({ preventScroll: true });
