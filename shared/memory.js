@@ -49,6 +49,9 @@ export function normalizeRecord(input, settings, now=Date.now()) {
   return row;
 }
 
+// Backups keep expiry dates. Drop entries that expired after export instead of failing the whole import.
+export const unexpired = (entries, now=Date.now()) => entries.filter(r => !(Number.isSafeInteger(r?.expires) && r.expires>0 && r.expires<=now));
+
 export function checkCapacity(projects, delta, countDelta, limit) {
   if (!Number.isSafeInteger(limit) || limit<1 || limit>50) throw Error('Choose a limit between 1 and 50 MiB.');
   const total = projects.reduce((sum,p)=>sum+p.bytes,0);

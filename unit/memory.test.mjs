@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {normalizeRecord, allowed, active, assertSafe, checkCapacity, sourceOrigin, LIMITS} from '../shared/memory.js';
+import {normalizeRecord, unexpired, allowed, active, assertSafe, checkCapacity, sourceOrigin, LIMITS} from '../shared/memory.js';
 import {pack, contextLimit, search, conflicts, estimate} from '../shared/memory-search.js';
 import {driveResult, chooseDriveFile} from '../options/picker.js';
 import {checkReferences, workspace} from '../background/memory.js';
@@ -296,4 +296,14 @@ test('recognized multi-term queries prioritize coherent concepts and preserve ex
     assert.ok(hybrid.every(x=>x.row.project==='one'));
   }
   assert.equal((await search(identifiers,'one','ZXQ907'))[0].row.id,'a');
+});
+test('backup import skips entries that expired after export',()=>{
+  const now=Date.now();
+  const entries=[{title:'Kept',text:'kept',type:'Note',expires:0},{title:'Later',text:'later',type:'Note',expires:now+60000},
+    {title:'Gone',text:'gone',type:'Note',expires:now-1},{title:'Edge',text:'edge',type:'Note',expires:now}];
+  const kept=unexpired(entries,now);
+  assert.deepEqual(kept.map(r=>r.title),['Kept','Later']);
+  for (const r of kept) assert.doesNotThrow(()=>normalizeRecord(r,{},now));
+  for (const r of entries.slice(2)) assert.throws(()=>normalizeRecord(r,{},now));
+  assert.deepEqual(unexpired([{expires:'bad'},{}],now).length,2);
 });
