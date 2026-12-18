@@ -2,11 +2,11 @@
 
 Rewrite a draft in your browser, compare alternatives and insert the one you want. Choose a local FreeLLMAPI gateway, offline templates or your own provider.
 
-**[Download for Chrome](https://github.com/jswizzle3737/PromptOptimizer/releases/latest)** · [Quick tour](#quick-tour) · [Frameworks](#frameworks) · [Changes](CHANGELOG.md)
+**[Install in Chrome](#install-in-chrome-140-or-later)** · [Quick tour](#quick-tour) · [Frameworks](#frameworks) · [Changes](CHANGELOG.md)
 
 ## Install in Chrome 140 or later
 
-1. Use the **Download PromptOptimizer** link at the top of the [latest release](https://github.com/jswizzle3737/PromptOptimizer/releases/latest) and extract it into a permanent folder.
+1. [Download the PromptOptimizer 3.0.3 ZIP](https://raw.githubusercontent.com/jswizzle3737/PromptOptimizer/c69b0f77e920bc3b8c93b57233ab56054bca6a25/promptoptimizer-3.0.3.zip) and extract it into a permanent folder. This is a GitHub download, not a Chrome Web Store installation.
 2. Open `chrome://extensions` and enable **Developer mode**.
 3. Choose **Load unpacked** and select the extracted folder containing `manifest.json`. Pin PromptOptimizer to the toolbar.
 4. To update an unpacked installation, replace the files in the same folder and click **Reload**. Refresh open chat tabs. Removing the extension erases local settings.
@@ -22,7 +22,7 @@ Rewrite a draft in your browser, compare alternatives and insert the one you wan
 
 ## Quick tour
 
-The toolbar and the star beside a draft open the extension editor directly. **Alt+O** opens the in-page editor. Simple picks a framework, task mode and editing intensity. Choose **Advanced** for manual controls. Returning users start in Advanced.
+The toolbar icon and the star beside a draft open the Chrome side panel. **Alt+O** opens the in-page editor. Simple picks a framework, task mode and editing intensity. Choose **Advanced** for manual controls. Returning users start in Advanced.
 
 - Shift-click the star to improve a draft. Alt-click fixes typos. Right-click or focus the star and press Down for more actions. Select text first to review a replacement for just that passage.
 - Open **Profile, language & workflows** to choose instructions or run a sequence. In Settings, change favorites, profiles, workflows and provider rates. Offline uses templates and limited spelling rules. Translation and custom profile processing require a provider.
@@ -142,16 +142,17 @@ The defaults draw on [OpenAI's prompt engineering guide](https://developers.open
 
 ## Development
 
-Run these commands from the repository root with Node.js 22 or newer and the system ZIP utility. On Windows the packager uses the built-in tar executable.
+Run these checks from the repository root. Use the Node.js version in [CI](.github/workflows/ci.yml) for parity. Packaging uses the system ZIP utility, or the built-in tar executable on Windows.
 
 ```sh
 node --test unit/*.test.mjs
-node check_contrast.js
+node check_dom_contract.selftest.js
 node check_dom_contract.js
+node check_contrast.js
 node package.mjs
 ```
 
-The browser fixture and packager share the file list in [ship-files.json](ship-files.json). Add new runtime dependencies there. The archive lands in `dist/` with `manifest.json` at its root. [CI](.github/workflows/ci.yml) also exercises Chrome and checks upgrades from published packages. Browser fixtures use synthetic chat pages. Live provider behavior depends on your account and configuration.
+The browser fixture and packager share the file list in [ship-files.json](ship-files.json). Add new runtime dependencies there. The archive lands in `dist/` with `manifest.json` at its root. [CI](.github/workflows/ci.yml) also exercises Chrome and checks upgrades from published packages. Set `BROWSER_PATH` to your Chrome or Chromium executable and run `node test_extension.js` for the browser checks. They use synthetic chat pages, not signed-in accounts or live providers.
 
 ## License
 
