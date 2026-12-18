@@ -1,7 +1,2 @@
 # Build output (node package.mjs)
 dist/
-
-# Scratch logs and fetched page copies (never commit third-party pages)
-.research/*.log
-.research/*.txt
-.research/*.xml

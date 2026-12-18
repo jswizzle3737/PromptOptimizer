@@ -436,7 +436,7 @@ $('file').onchange=guard(async()=>{
   const entries=unexpired(data.entries), expired=data.entries.length-entries.length;
   if (!entries.length) throw Error('Every entry in this backup has expired. Nothing to import.');
   if (confirm('Import '+entries.length+' entries as private into '+project.name+'?'+(expired?' '+expired+' expired entries will be skipped.':'')+' Existing entries stay unchanged.')) {
-    await save({entries:entries.map(r=>({...r,private:true}))});
+    await save({entries:unexpired(entries).map(r=>({...r,private:true}))});
   }
 });
 $('drive').onclick=guard(async()=>{

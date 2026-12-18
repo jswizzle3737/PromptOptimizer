@@ -39,7 +39,7 @@ Review the capture before you save. The initial tab transfer expires after 30 se
 To save manual rewrites automatically, add one exact HTTPS origin per line and confirm. Supported origins are `https://chatgpt.com`, `https://chat.openai.com`, `https://claude.ai` and `https://gemini.google.com`. Each origin can belong to one project. This saves eligible in-page draft and rewrite pairs privately, with detected personal details masked. Requests carrying page or conversation context are excluded. Remove the origin to stop future saves. No passive chat or browsing capture runs.
 
 - The extension uses local IndexedDB. The total limits are 50 projects, 5,000 entries and 50 MiB of serialized records. Browser storage limits may be lower. Local storage is accessible to anyone with control of the Chrome profile.
-- **Export JSON** includes private and archived entries in readable text. Store it securely. **Import** restores entries as private into the selected project, skips normalized duplicates and leaves project permissions unchanged. Expired or invalid records can cause the whole import to be rejected. Backups are separate from settings exports.
+- **Export JSON** includes private and archived entries in readable text. Store it securely. **Import** restores entries as private into the selected project, skips normalized duplicates and leaves project permissions unchanged. Expired entries are skipped. Invalid records cause the whole import to be rejected. Backups are separate from settings exports.
 - Uninstalling can erase local data. Deleting a project cannot erase exported files, pastes or copies already sent to a provider. There is no background cloud sync or mailbox indexing.
 
 ## Optional Google Drive selection
