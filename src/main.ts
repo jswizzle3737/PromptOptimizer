@@ -52,6 +52,16 @@ const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getEleme
 let currentUser: any = null;
 let authReady = false;
 let syncBusy = false;
+let authMode: 'signin' | 'signup' = 'signin';
+
+/** Firestore rules require a verified email; Google accounts are always verified. */
+function isVerifiedUser(user: any): boolean {
+  return Boolean(user && user.emailVerified !== false);
+}
+
+function canSync(): boolean {
+  return Boolean(authReady && currentUser && isVerifiedUser(currentUser));
+}
 let activeLabel = '';
 let lastOptimized: { original: string; optimized: string; framework: string } | null = null;
 let currentVariants: Array<{ label: string; framework: string; text: string; score: number | null }> = [];
@@ -90,7 +100,7 @@ function initThemeSelector() {
     const nextTheme = select.value;
     applyThemeId(nextTheme);
     const updated = saveLocalSettings({ theme: nextTheme });
-    if (authReady && currentUser) {
+    if (canSync()) {
       try {
         await cloudSync.pushPreferences(updated, currentUser);
       } catch (err) {
@@ -139,21 +149,36 @@ function setSyncBusy(nextBusy: boolean) {
     'card-sync-btn',
     'card-pull-btn',
     'card-push-btn',
-    'card-signout-btn'
+    'card-signout-btn',
+    'sync-email-submit-btn',
+    'sync-mode-btn',
+    'sync-reset-btn',
+    'sync-verify-check-btn',
+    'sync-verify-resend-btn',
+    'sync-verify-signout-btn',
+    'sync-name',
+    'sync-email',
+    'sync-password'
   ]) {
-    const btn = $<HTMLButtonElement>(id);
-    if (btn) btn.disabled = disabled;
+    const el = $<HTMLButtonElement | HTMLInputElement>(id);
+    if (el) el.disabled = disabled;
   }
 }
 
 function renderAuthUI() {
   const signedIn = Boolean(authReady && currentUser);
+  const verified = signedIn && isVerifiedUser(currentUser);
   $('sync-signed-out').hidden = signedIn;
-  $('sync-signed-in').hidden = !signedIn;
+  $('sync-verify').hidden = !signedIn || verified;
+  $('sync-signed-in').hidden = !verified;
   $('header-signin-btn').hidden = signedIn;
-  $('header-sync-btn').hidden = !signedIn;
+  $('header-sync-btn').hidden = !verified;
 
-  if (signedIn) {
+  if (signedIn && !verified) {
+    $('sync-verify-email').textContent = currentUser.email || 'your email address';
+  }
+
+  if (verified) {
     $('account-name').textContent = currentUser.displayName || 'Signed in';
     $('account-email').textContent = currentUser.email || '';
     const avatar = $<HTMLImageElement>('account-avatar');
@@ -229,12 +254,117 @@ async function handleSignIn() {
   }
 }
 
+function setAuthMode(next: 'signin' | 'signup') {
+  authMode = next;
+  const signup = next === 'signup';
+  $('sync-name-field').hidden = !signup;
+  $('sync-password-hint').hidden = !signup;
+  $<HTMLInputElement>('sync-password').autocomplete = signup ? 'new-password' : 'current-password';
+  $('sync-submit-label').textContent = signup ? 'Create account' : 'Sign in';
+  $('sync-mode-btn').textContent = signup ? 'I already have an account' : 'Create an account';
+  $('sync-reset-btn').hidden = signup;
+}
+
+function reportAuthError(error: unknown) {
+  const msg = formatFirebaseUserError(error, cloudSync.firebaseConfig);
+  setSyncStatus(msg, true);
+  toast(msg, 'danger');
+}
+
+async function finishEmailAuth(user: any, message: string) {
+  currentUser = user;
+  $<HTMLInputElement>('sync-password').value = '';
+  renderAuthUI();
+  toast(message);
+  if (isVerifiedUser(user)) {
+    await cloudSync.ensureUserProfile(user);
+    setSyncBusy(false);
+    await runCloudSync('both');
+  } else {
+    setSyncStatus('Check your inbox to confirm your email address.');
+  }
+}
+
+async function handleEmailSubmit(event: Event) {
+  event.preventDefault();
+  if (!authReady || syncBusy) return;
+  const email = $<HTMLInputElement>('sync-email').value;
+  const password = $<HTMLInputElement>('sync-password').value;
+  setSyncBusy(true);
+  setSyncStatus(authMode === 'signup' ? 'Creating your account…' : 'Signing in…');
+  try {
+    if (authMode === 'signup') {
+      const cred = await cloudSync.signUpWithEmail(email, password, $<HTMLInputElement>('sync-name').value);
+      await finishEmailAuth(cred.user, 'Account created. Check your inbox to confirm your email.');
+    } else {
+      const cred = await cloudSync.signInWithEmail(email, password);
+      await finishEmailAuth(cred.user, 'Signed in');
+    }
+  } catch (error) {
+    reportAuthError(error);
+  } finally {
+    setSyncBusy(false);
+  }
+}
+
+async function handlePasswordReset() {
+  if (!authReady || syncBusy) return;
+  const email = $<HTMLInputElement>('sync-email').value.trim();
+  if (!email) {
+    setSyncStatus('Enter your email above, then choose "Forgot password?" again.', true);
+    $('sync-email').focus();
+    return;
+  }
+  setSyncBusy(true);
+  try {
+    await cloudSync.sendPasswordReset(email);
+    // Same wording whether or not the account exists, so the form cannot be used to probe emails.
+    setSyncStatus(`If an account exists for ${email}, a reset link is on its way.`);
+    toast('Password reset email sent');
+  } catch (error) {
+    reportAuthError(error);
+  } finally {
+    setSyncBusy(false);
+  }
+}
+
+async function handleVerifyCheck() {
+  if (!authReady || syncBusy || !currentUser) return;
+  setSyncBusy(true);
+  try {
+    if (await cloudSync.refreshEmailVerification()) {
+      await finishEmailAuth(currentUser, 'Email confirmed');
+    } else {
+      setSyncStatus('Your email is not confirmed yet. Open the link in the email we sent, then try again.', true);
+    }
+  } catch (error) {
+    reportAuthError(error);
+  } finally {
+    setSyncBusy(false);
+  }
+}
+
+async function handleVerifyResend() {
+  if (!authReady || syncBusy || !currentUser) return;
+  setSyncBusy(true);
+  try {
+    await cloudSync.resendVerificationEmail();
+    setSyncStatus(`Sent a new confirmation link to ${currentUser.email || 'your email'}.`);
+    toast('Confirmation email sent');
+  } catch (error) {
+    reportAuthError(error);
+  } finally {
+    setSyncBusy(false);
+  }
+}
+
 async function handleSignOut() {
   if (!authReady || syncBusy) return;
   setSyncBusy(true);
   try {
     await cloudSync.logOut();
     currentUser = null;
+    setAuthMode('signin');
     renderAuthUI();
     setSyncStatus('Signed out. Local changes stay saved in this browser until you sign in again.');
     toast('Signed out', 'neutral');
@@ -354,7 +484,7 @@ function renderLibrary() {
       deleteLocalPrompt(item.id);
       renderLibrary();
       toast(`Deleted "${item.title}"`, 'neutral');
-      if (authReady && currentUser) {
+      if (canSync()) {
         try {
           await cloudSync.deleteCloudPrompt(item.id, currentUser);
         } catch (err) {
@@ -620,7 +750,7 @@ function renderFrameworks() {
           renderFrameworks();
           renderOptimizerSelectors();
           toast(`Deleted "${fw.name}"`, 'neutral');
-          if (authReady && currentUser) {
+          if (canSync()) {
             await cloudSync.deleteCloudFramework(fw.id, currentUser);
           }
         } catch (err) {
@@ -702,7 +832,7 @@ function renderHistory() {
       saveLocalHistory(loadHistory().filter(h => h.id !== item.id));
       renderHistory();
       toast('History entry removed', 'neutral');
-      if (authReady && currentUser) {
+      if (canSync()) {
         try {
           await cloudSync.deleteCloudHistoryEntry(item.id, currentUser);
         } catch (err) {
@@ -781,7 +911,7 @@ function boot() {
     closePromptModal();
     renderLibrary();
     toast(editId ? 'Prompt updated' : 'Prompt saved');
-    if (authReady && currentUser) {
+    if (canSync()) {
       try {
         await cloudSync.upsertCloudPrompt(saved, currentUser);
       } catch (err) {
@@ -819,7 +949,7 @@ function boot() {
     renderFrameworks();
     renderOptimizerSelectors();
     toast(id ? 'Framework updated' : 'Framework created');
-    if (authReady && currentUser) {
+    if (canSync()) {
       try {
         await cloudSync.upsertCloudFramework(saved, currentUser);
       } catch (err) {
@@ -895,7 +1025,7 @@ function boot() {
           engine: 'offline'
         });
         renderHistory();
-        if (entry && authReady && currentUser) {
+        if (entry && canSync()) {
           try {
             await cloudSync.pushCloudHistoryEntry(entry, currentUser);
           } catch (err) {
@@ -1007,7 +1137,7 @@ function boot() {
     });
     renderLibrary();
     toast('Saved to prompt library');
-    if (authReady && currentUser) {
+    if (canSync()) {
       try {
         await cloudSync.upsertCloudPrompt(saved, currentUser);
       } catch (err) {
@@ -1032,7 +1162,7 @@ function boot() {
     saveLocalHistory([]);
     renderHistory();
     toast('History cleared', 'neutral');
-    if (authReady && currentUser) {
+    if (canSync()) {
       for (const item of current) {
         try {
           await cloudSync.deleteCloudHistoryEntry(item.id, currentUser);
@@ -1055,7 +1185,7 @@ function boot() {
     });
     renderPreferences();
     toast('Preferences saved');
-    if (authReady && currentUser) {
+    if (canSync()) {
       try {
         await cloudSync.pushPreferences(updated, currentUser);
         toast('Preferences synced to Firebase');
@@ -1065,8 +1195,22 @@ function boot() {
     }
   });
 
-  $('header-signin-btn').addEventListener('click', handleSignIn);
+  // Header button takes the user to the sign-in form (email or Google).
+  $('header-signin-btn').addEventListener('click', () => {
+    $('sync-signed-out').scrollIntoView({ behavior: 'smooth', block: 'start' });
+    $('sync-email').focus({ preventScroll: true });
+  });
   $('card-signin-btn').addEventListener('click', handleSignIn);
+  $('sync-auth-form').addEventListener('submit', handleEmailSubmit);
+  $('sync-mode-btn').addEventListener('click', () => {
+    setAuthMode(authMode === 'signup' ? 'signin' : 'signup');
+    $('sync-email').focus();
+  });
+  $('sync-reset-btn').addEventListener('click', handlePasswordReset);
+  $('sync-verify-check-btn').addEventListener('click', handleVerifyCheck);
+  $('sync-verify-resend-btn').addEventListener('click', handleVerifyResend);
+  $('sync-verify-signout-btn').addEventListener('click', handleSignOut);
+  setAuthMode('signin');
   $('header-sync-btn').addEventListener('click', () => runCloudSync('both'));
   $('card-sync-btn').addEventListener('click', () => runCloudSync('both'));
   $('card-pull-btn').addEventListener('click', () => runCloudSync('pull'));
@@ -1090,7 +1234,7 @@ function boot() {
     if (state === 'offline') {
       setSyncStatus('Firebase appears offline. Local mode is active.', true);
     } else if (state === 'connected') {
-      setSyncStatus('Firebase ready. Sign in with Google to sync across devices.');
+      setSyncStatus('Firebase ready. Sign in with email or Google to sync across devices.');
     }
   });
 
@@ -1100,14 +1244,16 @@ function boot() {
       currentUser = user;
       setSyncBusy(false);
       renderAuthUI();
-      if (user) {
+      if (user && !isVerifiedUser(user)) {
+        setSyncStatus('Confirm your email address to turn on cloud sync.');
+      } else if (user) {
         setSyncStatus('Connected to Firebase. Ready to sync.');
       } else {
         const conn = cloudSync.getConnectionState();
         setSyncStatus(
           conn === 'offline'
             ? 'Firebase appears offline. Local mode is active.'
-            : 'Firebase ready. Sign in with Google to sync across devices.',
+            : 'Firebase ready. Sign in with email or Google to sync across devices.',
           conn === 'offline'
         );
       }

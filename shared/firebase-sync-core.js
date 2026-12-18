@@ -42,6 +42,12 @@ export function createFirebaseSync(sdk) {
     auth,
     firebaseConfig,
     signInWithGoogle,
+    signUpWithEmail,
+    signInWithEmail,
+    sendPasswordReset,
+    resendVerificationEmail,
+    refreshEmailVerification,
+    supportsGoogleSignIn = typeof signInWithGoogle === 'function',
     logOut,
     subscribeAuth,
     onConnectionStateChange,
@@ -62,12 +68,15 @@ export function createFirebaseSync(sdk) {
 
   function requireUid(user) {
     const uid = user?.uid || auth?.currentUser?.uid;
-    if (!uid) throw new Error('Sign in with Google to use cloud sync.');
+    if (!uid) throw new Error('Sign in to use cloud sync.');
+    // Firestore rules require email_verified; fail fast with a clear message instead of a permission error.
+    const candidate = user || auth?.currentUser;
+    if (candidate && candidate.emailVerified === false) throw new Error('auth/email-not-verified');
     return sanitizeDocId(uid, 'user');
   }
 
   /**
-   * Ensure `/users/{uid}` exists and matches the verified Google Auth profile.
+   * Ensure `/users/{uid}` exists and matches the signed-in (verified) Firebase Auth profile.
    * Must run before subcollection reads/writes to satisfy the Firestore Master Gate.
    */
   async function ensureUserProfile(user = auth?.currentUser) {
@@ -455,6 +464,12 @@ export function createFirebaseSync(sdk) {
   return {
     firebaseConfig,
     signInWithGoogle,
+    supportsGoogleSignIn: Boolean(supportsGoogleSignIn),
+    signUpWithEmail,
+    signInWithEmail,
+    sendPasswordReset,
+    resendVerificationEmail,
+    refreshEmailVerification,
     logOut,
     subscribeAuth,
     onConnectionStateChange,

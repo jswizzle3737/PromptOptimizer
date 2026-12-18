@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **Email and password sign-in for Cloud Sync**: The extension's Options page and the web workspace now sign in with Firebase email and password (create account, sign in, password reset, email verification). Sync waits until the email is verified, matching the Firestore rules. The extension uses the `firebase/auth/web-extension` build, so the bundle loads no remote Google scripts under Manifest V3; Google sign-in stays in the web workspace only.
 - **Smarter optimization & routing**: Added legal, security, product, and research persona signals; expanded automatic framework selection for engineering workflows (RFCs, postmortems, migrations) and multilingual drafts (French, Spanish, German, Italian, Portuguese, Chinese, Japanese, Korean).
 - **Actionable quality feedback**: Added pure `suggestImprovements`, `summarizeChanges`, `computeLineDiff`, and `compareTokenCounts` helpers, and preserved `score.missed` diagnostics on offline and degraded cloud fallback results.
 - **Stronger offline cleanup & safety**: Expanded `concise()` hedge stripping and `proofread()` typo coverage while keeping literal/code safety guards; added secret detectors for Hugging Face, Perplexity, Groq, SendGrid, npm, and database URLs with embedded credentials.
