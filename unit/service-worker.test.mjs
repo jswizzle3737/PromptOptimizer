@@ -49,6 +49,7 @@ Object.assign(globalThis.chrome, {
   },
   commands: { onCommand: on('command') },
   tabs: {
+    onRemoved: on('tabRemoved'),
     sendMessage: async (id, msg) => { calls.push(['sendMessage', id, msg]); return behaviour.sendMessage(id, msg); },
     query: async q => { calls.push(['query', q]); return behaviour.queryTabs(q); }
   },
@@ -65,8 +66,8 @@ Object.assign(globalThis.chrome, {
   },
   action: {
     onClicked: on('action'),
-    setBadgeText: async o => { calls.push(['badge', o.text]); },
-    setTitle: async o => { calls.push(['title', o.title]); }
+    setBadgeText: async o => { calls.push(['badge', o.text, o.tabId]); },
+    setTitle: async o => { calls.push(['title', o.title, o.tabId]); }
   }
 });
 
@@ -119,8 +120,8 @@ test('delivered but unacknowledged modal request retries injection and falls bac
   behaviour.sendMessage = async () => undefined;
   await fire('menu', { menuItemId: 'promptcraft-optimize-selection', selectionText: 'synthetic draft' }, { id: 7 });
   assert.deepEqual(names().filter(n => n !== 'query'), ['sendMessage', 'insertCSS', 'executeScript', 'sendMessage', 'panelOptions', 'openPanel']);
-  assert.equal(stub.__session.promptcraft_pending.text, 'synthetic draft');
-  assert.ok(!('promptcraft_pending' in stub));
+  assert.equal(stub.__session['promptcraft_pending.7'].text, 'synthetic draft');
+  assert.ok(!('promptcraft_pending.7' in stub));
 });
 
 test('failed initialization response falls back; superseded request does not open a second surface', async () => {
@@ -133,24 +134,33 @@ test('failed initialization response falls back; superseded request does not ope
   assert.deepEqual(names(), ['sendMessage']);
 });
 
-test('a page extensions cannot script falls back to the popup with the text parked', async () => {
+test('a page extensions cannot script falls back to the side panel with the text parked', async () => {
   behaviour.sendMessage = async () => { throw new Error('nope'); };
   behaviour.executeScript = async () => { throw new Error('Cannot access a chrome:// URL'); };
   await fire('menu', { menuItemId: 'promptcraft-optimize-selection', selectionText: 'my draft' }, { id: 7 });
 
   assert.ok(names().includes('openPanel'));
-  assert.equal(stub.__session.promptcraft_pending.text, 'my draft');
-  assert.equal(stub.__session.promptcraft_pending.autoRun, true);
-  assert.ok(!('promptcraft_pending' in stub), 'never written to persistent storage');
+  assert.equal(stub.__session['promptcraft_pending.7'].text, 'my draft');
+  assert.equal(stub.__session['promptcraft_pending.7'].autoRun, true);
+  assert.ok(!('promptcraft_pending.7' in stub), 'never written to persistent storage');
 });
 
-test('if even the popup cannot open, the user is told through the badge', async () => {
+test('if even the panel cannot open, the user is told through the badge', async () => {
   behaviour.sendMessage = async () => { throw new Error('nope'); };
   behaviour.executeScript = async () => { throw new Error('restricted'); };
   behaviour.openPanel = async () => { throw new Error('no window'); };
   await fire('menu', { menuItemId: 'promptcraft-optimize-selection', selectionText: 'x' }, { id: 7 });
-  assert.ok(calls.some(c => c[0] === 'badge' && c[1] === '!'));
-  assert.ok(calls.some(c => c[0] === 'title'));
+  assert.ok(calls.some(c => c[0] === 'badge' && c[1] === '!' && c[2] === 7));
+  assert.ok(calls.some(c => c[0] === 'title' && c[2] === 7));
+  await fire('tabRemoved', 7);
+  assert.equal(stub.__session['promptcraft_pending.7'], undefined);
+});
+
+test('closing tabs during browser shutdown tolerates session storage teardown', async t => {
+  t.mock.method(chrome.storage.session, 'remove', async () => {
+    throw new Error('The browser is shutting down.');
+  });
+  await fire('tabRemoved', 7);
 });
 
 test('keyboard command opens the modal in the tab it was invoked on', async () => {

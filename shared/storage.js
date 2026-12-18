@@ -397,24 +397,30 @@ export async function getSites() {
   return Array.isArray(sites) ? sites : [];
 }
 
-const PENDING_KEY = 'promptcraft_pending';
+const pendingKey = tabId => 'promptcraft_pending.' + tabId;
 const PENDING_TTL_MS = 2 * 60 * 1000;
 
 /**
  * Pages an extension cannot script (chrome://, the Web Store, the PDF viewer)
  * cannot host the in-page modal. The service worker parks the text here and
- * opens the popup, which picks it up. Session-scoped, so it never outlives the
- * browser session.
+ * opens that tab's side panel. A different tab must never auto-run this text.
  */
-export async function setPendingPrompt({ text = '', autoRun = false } = {}) {
-  await chrome.storage.session.set({ [PENDING_KEY]: { text, autoRun, at: Date.now() } });
+export async function setPendingPrompt(tabId, { text = '', autoRun = false } = {}) {
+  if (!Number.isInteger(tabId) || tabId < 0) throw new Error('Missing source tab');
+  await chrome.storage.session.set({ [pendingKey(tabId)]: { text, autoRun, at: Date.now() } });
+}
+
+export function clearPendingPrompt(tabId) {
+  return chrome.storage.session.remove(pendingKey(tabId));
 }
 
 /** Read and clear the parked prompt. Returns null if none, or if it has gone stale. */
-export async function takePendingPrompt() {
-  const { [PENDING_KEY]: pending } = await chrome.storage.session.get(PENDING_KEY);
+export async function takePendingPrompt(tabId) {
+  if (!Number.isInteger(tabId) || tabId < 0) return null;
+  const key = pendingKey(tabId);
+  const { [key]: pending } = await chrome.storage.session.get(key);
   if (!pending) return null;
-  await chrome.storage.session.remove(PENDING_KEY);
+  await clearPendingPrompt(tabId);
   return Date.now() - pending.at <= PENDING_TTL_MS ? pending : null;
 }
 

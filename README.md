@@ -18,7 +18,7 @@ Rewrite a draft in your browser, compare alternatives and insert the one you wan
 3. Click **Test & save**. A short request to `/v1/chat/completions` must return text before the extension saves the key, model and timeout. A gateway can forward requests to a paid provider. A failed test keeps the previous setup. The general **Save changes** button saves edits without testing.
 4. Select **FreeLLMAPI** under **Engine & defaults** if needed. If task routing is enabled, test the fast and reasoning models separately under **Guidelines**. Clear either override to use the primary model and click **Save changes**.
 
-**Online** in the popup means the model list loaded from `/v1/models`. If generation fails, check the selected model and the gateway logs for routing, account or quota errors. For slower models, increase the prompt and email timeout from the default 45 seconds to as much as 2 minutes. Offline templates work without a key.
+**Online** in the side panel means the model list loaded from `/v1/models`. If generation fails, check the selected model and the gateway logs for routing, account or quota errors. For slower models, increase the prompt and email timeout from the default 45 seconds to as much as 2 minutes. Offline templates work without a key.
 
 ## Quick tour
 
@@ -26,12 +26,12 @@ The toolbar icon and the star beside a draft open the Chrome side panel. **Alt+O
 
 - Shift-click the star to improve a draft. Alt-click fixes typos. Right-click or focus the star and press Down for more actions. Select text first to review a replacement for just that passage.
 - Open **Profile, language & workflows** to choose instructions or run a sequence. In Settings, change favorites, profiles, workflows and provider rates. Offline uses templates and limited spelling rules. Translation and custom profile processing require a provider.
-- **Review before sending** shows the destination and estimated usage. The popup can show the masked request. Prices use your USD rates per million tokens. Output length, retries, routing and actual billing can differ. Each online workflow step needs approval.
+- **Review before sending** shows the destination and estimated usage. The side panel can show the masked request. Prices use your USD rates per million tokens. Output length, retries, routing and actual billing can differ. Each online workflow step needs approval.
 - **Compare** shows word changes and possible lost details. Use the arrow beside a change to restore it. **Versions** keeps the original and up to 12 revisions while the current draft is open. Check meaning yourself. Coverage only measures the presence of framework elements.
-- **Learn from accepted rewrites** is off by default. When enabled, copying, saving or inserting a rewrite in the popup or editor records local counts of actions and changes in length. A provider can receive the resulting style guidance. Turn learning off and save to erase the counts.
-- **Insert** appears in the popup when it can verify a supported chat editor. Review before sending in the chat. Save reusable prompts in the library and use `{{variable}}` for details that change.
+- **Learn from accepted rewrites** is off by default. When enabled, copying, saving or inserting a rewrite in the side panel or editor records local counts of actions and changes in length. A provider can receive the resulting style guidance. Turn learning off and save to erase the counts.
+- **Insert** appears in the side panel when it can verify a supported chat editor. Review before sending in the chat. Save reusable prompts in the library and use `{{variable}}` for details that change.
 
-<img src="assets/popup-live.png" width="440" alt="Toolbar popup with GC Review selected and a sample NDA request">
+<img src="assets/popup-live.png" width="440" alt="Side panel with GC Review selected and a sample NDA request">
 
 ### Project memory
 
@@ -45,7 +45,7 @@ Open **Memory** or press **Alt+Shift+M**. Choose a project to find related notes
 - With Replies enabled in a supported chat, type `/reply` or `/continue` alone and press **Ctrl + Space**. The first opens suggestions or consent. The second inserts a local continuation. Neither sends your message.
 - **Settings → Guidelines** lets you start on **Auto** and override its framework by selecting any tab. Optional FreeLLMAPI routing uses your fast model for grammar and suggested replies and your reasoning model for other provider tasks. Leave an ID blank to keep your usual model.
 - In the in-page optimizer, **Include visible excerpt of last answer once** previews up to 4,000 bytes from the latest visible answer. Approve sharing for the rewrite. This option resets after use and the rewrite skips history.
-- The popup separates session drafts by tab and page URL. A local check flags changed requirements, references, scope and quantities. Review the result yourself since the check can miss changes in meaning.
+- The side panel separates session drafts by tab and page URL. If Chrome blocks the in-page editor, open the side panel in the same tab within two minutes to pick up the selected text. A local check flags changed requirements, references, scope and quantities. Review the result yourself since the check can miss changes in meaning.
 - Before provider requests, common email addresses, North American phone numbers and US Social Security numbers are replaced with temporary codes. Matching codes in a response are restored locally. Recognized credentials are redacted. This is a best-effort filter. Remove sensitive data yourself, especially from page context, examples and chat excerpts.
 
 ### Reply preferences and diagnostics
@@ -60,15 +60,15 @@ Open **Memory** or press **Alt+Shift+M**. Choose a project to find related notes
 
 - **Replies** works independently of **Floating button** on supported sites. Choose **Build next** for a concrete next step, **Senior review** for a targeted test or evidence check, or **New idea** for a different approach. **Continue** inserts a short local follow-up without another provider request. Select **Preview** to read full replies. Use arrow keys to move, Enter to insert or Escape to close. Continue also works before approval and during outages. Settings → Suggested replies lets you choose ChatGPT, Gemini or Claude, set length and tone, add examples and select FreeLLMAPI or OpenRouter. The model comes from the selected provider’s settings. The reply timeout defaults to 30 seconds and can be set to 15, 30, 60 or 90 seconds.
 - Click **Replies** in a chat and review the disclosure. After approval, visible excerpts and your optional writing example go to the selected provider. Suggestions never send themselves. Drag the button, press Escape to collapse, or use ↻ beside a suggestion to replace only that choice. A 15-second cooldown limits repeated requests.
-- **Quick repair** controls the automatic first step of the floating optimizer. **Fix grammar** in the popup checks a draft separately. Save prompts with a **Favorite** label to find them in Favorites.
+- **Quick repair** controls the automatic first step of the floating optimizer. **Fix grammar** in the side panel checks a draft separately. Save prompts with a **Favorite** label to find them in Favorites.
 - Usage statistics and JSON preference backups are in Settings under Usage & backup. Backups exclude credentials, provider destinations, samples and chat text. Export prompts and frameworks separately.
 
 ### Find a setting
 
 - Press **/** in Settings to search. Use the arrow keys and **Enter** to jump to a control. **Escape** closes search.
-- **Quick controls** mirrors the popup switches. In Settings, use **Save changes** or **Ctrl/Command + S** to apply edits. **Discard** reloads saved preferences. Appearance changes apply immediately.
+- **Quick controls** mirrors the side panel switches. In Settings, use **Save changes** or **Ctrl/Command + S** to apply edits. **Discard** reloads saved preferences. Appearance changes apply immediately.
 - **Engine & defaults** includes mode, intensity, target model, number of rewrites, page context and fallbacks. Page context can send the page title, address and selection to the provider. Leave it off for sensitive pages.
-- **Site access** lists extra sites enabled in the popup. Remove access here to disable the optimizer on an added site.
+- **Site access** lists extra sites enabled in the side panel. Remove access here to disable the optimizer on an added site.
 - Turn off **History → Save new history** and save to pause local history. Existing entries stay until removed. This setting does not affect the current popup session, saved prompts or provider retention.
 
 Choose from 15 designs in **Appearance**. These screenshots use the Ink design and example data.
@@ -79,13 +79,13 @@ Choose from 15 designs in **Appearance**. These screenshots use the Ink design a
 
 Choose Professional, Personal or Technical in **Email replies**. Saving activates that profile in Gmail. Edit a generated draft to see suggested preferences, then add the ones you want to your style and save. The local check flags possible unanswered questions, dates, promises and missing details. Use **Check** in Gmail. No check blocks sending.
 
-Open **Email replies** from the toolbar popup or Settings. Upload up to five UTF-8 text or Markdown samples and save them with your writing instructions. Paste an incoming email, add any points to include, and review and copy the draft. The workspace saves your writing style locally. If you use an AI provider or gateway, you approve sharing the email and the selected style material before it is sent.
+Open **Email replies** from the side panel or Settings. Upload up to five UTF-8 text or Markdown samples and save them with your writing instructions. Paste an incoming email, add any points to include, and review and copy the draft. The workspace saves your writing style locally. If you use an AI provider or gateway, you approve sharing the email and the selected style material before it is sent.
 
 - **Summarize** uses the incoming thread alone. **Polish**, **Shorten**, **More formal**, **Friendlier** and **Revise** work on a draft you paste or generate. Compare with the previous version or undo up to ten rewrites.
 - The email workspace keeps separate drafts for each workspace tab in extension session storage, including unsaved style edits. Use **Restore** or **Discard** when reopening it. **Clear email** removes the message, notes and draft. A saved writing style remains available in Gmail.
 - If the model stops early, inspect the partial draft separately. Continue with fresh approval, retry, discard or explicitly accept the partial draft.
 
-For Gmail, open the toolbar popup while Gmail is active and turn on the **Gmail reply star**. Open an email, click Gmail’s **Reply**, then click **✦ Draft reply** beside the reply box. PromptOptimizer reads the visible conversation and uses your saved writing style. It treats text already in the reply box as notes and inserts the draft when it is ready. You review the result and send it through Gmail. When the extension cannot verify a detached reply’s thread, open the original conversation and reply inline.
+For Gmail, open the side panel while Gmail is active and turn on the **Gmail reply star**. Open an email, click Gmail’s **Reply**, then click **✦ Draft reply** beside the reply box. PromptOptimizer reads the visible conversation and uses your saved writing style. It treats text already in the reply box as notes and inserts the draft when it is ready. You review the result and send it through Gmail. When the extension cannot verify a detached reply’s thread, open the original conversation and reply inline.
 
 ## Frameworks
 
@@ -152,7 +152,7 @@ node check_contrast.js
 node package.mjs
 ```
 
-The browser fixture and packager share the file list in [ship-files.json](ship-files.json). Add new runtime dependencies there. The archive lands in `dist/` with `manifest.json` at its root. [CI](.github/workflows/ci.yml) also exercises Chrome and checks upgrades from published packages. Set `BROWSER_PATH` to your Chrome or Chromium executable and run `node test_extension.js` for the browser checks. They use synthetic chat pages, not signed-in accounts or live providers.
+The browser fixture and packager share the file list in [ship-files.json](ship-files.json). Add new runtime dependencies there. The archive lands in `dist/` with `manifest.json` at its root. [CI](.github/workflows/ci.yml) also exercises Chrome and checks upgrades from published packages. Set `BROWSER_PATH` to [Chrome for Testing](https://googlechromelabs.github.io/chrome-for-testing/) or a Chromium executable that allows unpacked extensions and run `node test_extension.js` for the browser checks. They use synthetic chat pages, not signed-in accounts or live providers.
 
 ## License
 

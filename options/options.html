@@ -84,7 +84,7 @@
           <label class="pc-switch control-row">
             <input type="checkbox" role="switch" id="enable-floating-widget">
             <span class="pc-switch__track"><span class="pc-switch__thumb"></span></span>
-            <span><strong>Floating button</strong><small>Click the star to open the editor. Shift-click improves the draft in place. Right-click shows more actions.</small></span>
+            <span><strong>Floating button</strong><small>Click the star to open the side panel. Shift-click improves the draft in place. Right-click shows more actions.</small></span>
           </label>
           <label class="pc-switch control-row">
             <input type="checkbox" role="switch" id="suggestedRepliesEnabled">
@@ -437,7 +437,7 @@
             <label class="pc-field"><span class="pc-field__label">Active profile</span><select class="pc-input" id="activeProfile"></select></label>
             <label class="pc-field"><span class="pc-field__label">Rewrite language</span><select class="pc-input" id="outputLanguage"></select></label>
           </div>
-          <p class="pc-field__hint">Choose Make active and save to use the profile you’re editing. Custom profiles and translation require an AI provider. Auto keeps the original language.</p>
+          <p class="pc-field__hint">Choose Make active, then Save changes to use this profile. Custom profiles and translation require an AI provider. Auto keeps the original language.</p>
           <div class="preference-tools">
             <label class="pc-field"><span class="pc-field__label">Profile to edit</span><select class="pc-input" id="profile-picker"></select></label>
             <button type="button" class="pc-btn pc-btn--secondary pc-btn--sm" id="new-profile">New profile</button>
@@ -446,6 +446,7 @@
             <label class="pc-field"><span class="pc-field__label">Profile name</span><input class="pc-input" id="profile-name" autocomplete="off" maxlength="48" required></label>
             <label class="pc-field"><span class="pc-field__label">Instructions</span>
               <textarea class="pc-textarea" rows="4" id="profile-instructions" maxlength="1200" placeholder="Use plain language. Keep every quotation and source reference intact." required></textarea>
+              <span class="pc-field__hint">Your provider can receive these instructions. Keep sensitive details out.</span>
             </label>
             <div class="pc-btnrow">
               <button type="button" class="pc-btn pc-btn--secondary pc-btn--sm" id="use-profile">Make active</button>
