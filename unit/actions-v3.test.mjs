@@ -130,3 +130,14 @@ test('offline localized hint matches French words that start with an accent', as
   const r = await action('Écris une lettre à Marie', 'professional');
   assert.match(r.optimized, /Réponds clairement/);
 });
+
+test('offline alternatives keep the active profile and local style preferences', async () => {
+  setup({activeProfile:'business', learningEnabled:true, learnedStyle:{accepted:3,actions:{friendly:3}}});
+  const r=await optimizePrompt('Please plan the launch.', {frameworkId:'rtf',variantCount:3});
+  assert.equal(r.variants.length,3);
+  assert.equal(r.variants[0].text,r.optimized);
+  for (const {text} of r.variants) {
+    assert.match(text,/preserve stated budgets/);
+    assert.match(text,/friendly tone/);
+  }
+});

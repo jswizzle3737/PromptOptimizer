@@ -78,13 +78,13 @@
         </header>
         <div class="pc-card controls-card">
           <label class="control-row" for="uiMode">
-            <span><strong>Optimizer layout</strong><small>Simple starts with common tasks. Advanced shows all framework choices.</small></span>
+            <span><strong>Optimizer layout</strong><small>Simple picks a format and returns one rewrite. Advanced lets you choose the format and number of rewrites.</small></span>
             <select class="pc-input" id="uiMode"><option value="simple">Simple</option><option value="advanced">Advanced</option></select>
           </label>
           <label class="pc-switch control-row">
             <input type="checkbox" role="switch" id="enable-floating-widget">
             <span class="pc-switch__track"><span class="pc-switch__thumb"></span></span>
-            <span><strong>Floating button</strong><small>Show the optimizer beside supported chat inputs.</small></span>
+            <span><strong>Floating button</strong><small>Click the star to open the editor. Shift-click improves the draft in place. Right-click shows more actions.</small></span>
           </label>
           <label class="pc-switch control-row">
             <input type="checkbox" role="switch" id="suggestedRepliesEnabled">
@@ -94,7 +94,7 @@
           <label class="pc-switch control-row">
             <input type="checkbox" role="switch" id="quick-repair-enabled">
             <span class="pc-switch__track"><span class="pc-switch__thumb"></span></span>
-            <span><strong>Quick repair</strong><small>Fix typos before enhancing. Alt-click the star to repair only.</small></span>
+            <span><strong>Quick repair</strong><small>Shift-click can make an extra AI request to fix typos first. Alt-click fixes typos only.</small></span>
           </label>
           <p id="widget-note" role="status" hidden>The floating button is off. Quick repair is paused. Replies have their own switch.</p>
         </div>
@@ -151,7 +151,7 @@
             <div class="pc-field">
               <label class="pc-field__label" id="framework-label">Default framework</label>
               <div id="preferred-framework-slot"></div>
-              <span class="pc-field__hint">The optimizer preset selected on open.</span>
+              <span class="pc-field__hint">Starting format in Advanced when automatic selection is off.</span>
             </div>
           </div>
 
@@ -161,7 +161,7 @@
               <select class="pc-input" id="variantCount">
                 <option value="1">1 rewrite</option><option value="2">2 rewrites</option><option value="3">3 rewrites</option>
               </select>
-              <span class="pc-field__hint">More alternatives may increase cost and wait time.</span>
+              <span class="pc-field__hint">Choose one to use fewer tokens. Workflows always return one rewrite.</span>
             </label>
           <label class="pc-switch control-row">
             <input type="checkbox" role="switch" id="includePageContext">
@@ -437,7 +437,7 @@
             <label class="pc-field"><span class="pc-field__label">Active profile</span><select class="pc-input" id="activeProfile"></select></label>
             <label class="pc-field"><span class="pc-field__label">Rewrite language</span><select class="pc-input" id="outputLanguage"></select></label>
           </div>
-          <p class="pc-field__hint">A profile adds its instructions to rewrites. Your provider can receive this text. Keep sensitive details out of it. Language support depends on your engine.</p>
+          <p class="pc-field__hint">Choose Make active and save to use the profile you’re editing. Custom profiles and translation require an AI provider. Auto keeps the original language.</p>
           <div class="preference-tools">
             <label class="pc-field"><span class="pc-field__label">Profile to edit</span><select class="pc-input" id="profile-picker"></select></label>
             <button type="button" class="pc-btn pc-btn--secondary pc-btn--sm" id="new-profile">New profile</button>
@@ -455,7 +455,7 @@
         </div>
         <div class="pc-card preferences-block" id="sec-workflows">
           <h3>Workflows</h3>
-          <p class="pc-field__hint">Run up to five actions in order on one draft. Each step uses the last result and may incur a separate charge. Choose Workflow in the optimizer to run it.</p>
+          <p class="pc-field__hint">Each step uses the previous result. Add up to five steps. Each online step can cost extra. To run it, open Profile, language &amp; workflows and choose Workflow under Action.</p>
           <div class="preference-tools">
             <label class="pc-field"><span class="pc-field__label">Workflow to edit</span><select class="pc-input" id="workflow-picker"></select></label>
             <button type="button" class="pc-btn pc-btn--secondary pc-btn--sm" id="new-workflow">New workflow</button>
@@ -474,7 +474,7 @@
           <label class="pc-switch control-row">
             <input type="checkbox" role="switch" id="learningEnabled">
             <span class="pc-switch__track"><span class="pc-switch__thumb"></span></span>
-            <span><strong>Learn from accepted rewrites</strong><small>Use preferences across supported sites in this Chrome profile.</small></span>
+            <span><strong>Learn from accepted rewrites</strong><small>Adapt tone and length to rewrites you copy, save or insert. Turning this off and saving clears the counts.</small></span>
           </label>
           <div role="status" class="learning-report">
             <p id="learning-counts"></p><p id="learning-actions"></p><p id="learning-guidance"></p>

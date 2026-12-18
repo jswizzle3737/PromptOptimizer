@@ -107,7 +107,11 @@ export function preferencesEditor(settings,changed) {
   report();
   $('reset-learning').onclick=()=>{reset=true;data.learnedStyle=normalizePreferences().learnedStyle;report();changed()};
   return {
-    snapshot:()=>JSON.stringify([data,reset,prices.map(([id,i,o])=>[id,i.value,o.value])]),
+    snapshot({afterSave=false}={}){
+      // Counts are read-only. Clearing them is an edit until the write succeeds.
+      const {learnedStyle,...fields}=data;
+      return JSON.stringify([fields,reset && !afterSave,prices.map(([id,i,o])=>[id,i.value,o.value])]);
+    },
     patch(){
       const rates={};
       for(const [id,i,o] of prices){
@@ -121,6 +125,11 @@ export function preferencesEditor(settings,changed) {
       if(reset)patch.learnedStyle=learnedStyle;
       return Object.fromEntries(Object.entries(patch).filter(([k,v])=> k==='learnedStyle'||JSON.stringify(settings[k])!==JSON.stringify(v)));
     },
-    saved(s){reset=false;Object.assign(settings,s);data.learnedStyle=s.learnedStyle;report()}
+    saved(s,patch){
+      Object.assign(settings,s);
+      if (patch.learnedStyle) reset=false;
+      if (!reset) data.learnedStyle=s.learnedStyle;
+      report();
+    }
   };
 }

@@ -728,7 +728,7 @@ function buildScore(rawPrompt, optimized, frameworkId, scoredAfter) {
 }
 
 /** Deterministic offline variants. The requested framework always stays primary. */
-function offlineVariants(trimmed, frameworks, frameworkId, variantCount, targetNote, modeId) {
+function offlineVariants(trimmed, frameworks, frameworkId, variantCount, render) {
   if (variantCount <= 1) return [];
   const available = id => frameworks.some(f => f.id === id);
   const ids = [
@@ -739,7 +739,7 @@ function offlineVariants(trimmed, frameworks, frameworkId, variantCount, targetN
     .slice(0, variantCount);
   const built = ids.map(fid => {
     const fw = frameworks.find(f => f.id === fid);
-    const text = generateOfflineOptimization(trimmed, fid, frameworks, { targetNote, modeId });
+    const text = render(fid);
     const s = scorePrompt(text, { traitIds: contractTraitIds(fid) });
     return { label: fw?.name || fid, framework: fid, text, score: s.score, intent: reviewPromptIntent(trimmed, text) };
   });
@@ -949,14 +949,15 @@ export async function optimizePrompt(rawPrompt, options = {}) {
   if (reference) systemPrompt += '\n'+REFERENCE_RULE;
   const offlineDraft = reference ? trimmed + '\n\n### Project references\n' + REFERENCE_RULE + '\n' + reference : trimmed;
   const meta={quickAction:plan.id,language:plan.language,modeId:effectiveMode,intensity:plan.intensity,profileName:plan.profileName};
-  const local = () => {
-    const base=generateOfflineOptimization(offlineDraft, frameworkId, frameworks, {targetNote:targetProfile?.offlineNote,modeId:effectiveMode});
-    return plan.local(offlineDraft,base,frameworkId);
+  const local = (id=frameworkId) => {
+    const base=generateOfflineOptimization(offlineDraft, id, frameworks, {targetNote:targetProfile?.offlineNote,modeId:effectiveMode});
+    return plan.local(offlineDraft,base,id);
   };
   // If offline engine requested, return instant heuristic.
   // This is an explicit user choice, so it is NOT a degraded result.
   if (engine === 'offline') {
-    const offlineText = local();
+    const variants = offlineVariants(offlineDraft, frameworks, frameworkId, variantCount, local);
+    const offlineText = variants[0]?.text ?? local();
     return { ...meta,profileWarning:plan.profileWarning,
       optimized: offlineText,
       engine: 'offline',
@@ -966,7 +967,7 @@ export async function optimizePrompt(rawPrompt, options = {}) {
       techniques: offlineTechniques,
       target,
       score: buildScore(trimmed, offlineText, frameworkId, { score: scorePrompt(offlineText, { traitIds: contractTraitIds(frameworkId) }).score, method: 'rules' }),
-      variants: offlineVariants(offlineDraft, frameworks, frameworkId, variantCount, targetProfile?.offlineNote, effectiveMode)
+      variants
     };
   }
 

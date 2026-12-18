@@ -1586,6 +1586,15 @@ async function runTests() {
       expression: `(() => {
         const $ = id => document.getElementById(id);
         const input = $('find-setting');
+        for (const [query,id] of Object.entries({
+          simple:'uiMode', profile:'sec-profiles', workflow:'sec-workflows',
+          'favorite actions':'sec-favorites', 'rewrite language':'outputLanguage',
+          learning:'sec-personalization', 'token rates':'sec-rates'
+        })) {
+          input.value=query;
+          input.dispatchEvent(new Event('input'));
+          if (!$(id) || !$('setting-results').querySelector('a[href="#'+id+'"]')) return false;
+        }
         input.focus();
         input.value = 'intensity';
         input.dispatchEvent(new Event('input'));
@@ -1602,6 +1611,36 @@ async function runTests() {
       })()`
     });
     if (!navigation.result.value) throw new Error('Settings navigation or dirty tracking failed');
+
+    // Change a preference in the same turn as Save, before the worker can respond.
+    const pendingEdits = await optionsClient.send('Runtime.evaluate', {
+      awaitPromise: true,
+      expression: `(async () => {
+        const language = document.getElementById('outputLanguage');
+        const save = document.getElementById('save-btn');
+        const original = language.value;
+        const choose = value => {
+          language.value = value;
+          language.dispatchEvent(new Event('change', {bubbles:true}));
+        };
+        const finish = async () => {
+          for (let i=0; save.disabled && i<100; i++) await new Promise(r=>setTimeout(r,30));
+          if (save.disabled) throw Error('Settings save timed out');
+          return (await chrome.storage.local.get('promptcraft_settings')).promptcraft_settings.outputLanguage;
+        };
+        choose('French');
+        save.click();
+        choose('Spanish');
+        const first = await finish();
+        const dirty = !document.getElementById('discard-edits').hidden;
+        save.click();
+        const second = await finish();
+        choose(original);
+        save.click();
+        return await finish()===original && first==='French' && dirty && second==='Spanish';
+      })()`
+    });
+    if (!pendingEdits.result.value) throw Error('Preference edit lost during save');
 
     // Test dirty tracking, preset bindings, clamping, privacy toggle, and Ctrl+S saving
     const saveFlowRes = await optionsClient.send('Runtime.evaluate', {
