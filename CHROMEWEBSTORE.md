@@ -20,7 +20,7 @@ Features:
 - Compare individual changes, restore a version or replace a selection without sending the chat.
 - Customize profiles, favorite actions and workflows. Review estimated usage before provider requests.
 - Optional local learning counts accepted actions and length changes. Providers can receive the resulting style guidance. Project matching is opt-in and stays on the device.
-- An Optimize button beside the chat box on ChatGPT, Claude, Google Gemini, Perplexity, DeepSeek, and Mistral. On any other site, turn it on for that site only from the toolbar popup.
+- An Optimize button beside the chat box on ChatGPT, Claude, Google Gemini, Perplexity, DeepSeek, and Mistral. On any other site, turn it on for that site only from the extension panel.
 - Seven editable frameworks include ✨ Smart Expand, 📐 RTF, 🏗️ CREATE, 🧠 Reasoning, ⚡ Concise, 🎯 Expert Brief and ⚖️ GC Review.
 - On supported chats, approve suggested follow-ups, review a new idea or insert a short continuation. You choose when to send.
 - Draft email replies using writing samples you select. Gmail integration is optional.
@@ -29,7 +29,7 @@ Features:
 - On supported web pages, press Alt+O, or right-click selected text or a text field and choose "Optimize with PromptOptimizer". Alt+O can be remapped at chrome://extensions/shortcuts.
 - A library of saved prompts: save any result with a name and labels, then search, filter by label, edit, and copy them from the options page.
 - Fifteen interface designs to choose from, from a dark terminal look to a cream serif one, all with accessible contrast.
-- A toolbar popup with recent history, and an options page for engines, API keys, frameworks, saved prompts, and the design.
+- A Chrome side panel with recent history, and an options page for engines, API keys, frameworks, saved prompts, and the design.
 
 How to use:
 1. Open ChatGPT, Claude, Gemini, or another AI chat.

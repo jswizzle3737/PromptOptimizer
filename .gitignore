@@ -1,2 +1,6 @@
 # Build output (node package.mjs)
 dist/
+
+# Local OS metadata
+.DS_Store
+Thumbs.db
