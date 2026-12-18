@@ -1593,6 +1593,13 @@ document.addEventListener('DOMContentLoaded', async () => {
 
   // Index static labels only. Never read form values, history, examples or credentials.
   const index = [
+    ['Optimizer layout', 'uiMode', 'simple advanced view'],
+    ['Favorite actions', 'sec-favorites', 'star menu shortcuts order favorites'],
+    ['Instruction profiles', 'sec-profiles', 'active default custom instructions'],
+    ['Rewrite language', 'outputLanguage', 'translate translation'],
+    ['Workflows', 'sec-workflows', 'actions steps sequence'],
+    ['Learn from accepted rewrites', 'sec-personalization', 'learning personalization preferences reset clear'],
+    ['Provider rates', 'sec-rates', 'tokens pricing cost estimates input output'],
     ['Floating button', 'enable-floating-widget', 'star widget chat trigger'],
     ['Suggested replies switch', 'suggestedRepliesEnabled', 'show hide on off'],
     ['Quick repair', 'quick-repair-enabled', 'typos spelling grammar dictation'],
@@ -1730,6 +1737,8 @@ document.addEventListener('DOMContentLoaded', async () => {
     }
     if (!Object.keys(patch).length){preferenceSnapshot=preferences.snapshot();syncDirtyState();return}
 
+    // A later edit belongs to the next save, even if the current write is still pending.
+    const submittedPreferences = preferences.snapshot({afterSave:true});
     el.saveBtn.disabled = true;
     $('discard-edits').disabled = true;
     el.saveBtn.innerHTML = '<span class="pc-spinner"></span><span>Saving…</span>';
@@ -1748,7 +1757,8 @@ document.addEventListener('DOMContentLoaded', async () => {
         if (patch[field] === '') patch[field] = PROVIDER_DEFAULTS[engine].model;
       }
       const saved = await writeUserData('saveSettings', patch);
-      preferences.saved(saved);preferenceSnapshot=preferences.snapshot();
+      preferences.saved(saved, patch);
+      preferenceSnapshot = submittedPreferences;
       const current = getFormState();
       for (const [key, control] of Object.entries(getSettingControls())) {
         const value = saved[key];
@@ -1766,7 +1776,7 @@ document.addEventListener('DOMContentLoaded', async () => {
       refreshFallbackSlots();
       syncDirtyState();
       if (Object.keys(patch).some(k=>k.startsWith('freellmapi'))) resetGateway();
-      toast('Settings saved');
+      toast(isDirty ? 'Newer changes still need saving' : 'Settings saved');
     } catch (err) {
       toast(`Save failed: ${err.message}`, 'danger');
     } finally {

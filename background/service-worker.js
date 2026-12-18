@@ -21,7 +21,7 @@ import { detectSecrets } from '../shared/secrets.js';
 import { validateReplyContext, allowedReplySender } from '../shared/suggested-replies.js';
 import { createSuggestedRepliesWorker } from './suggested-replies.js';
 import {
-  protectHistory, addHistoryEntry, removeHistoryEntry, clearHistory, saveSettings, getSettings, getSites, optimizationPatch, setPendingPrompt, SITES_KEY, migrateTheme, isFreeOpenRouterModel
+  protectHistory, addHistoryEntry, removeHistoryEntry, clearHistory, saveSettings, getSettings, getSites, optimizationPatch, setPendingPrompt, clearPendingPrompt, SITES_KEY, migrateTheme, isFreeOpenRouterModel
 } from '../shared/storage.js';
 import { saveToLibrary, updateLibraryEntry, deleteLibraryEntry, getLibrary, collectLabels } from '../shared/library.js';
 import { getFrameworks, saveFrameworks, upsertFramework, deleteFramework, resetFrameworksToDefault } from '../shared/frameworks.js';
@@ -194,16 +194,27 @@ chrome.action.onClicked.addListener(tab => {
   if (tab?.id != null) openPanel(tab.id).catch(() => {});
 });
 
+chrome.tabs.onRemoved.addListener(async tabId => {
+  try {
+    await clearPendingPrompt(tabId);
+  } catch (err) {
+    // Chrome can tear down session storage before the last tab closes.
+    if (!/browser is shutting down/i.test(err.message)) {
+      console.warn('Could not clear the closed tab’s pending prompt.', err);
+    }
+  }
+});
+
 async function openPanelWithText(tab, { text = '', autoRun = false } = {}) {
-  await setPendingPrompt({ text, autoRun });
+  await setPendingPrompt(tab.id, { text, autoRun });
   try {
     // shortcut: after the awaits above Chrome may drop the gesture, so the badge path below is the usual result; the panel then picks the text up on the next icon click.
     await openPanel(tab.id);
   } catch {
     // The panel could not be opened programmatically. Say so instead of
     // silently dropping the request.
-    await chrome.action.setBadgeText({ text: '!' });
-    await chrome.action.setTitle({ title: 'PromptOptimizer: click to optimize the text you selected' });
+    await chrome.action.setBadgeText({ tabId: tab.id, text: '!' });
+    await chrome.action.setTitle({ tabId: tab.id, title: 'PromptOptimizer: click to optimize the text you selected' });
   }
 }
 

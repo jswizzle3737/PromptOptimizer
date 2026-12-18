@@ -1609,13 +1609,14 @@ document.addEventListener('DOMContentLoaded', async () => {
 
   /* Text handed over by the service worker when the page it came from cannot
      host the in-page modal (chrome://, the Web Store, the PDF viewer). */
-  const pending = await takePendingPrompt();
-  if (pending) {
-    chrome.action.setBadgeText({ text: '' });
-    chrome.action.setTitle({ title: 'PromptOptimizer' });
+  const pending = await takePendingPrompt(sessionTab?.id);
+  if (sessionTab?.id != null) {
+    // Also clear a badge left by an expired selection.
+    chrome.action.setBadgeText({ tabId: sessionTab.id, text: '' });
+    chrome.action.setTitle({ tabId: sessionTab.id, title: 'PromptOptimizer' });
   }
 
-  const incoming=await launchDraft;
+  const incoming = await launchDraft;
   fromChat=incoming!==undefined;
   byId('statusbar').hidden=byId('view-bar').hidden=el.mainView.hidden=false;
   if (incoming!==undefined || pending?.text) {

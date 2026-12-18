@@ -677,7 +677,7 @@ async function runTests() {
     }
 
     if (!extensionId) {
-      throw new Error('Could not find PromptOptimizer service worker target.');
+      throw new Error('Could not find PromptOptimizer service worker. Check whether the browser allows unpacked extensions or set BROWSER_PATH to Chrome for Testing.');
     }
 
     console.log(`✓ Service Worker Active!`);
@@ -1586,6 +1586,15 @@ async function runTests() {
       expression: `(() => {
         const $ = id => document.getElementById(id);
         const input = $('find-setting');
+        for (const [query,id] of Object.entries({
+          simple:'uiMode', profile:'sec-profiles', workflow:'sec-workflows',
+          'favorite actions':'sec-favorites', 'rewrite language':'outputLanguage',
+          learning:'sec-personalization', 'token rates':'sec-rates'
+        })) {
+          input.value=query;
+          input.dispatchEvent(new Event('input'));
+          if (!$(id) || !$('setting-results').querySelector('a[href="#'+id+'"]')) return false;
+        }
         input.focus();
         input.value = 'intensity';
         input.dispatchEvent(new Event('input'));
@@ -1602,6 +1611,36 @@ async function runTests() {
       })()`
     });
     if (!navigation.result.value) throw new Error('Settings navigation or dirty tracking failed');
+
+    // Change a preference in the same turn as Save, before the worker can respond.
+    const pendingEdits = await optionsClient.send('Runtime.evaluate', {
+      awaitPromise: true,
+      expression: `(async () => {
+        const language = document.getElementById('outputLanguage');
+        const save = document.getElementById('save-btn');
+        const original = language.value;
+        const choose = value => {
+          language.value = value;
+          language.dispatchEvent(new Event('change', {bubbles:true}));
+        };
+        const finish = async () => {
+          for (let i=0; save.disabled && i<100; i++) await new Promise(r=>setTimeout(r,30));
+          if (save.disabled) throw Error('Settings save timed out');
+          return (await chrome.storage.local.get('promptcraft_settings')).promptcraft_settings.outputLanguage;
+        };
+        choose('French');
+        save.click();
+        choose('Spanish');
+        const first = await finish();
+        const dirty = !document.getElementById('discard-edits').hidden;
+        save.click();
+        const second = await finish();
+        choose(original);
+        save.click();
+        return await finish()===original && first==='French' && dirty && second==='Spanish';
+      })()`
+    });
+    if (!pendingEdits.result.value) throw Error('Preference edit lost during save');
 
     // Test dirty tracking, preset bindings, clamping, privacy toggle, and Ctrl+S saving
     const saveFlowRes = await optionsClient.send('Runtime.evaluate', {
@@ -1785,15 +1824,17 @@ async function runTests() {
     }
 
     // Reload Options to confirm ordered fallback slots + presets restore cleanly from storage, then reset to defaults.
+    // The outgoing document already shows the expected engine.
+    await optionsClient.send('Runtime.evaluate', { expression: 'window.__beforeFallbackReload = true' });
     await optionsClient.send('Page.reload');
-    for (let r = 0; r < 25; r++) {
+    for (let r = 0; ; r++) {
       const state = await optionsClient.send('Runtime.evaluate', {
-        expression: 'document.readyState + "|" + (document.querySelector("#fallback-1-engine-slot .pc-select")?.dataset.value || "")'
+        expression: '!window.__beforeFallbackReload && document.readyState === "complete" && document.querySelector("#fallback-1-engine-slot .pc-select")?.dataset.value === "openai" && !!document.querySelector("#fallback-2-engine-slot .pc-select")'
       });
-      if (state.result.value === 'complete|openai') break;
-      await sleep(200);
+      if (state.result.value) break;
+      if (r >= 50) throw Error('Fallback controls did not restore after reload');
+      await sleep(100);
     }
-    await sleep(300);
 
     const fbReloadRes = await optionsClient.send('Runtime.evaluate', {
       awaitPromise: true,
@@ -1826,6 +1867,7 @@ async function runTests() {
         return { restored, afterReset };
       })()`
     });
+    if (fbReloadRes.exceptionDetails) throw Error(fbReloadRes.exceptionDetails.exception?.description || fbReloadRes.exceptionDetails.text);
     const fbr = fbReloadRes.result.value;
     if (
       fbr.restored.fb1Engine !== 'openai' ||
@@ -2058,14 +2100,16 @@ async function runTests() {
         const wait = ms => new Promise(r => setTimeout(r, ms));
         const toggle = document.getElementById('quick-repair-enabled');
         const initialChecked = toggle.checked;
-        toggle.click();
-        document.getElementById('save-btn').click();
-        await wait(350);
-        const afterUncheck = await new Promise(r => chrome.storage.local.get('promptcraft_settings', x => r(x.promptcraft_settings?.quickRepairEnabled)));
-        toggle.click();
-        document.getElementById('save-btn').click();
-        await wait(350);
-        const afterRecheck = await new Promise(r => chrome.storage.local.get('promptcraft_settings', x => r(x.promptcraft_settings?.quickRepairEnabled)));
+        const toggleAndSave = async () => {
+          const save = document.getElementById('save-btn');
+          toggle.click();
+          save.click();
+          for (let i = 0; save.disabled && i < 100; i++) await wait(50);
+          if (save.disabled) throw Error('Quick repair save timed out');
+          return (await chrome.storage.local.get('promptcraft_settings')).promptcraft_settings.quickRepairEnabled;
+        };
+        const afterUncheck = await toggleAndSave();
+        const afterRecheck = await toggleAndSave();
         return { initialChecked, afterUncheck, afterRecheck };
       })()`
     });
@@ -2494,13 +2538,17 @@ async function runTests() {
       await pageClient.send('Emulation.setFocusEmulationEnabled', { enabled: true });
 
       await pageClient.send('Page.navigate', { url: fixtureUrl('127.0.0.1', '/chat') });
-      await sleep(1200);
-
-      // Verify content script injected Shadow DOM root
-      const hostCheck = await pageClient.send('Runtime.evaluate', {
-        expression: 'Boolean(document.getElementById("promptcraft-root-host")?.shadowRoot)'
-      });
-      console.log(`✓ PromptOptimizer Shadow DOM Injected into Chat Page: ${hostCheck.result.value}`);
+      // Navigation can finish before the content script has mounted.
+      let mounted = false;
+      for (let i = 0; i < 80; i++) {
+        const host = await pageClient.send('Runtime.evaluate', {
+          expression: 'Boolean(document.getElementById("promptcraft-root-host")?.shadowRoot?.querySelector("#pc-star-btn"))'
+        });
+        if (host.result.value) { mounted = true; break; }
+        await sleep(100);
+      }
+      if (!mounted) throw Error('Content script did not mount on the chat fixture');
+      console.log('✓ PromptOptimizer Shadow DOM injected into chat page');
 
       // Exercise a host SPA replacing the body without a navigation. Keep the
       // actual fixture composer and its listeners; remove only the old body/host.
@@ -3283,17 +3331,17 @@ async function runTests() {
       isolatedContextId = null;
       await pageClient.send('Page.navigate', { url: fixtureUrl('127.0.0.1', '/composer') });
       for (let i = 0; i < 30 && !isolatedContextId; i++) await sleep(100);
-      await sleep(500);
+      if (!isolatedContextId) throw Error('Composer content script did not load');
       const ceCheck = await evalInIsolated(`(async () => {
         const wait = ms => new Promise(r => setTimeout(r, ms));
         const until = async (fn, ms = 8000) => { const t = Date.now(); while (Date.now() - t < ms) { const v = fn(); if (v) return v; await wait(100); } return null; };
-        const ce = document.getElementById('ce-input');
+        const ce = await until(() => document.getElementById('ce-input'));
+        const star = await until(() => document.getElementById('promptcraft-root-host')?.shadowRoot?.querySelector('#pc-star-btn'));
+        if (!ce || !star) throw Error('Composer or star button did not mount');
+        const shadow = star.getRootNode();
         ce.textContent = 'draft a launch announcement';
-        await wait(250);
-
-        const shadow = document.getElementById('promptcraft-root-host').shadowRoot;
-        const star = shadow.querySelector('#pc-star-btn');
-        await until(() => star.style.display === 'flex');
+        ce.dispatchEvent(new InputEvent('input', { bubbles: true }));
+        await until(() => star.style.display === 'flex' && star.getBoundingClientRect().width > 0);
         const sRect = star.getBoundingClientRect();
         const sendRect = document.getElementById('send-btn').getBoundingClientRect();
         const shellRect = document.getElementById('composer-shell').getBoundingClientRect();
@@ -3314,6 +3362,7 @@ async function runTests() {
           undoneText
         };
       })()`, true);
+      if (ceCheck.exceptionDetails) throw Error(ceCheck.exceptionDetails.exception?.description || ceCheck.exceptionDetails.text);
       const cec = ceCheck.result.value;
       if (
         cec.starDisplay !== 'flex' ||
@@ -4081,18 +4130,29 @@ async function runTests() {
       };
       await replyClient.send('Page.enable');
       const replyUrl = `chrome-extension://${extensionId}/options/email-reply.html`;
-      await replyClient.send('Page.navigate', { url: replyUrl });
-      await sleep(700);
+      // The profile selector starts disabled in HTML and is enabled only after
+      // the offscreen document has finished reading and migrating the style.
+      const loadReplyPage = async () => {
+        await evaluateReply('window.__previousReplyPage = true');
+        await replyClient.send('Page.navigate', { url: replyUrl });
+        for (let i = 0; i < 100; i++) {
+          const ready = await evaluateReply(
+            "!window.__previousReplyPage && document.getElementById('profile-name')?.disabled === false"
+          );
+          if (ready) return;
+          await sleep(100);
+        }
+        throw Error('Email profile did not load: ' + await evaluateReply("document.getElementById('style-status')?.textContent"));
+      };
+      await loadReplyPage();
       // Seed a legacy profile from an earlier installed version. Migration
       // must preserve it and remove the old copy only after a confirmed write.
       await evaluateReply(`(async () => {
         await chrome.storage.local.remove('promptoptimizer.emailStyle.v1');
         localStorage.setItem('promptoptimizer.emailStyle.v1', JSON.stringify({ instructions: 'Legacy synthetic style', samples: [] }));
       })()`);
-      await replyClient.send('Page.reload');
-      await sleep(700);
+      await loadReplyPage();
       const migratedStyle = await evaluateReply(`(async () => {
-        for (let i = 0; i < 50 && document.getElementById('save-style').disabled; i++) await new Promise(r => setTimeout(r, 50));
         const key = 'promptoptimizer.emailStyle.v1';
         const saved = (await chrome.storage.local.get(key))[key];
         return saved?.instructions === 'Legacy synthetic style' &&
@@ -4102,10 +4162,8 @@ async function runTests() {
       if (!migratedStyle) throw new Error('Legacy email style migration did not preserve profile.');
       console.log('✓ Legacy email style migrated to trusted storage');
       await evaluateReply(`localStorage.setItem('promptoptimizer.emailStyle.v1', JSON.stringify({instructions:'Conflicting legacy backup',samples:[]}))`);
-      await replyClient.send('Page.reload');
-      await sleep(700);
+      await loadReplyPage();
       const conflictPreserved = await evaluateReply(`(async () => {
-        for (let i=0;i<50 && document.getElementById('save-style').disabled;i++) await new Promise(r=>setTimeout(r,50));
         const key = 'promptoptimizer.emailStyle.v1';
         const stored = (await chrome.storage.local.get(key))[key];
         const legacy = JSON.parse(localStorage.getItem(key) || 'null');
@@ -4158,8 +4216,7 @@ async function runTests() {
       })()`);
       if (!uploaded) throw new Error('Email writing style upload or save failed.');
       await evaluateReply(`localStorage.setItem('promptoptimizer.emailStyle.v1', JSON.stringify({ instructions: 'Stale legacy data', samples: [] }))`);
-      await replyClient.send('Page.reload');
-      await sleep(700);
+      await loadReplyPage();
       const emailApproval = await evaluateReply(`(async () => {
         const samples = document.querySelectorAll('#sample-list input');
         if (document.getElementById('style-instructions').value !== 'Lead with the answer.' ||
@@ -4239,8 +4296,7 @@ async function runTests() {
         return document.getElementById('copy-reply').disabled;
       })()`);
       if (!staleGuard) throw Error('Copy remained enabled after the incoming message changed.');
-      await replyClient.send('Page.reload');
-      await sleep(700);
+      await loadReplyPage();
       const recovered = await evaluateReply(`(() => {
         document.getElementById('restore-work').click();
         const ok = document.getElementById('incoming-email').value === 'A different message' &&

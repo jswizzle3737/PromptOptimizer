@@ -21,7 +21,7 @@ for (const failure of ['missing', 'rejected']) {
       contextMenus: { onClicked: on('menu'), removeAll: async () => {}, create() {} },
       commands: { onCommand: on('command') },
       action: { onClicked: on('action') },
-      tabs: { sendMessage: async () => { injections++; }, query: async () => [{ id: 7 }] },
+      tabs: { onRemoved: on('tabRemoved'), sendMessage: async () => { injections++; }, query: async () => [{ id: 7 }] },
       scripting: { executeScript: async () => { injections++; } }
     });
     const originalFetch = globalThis.fetch;
