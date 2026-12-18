@@ -576,6 +576,14 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       }
 
       switch (message.type) {
+        case 'OPEN_TOOLBAR': {
+          const tab=sender.tab;
+          if (!tab?.active || sender.frameId!==0 || sender.id!==chrome.runtime.id ||
+              !toOrigin(sender.url) || toOrigin(sender.url)!==toOrigin(tab.url)) throw Error('Inactive tab');
+          await chrome.action.openPopup({windowId:tab.windowId});
+          sendResponse({success:true});
+          break;
+        }
         case 'REQUEST_ESTIMATE': {
           const s=await getSettings();
           if (!isEngine(message.engine)) throw Error('Invalid engine');

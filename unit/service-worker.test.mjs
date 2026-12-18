@@ -60,7 +60,7 @@ Object.assign(globalThis.chrome, {
     unregisterContentScripts: async ({ ids }) => { calls.push(['unregister', ids]); registered = registered.filter(s => !ids.includes(s.id)); }
   },
   action: {
-    openPopup: async () => { calls.push(['openPopup']); return behaviour.openPopup(); },
+    openPopup: async options => { calls.push(["openPopup"]); return behaviour.openPopup(options); },
     setBadgeText: async o => { calls.push(['badge', o.text]); },
     setTitle: async o => { calls.push(['title', o.title]); }
   }
@@ -832,4 +832,19 @@ test('3.0 worker keeps instructions and aggregate learning private and ignores i
   const estimate=await send({type:'REQUEST_ESTIMATE',engine:'openai',draftTokens:50,workflowId:'review'});
   assert.match(estimate.label,/3 steps.*tokens.*\$/);
   assert.equal((await send({type:'SET_UI_MODE',uiMode:'bad'})).success,false);
+});
+
+test('toolbar launch targets the active top-level tab window without storing or running text',async()=>{
+  const url='https://chatgpt.com/';
+  const sender={id:chrome.runtime.id,url,frameId:0,tab:{url,active:true,windowId:17}};
+  let opened;
+  behaviour.openPopup=async options=>{opened=options};
+  const request={type:'OPEN_TOOLBAR'};
+  for(const bad of [{...sender,frameId:1},{...sender,tab:{...sender.tab,active:false}}]){
+    assert.equal((await send(request,bad)).success,false);
+  }
+  assert.equal(opened,undefined);
+  assert.equal((await send(request,sender)).success,true);
+  assert.deepEqual(opened,{windowId:17});
+  assert.deepEqual(Object.keys(stub.__session),[]);
 });

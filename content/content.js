@@ -567,7 +567,7 @@
 
   const TEMPLATE = `
     <button type="button" class="pc-star-btn" id="pc-star-btn" data-state="idle"
-            aria-label="Auto-enhance prompt" title="Auto-enhance draft using your preconfigured setup (Alt+click to fix typos only)">
+            aria-label="Open PromptOptimizer" title="Open PromptOptimizer">
       <span data-icon="star" data-icon-size="15"></span>
     </button>
 
@@ -936,9 +936,7 @@
         targetBadge.title = '';
       }
       if (!isQuickBusy() && quickState.mode === 'idle') {
-        const label = profile
-          ? `Auto-enhance draft for ${profile.name} using your preconfigured setup (Alt+click to fix typos only)`
-          : 'Auto-enhance draft using your preconfigured setup (Alt+click to fix typos only)';
+        const label = 'Open PromptOptimizer · Shift-click to improve · Alt-click to fix typos';
         starBtn.title = label + ' · Right-click or press ↓ for actions';
         starBtn.setAttribute('aria-label', starBtn.title);
       }
@@ -1471,9 +1469,25 @@
       host.addEventListener(type, e => e.stopPropagation());
     });
 
+    let launch=null;
+    async function openToolbar() {
+      if (launch && launch.expires>Date.now()) return;
+      closeQuickMenu();
+      const ticket=launch={edit:captureEdit(currentTargetElement,true),expires:Date.now()+5000};
+      try {
+        const result=await chrome.runtime.sendMessage({type:'OPEN_TOOLBAR'});
+        if (!result?.success) throw Error();
+      } catch {
+        if (launch===ticket) launch=null;
+        toast('Toolbar unavailable. Open PromptOptimizer from Chrome.', 'danger');
+      } finally {
+        setTimeout(()=>{if(launch===ticket) launch=null},5000);
+      }
+    }
     starBtn.addEventListener('mousedown', e => e.preventDefault());
     starBtn.addEventListener('click', e => {
       e.stopPropagation();
+      if (!e.shiftKey && !e.altKey && quickState.mode==='idle') return openToolbar();
       const session=captureEdit(currentTargetElement,true);
       if (session?.selection && !isQuickBusy()) {
         openModal(session.selection.text,false,{session,selected:true}).then(()=>{
@@ -3222,13 +3236,21 @@
       if (!['PO_PROBE_INSERT','PO_INSERT'].includes(message?.type) || sender.id!==chrome.runtime.id ||
           sender.url?.split('#')[0]!==chrome.runtime.getURL('popup/popup.html')) return;
       const fail = error=>respond({ok:false,error});
+      const edit=launch?.expires>Date.now() ? launch.edit : null;
       const target = verifiedComposer();
       if (message.type==='PO_PROBE_INSERT') {
+        launch=null;
+        if (edit && (!isCurrentEdit(edit) || (target && edit.target!==target))) {
+          popupSession=null;
+          return fail('Draft changed');
+        }
         popupSession = null;
-        if (!target) return fail('Open a supported chat with a visible editor.');
+        if (!target) return edit ? respond({ok:false,draft:edit.selection?.text||edit.before}) :
+          fail('Open a supported chat with a visible editor.');
         const token = crypto.randomUUID();
-        popupSession = {...captureEdit(target),token,expires:Date.now()+600000};
-        respond({ok:true,token,hasDraft:Boolean(popupSession.before)});
+        popupSession = {...(edit||captureEdit(target)),token,expires:Date.now()+600000};
+        respond({ok:true,token,hasDraft:Boolean(popupSession.before),selection:!!edit?.selection,
+          ...(edit && {draft:edit.selection?.text||edit.before})});
         return;
       }
       const session = popupSession;

@@ -30,7 +30,7 @@ export function mountEstimate({container,draft,read}) {
     label.hidden=offline;
     const scope=[data.context && 'page context',data.conversation && 'chat excerpt',data.profileId && 'profile'].filter(Boolean);
     const prefix=(ENGINE_LABELS[data.engine]||'Provider')+' · '+['draft',...scope].join(' + ');
-    caption.textContent=offline?'On this device · No provider request':prefix;
+    caption.textContent=offline?'Offline':prefix;
     if (offline || !draft.value.trim()) return;
     timer=setTimeout(async()=>{
       try{

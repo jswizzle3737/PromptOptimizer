@@ -63,7 +63,6 @@ dialog::backdrop{background:var(--bg-overlay)}
 #matches small {display:block}
 #matches button {min-height:32px}
 #profileInfo p,#payload {white-space:pre-wrap;overflow-wrap:anywhere;font:inherit;color:var(--text-secondary)}
-#privacy {border-inline-start:3px solid var(--accent-border);padding-inline-start:10px}
 #outgoing details {margin-block:12px}
 .reminder {display:block;color:var(--warning-fg);font-size:13px;margin:6px 0}
 #approve {width:min(690px,94vw)}

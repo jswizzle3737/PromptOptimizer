@@ -17,12 +17,11 @@
   <div class="row bar">
     <label>Workspace<select id="project"></select></label>
     <button id="create">＋ Project</button>
-    <button id="policy">Privacy &amp; storage</button>
+    <button id="policy">Project settings</button>
     <span id="space" class="push muted"></span>
   </div>
   <div id="suggestions">
     <label><input type="checkbox" id="matchProjects"> Suggest projects on this device</label>
-    <small>Use drafts and captures to find projects in Memory and the toolbar. Private entries stay out of suggestions. Nothing is attached automatically.</small>
   </div>
   <div id="notice" role="status" aria-live="polite"></div>
   <section id="inbox" hidden class="box">
@@ -49,9 +48,7 @@
     </section>
     <section class="box" id="compose">
       <div class="row"><h2 id="title">Draft</h2><span id="mode" class="tag push">Temporary</span></div>
-      <p class="muted" id="intro"></p>
       <textarea id="draft" maxlength="20000" rows="5" aria-label="Draft" placeholder="Describe your goal, constraints and expected output…"></textarea>
-      <div id="guidance" class="muted"></div>
       <section id="recommendations" hidden aria-labelledby="suggestionTitle">
         <strong id="suggestionTitle"></strong>
         <div id="matches"></div>
@@ -62,7 +59,6 @@
       <div class="grid"><label>Framework<select id="framework"></select></label><label>Engine<select id="engine"></select></label></div>
       <label>Rewrite profile<select id="profile"></select></label>
       <details id="profileInfo" hidden><summary>Profile instructions</summary><p id="instructions"></p></details>
-      <div class="muted" id="privacy" role="status"></div>
       <div class="row">
         <button id="run" class="primary">Optimize</button>
         <button id="replies" hidden>Suggest replies</button>
@@ -91,7 +87,7 @@
   <div class="row"><button type="button" class="danger" id="remove">Delete</button><button type="button" class="push" data-close>Cancel</button><button class="primary">Save memory</button></div>
 </form></dialog>
 <dialog id="permissions"><form id="prefs">
-  <h2>Privacy &amp; storage</h2><p id="usage"></p><meter id="meter" min="0" max="1"></meter>
+  <h2>Project settings</h2><p id="usage"></p><meter id="meter" min="0" max="1"></meter>
   <div class="grid"><label>Limit in MiB<input type="number" id="limit" min="1" max="50" required></label><label>Keep new entries for days<input type="number" id="days" min="0" max="3650" required></label></div>
   <p class="muted">Zero days keeps entries until their individual expiration or deletion. The total limit is 50 MiB across projects.</p>
   <strong>Exclude from context</strong><div id="blocked"></div>

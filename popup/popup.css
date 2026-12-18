@@ -306,15 +306,6 @@ body {
   white-space: nowrap;
 }
 
-.pc-shortcut-hint {
-  display: flex;
-  align-items: center;
-  justify-content: flex-end;
-  gap: var(--space-2);
-  margin-top: calc(var(--space-2) * -1);
-  font-size: var(--text-xs);
-  color: var(--text-tertiary);
-}
 
 /* --------------------------------------------------------------------------
    Callout body — shared/components.css owns the frame, this is the inner stack
@@ -335,76 +326,6 @@ body {
 }
 
 .pc-callout__body .pc-btn { margin-top: var(--space-1); }
-
-/* --------------------------------------------------------------------------
-   Onboarding — first run only
-   -------------------------------------------------------------------------- */
-.pc-onboarding {
-  flex: 1;
-  min-height: 0;
-  overflow-y: auto;
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-4);
-  padding: var(--space-5) var(--space-4);
-}
-
-.pc-onboarding__title {
-  font-size: var(--text-lg);
-  font-weight: var(--weight-semibold);
-  letter-spacing: var(--tracking-tight);
-  line-height: var(--leading-tight);
-  color: var(--text-primary);
-}
-
-.pc-onboarding__lede {
-  font-size: var(--text-sm);
-  color: var(--text-secondary);
-  line-height: var(--leading-normal);
-}
-
-.pc-onboarding__step {
-  display: flex;
-  align-items: flex-start;
-  gap: var(--space-3);
-}
-
-.pc-onboarding__num {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  flex-shrink: 0;
-  width: 22px;
-  height: 22px;
-  border-radius: var(--radius-full);
-  background: var(--accent-soft);
-  border: 1px solid var(--accent-border);
-  color: var(--accent-fg);
-  font-family: var(--font-mono);
-  font-size: var(--text-2xs);
-  font-weight: var(--weight-semibold);
-}
-
-.pc-onboarding__step-title {
-  display: block;
-  font-size: var(--text-sm);
-  font-weight: var(--weight-semibold);
-  color: var(--text-primary);
-}
-
-.pc-onboarding__step-desc {
-  display: block;
-  margin-top: 2px;
-  font-size: var(--text-xs);
-  color: var(--text-secondary);
-  line-height: var(--leading-normal);
-}
-
-.pc-onboarding__step .pc-btn { margin-top: var(--space-3); }
-.pc-onboarding__step { border-top: 1px solid var(--border-subtle); padding-top: var(--space-4); }
-.pc-onboarding__step-title { font-size: var(--text-md); }
-.pc-onboarding__step-desc { font-size: var(--text-sm); }
-.pc-onboarding__lede { margin-top: var(--space-2); }
 
 /* The slot only exists to hold the save sheet. As `contents` it adds no row of
    its own, so a closed sheet leaves no extra gap above the status bar. */
@@ -569,8 +490,7 @@ body {
 .project-hint { text-align: left; overflow-wrap: anywhere; }
 body[data-view="simple"] :is(.advanced-only, .pc-toggles, #engine-slot, #variant-slot, #local-panel),
 body[data-view="simple"] .pc-context-toggle:not(:has(input:checked)),
-body[data-view="advanced"] .simple-only,
-body:has(#onboarding-view:not([hidden])) :is(#library-toggle-btn, #history-toggle-btn) { display: none; }
+body[data-view="advanced"] .simple-only { display: none; }
 body[data-view="simple"] .pc-context-toggle { order: 1; flex-basis: 100%; }
 body[data-view="simple"] #optimize-btn { width: 100%; height: 38px; }
 body[data-view="simple"] .pc-assist-row button {

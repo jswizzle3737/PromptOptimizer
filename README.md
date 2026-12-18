@@ -22,9 +22,9 @@ Rewrite a draft in your browser, compare alternatives and insert the one you wan
 
 ## Quick tour
 
-In version 3.0, choose **Start free offline** or **Connect AI provider**. Open the toolbar popup or press **Alt+O** on a supported page. Simple picks a framework, task mode and editing intensity. Choose **Advanced** for manual controls. Returning users start in Advanced.
+The toolbar and the star beside a draft open the extension editor directly. **Alt+O** opens the in-page editor. Simple picks a framework, task mode and editing intensity. Choose **Advanced** for manual controls. Returning users start in Advanced.
 
-- Click the star to improve a draft. Alt-click fixes typos. Right-click or focus the star and press Down for more actions. Select text first to review a replacement for just that passage.
+- Shift-click the star to improve a draft. Alt-click fixes typos. Right-click or focus the star and press Down for more actions. Select text first to review a replacement for just that passage.
 - Open **Profile, language & workflows** to choose instructions or run a sequence. In Settings, change favorites, profiles, workflows and provider rates. Offline uses templates and limited spelling rules. Translation and custom profile processing require a provider.
 - **Review before sending** shows the destination and estimated usage. The popup can show the masked request. Prices use your USD rates per million tokens. Output length, retries, routing and actual billing can differ. Each online workflow step needs approval.
 - **Compare** shows word changes and possible lost details. Use the arrow beside a change to restore it. **Versions** keeps the original and up to 12 revisions while the current draft is open. Check meaning yourself. Coverage only measures the presence of framework elements.

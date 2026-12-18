@@ -43,30 +43,6 @@
     </div>
   </header>
 
-  <section class="pc-onboarding" id="onboarding-view" hidden aria-labelledby="onboarding-title">
-    <div>
-      <h1 class="pc-onboarding__title" id="onboarding-title">How would you like to start?</h1>
-      <p class="pc-onboarding__lede">You can switch engines anytime in Advanced.</p>
-    </div>
-    <section class="pc-onboarding__step">
-      <span class="pc-onboarding__num" data-icon="shield"></span>
-      <div>
-        <h2 class="pc-onboarding__step-title">On this device</h2>
-        <p class="pc-onboarding__step-desc">Structure a draft with templates, trim repetition and fix common typos. No account or API key required.</p>
-        <button type="button" class="pc-btn pc-btn--primary pc-btn--md" id="onboarding-offline">Start free offline</button>
-      </div>
-    </section>
-    <section class="pc-onboarding__step">
-      <span class="pc-onboarding__num" data-icon="cloud"></span>
-      <div>
-        <h2 class="pc-onboarding__step-title">With your AI provider</h2>
-        <p class="pc-onboarding__step-desc">Use a gateway or your own key for tailored rewrites and translation. Your provider processes your text and may charge for use.</p>
-        <button type="button" class="pc-btn pc-btn--secondary pc-btn--md" id="onboarding-start">Connect AI provider</button>
-      </div>
-    </section>
-    <p class="pc-onboarding__lede">In a chat, use the star to improve your draft or press <kbd class="pc-kbd">Alt + O</kbd> for the editor. You decide when to send.</p>
-  </section>
-
   <div class="view-bar" id="view-bar" hidden>
     <div class="view-switch" role="group" aria-label="Editor view">
       <button type="button" id="view-simple" aria-pressed="true">Simple</button>
@@ -164,12 +140,6 @@
       </button>
     </div>
 
-    <!-- The shortcut is labelled and sits under the control it triggers.
-         It previously sat beside Copy, which it does not do. -->
-    <p class="pc-shortcut-hint">
-      <span class="pc-kbd">Ctrl</span><span class="pc-kbd">↵</span>
-      <span>to optimize</span>
-    </p>
 
     <div id="advanced-slot" class="advanced-only"></div>
     <section class="pc-field pc-output" id="output-section" tabindex="-1" aria-label="Rewrite">

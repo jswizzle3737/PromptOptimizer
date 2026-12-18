@@ -224,13 +224,12 @@
           <hr class="pc-divider">
 
           <div class="pc-field">
-            <span class="pc-field__label">Privacy &amp; cloud fallback</span>
+            <span class="pc-field__label">Cloud fallback</span>
             <label class="pc-switch">
               <input type="checkbox" id="allow-cloud-fallback">
               <span class="pc-switch__track"><span class="pc-switch__thumb"></span></span>
               <span class="pc-switch__label">Allow the fallback providers I choose above</span>
             </label>
-            <span class="pc-field__hint">The offline template is the default backup for rewrites. If you enable provider fallback, you will review the destination before the extension sends the request.</span>
           </div>
         </div>
       </section>
@@ -473,11 +472,10 @@
         <div class="pc-card preferences-block" id="sec-personalization">
           <h3>Personalization</h3>
           <label class="pc-switch control-row">
-            <input type="checkbox" role="switch" id="learningEnabled" aria-describedby="learning-notice">
+            <input type="checkbox" role="switch" id="learningEnabled">
             <span class="pc-switch__track"><span class="pc-switch__thumb"></span></span>
             <span><strong>Learn from accepted rewrites</strong><small>Use preferences across supported sites in this Chrome profile.</small></span>
           </label>
-          <p class="pc-field__hint" id="learning-notice">When you accept a rewrite, this feature counts action choices and changes in length. It stores only local counts. A provider can receive the resulting style guidance. Turn learning off and save to clear these counts.</p>
           <div role="status" class="learning-report">
             <p id="learning-counts"></p><p id="learning-actions"></p><p id="learning-guidance"></p>
           </div>
@@ -676,13 +674,12 @@
       <section class="pc-section" id="sec-history">
         <header class="pc-section__head">
           <h2>History</h2>
-          <p>Recent optimizations stored locally on this device.</p>
         </header>
         <div class="pc-card pc-grid-2">
           <label class="pc-switch control-row">
             <input type="checkbox" role="switch" id="recordHistory">
             <span class="pc-switch__track"><span class="pc-switch__thumb"></span></span>
-            <span><strong>Save new history</strong><small>Switch off to pause recording. Existing entries stay on this device.</small></span>
+            <span><strong>Save new history</strong><small>Switch off to pause recording.</small></span>
           </label>
             <div class="pc-field">
               <label class="pc-field__label" for="max-history">History entries kept</label>

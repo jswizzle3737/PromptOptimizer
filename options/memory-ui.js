@@ -106,14 +106,8 @@ function preview() {
   const profile=settings.profiles.find(p=>p.id===$('profile').value);
   $('profileInfo').hidden=!profile;
   $('instructions').textContent=profile?.instructions||'';
-  $('privacy').textContent=$('engine').value==='offline'?'This rewrite stays on this device.':
-    'Review the draft'+(profile?', profile instructions':'')+' and any selected references before sending.';
   const area=$('preview');
   area.replaceChildren();
-  const text=$('draft').value.trim();
-  $('guidance').textContent=!text ? 'Start a draft to find related memories.' :
-    text.split(/\s+/).length<6 ? 'Consider naming the desired result and any limits.' :
-    /\b(it|this|that|above|previous)\b/i.test(text)?'Check that references to earlier work have enough context.':'';
   let plan;
   try { plan=route(); }
   catch(e) {
@@ -264,7 +258,6 @@ async function load(id='',switching=false) {
   $('project').value=project?.id || '';
   $('platform').replaceChildren(option('All platforms',''),...[...new Set(rows.map(r=>r.platform).filter(Boolean))].map(t=>option(t,t)));
   $('space').textContent=mib(all.reduce((n,p)=>n+p.bytes,0))+' / 50 MiB';
-  $('intro').textContent=project?'Search stays on this device. Review the destination before sending.':'No saved memories, auto-capture, history or draft recovery in this workspace.';
   $('mode').textContent=project?'Local project':'Temporary';
   for (const key of ['policy','import','add','saveDraft','saveResult','remember','answer']) $(key).disabled=!project;
   clearFilters();

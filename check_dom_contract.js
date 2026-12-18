@@ -59,8 +59,7 @@ const REQUIRED_CLASSES = [
   'pc-badge', 'pc-badge--warning', 'pc-badge--accent', 'pc-badge--mono',
   'pc-icon-btn', 'pc-btn--primary', 'pc-spinner', 'pc-status-dot',
   'pc-status-dot--success', 'pc-status-dot--warning', 'pc-status-dot--danger',
-  'pc-onboarding', 'pc-onboarding__step', 'pc-onboarding__num',
-  'pc-shortcut-hint', 'pc-history__item', 'pc-empty', 'pc-toast', 'is-visible'
+  'pc-history__item', 'pc-empty', 'pc-toast', 'is-visible'
 ];
 
 console.log('');

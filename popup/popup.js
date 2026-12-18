@@ -36,8 +36,6 @@ document.addEventListener('DOMContentLoaded', async () => {
   };
 
   const el = {
-    onboardingView: document.getElementById('onboarding-view'),
-    onboardingStart: document.getElementById('onboarding-start'),
     frameworkBar: document.getElementById('framework-bar'),
     frameworkTabs: document.getElementById('framework-tabs'),
     themeSlot: document.getElementById('theme-toggle-slot'),
@@ -149,8 +147,9 @@ document.addEventListener('DOMContentLoaded', async () => {
     el.clearDraftBtn.hidden = !(el.rawPrompt.value || state.latest || undoStack.canUndo());
   }
 
-  let sessionSaveTimer = null;
+  let sessionSaveTimer = null, fromChat = false;
   async function saveSession() {
+    if (fromChat) return; // Keep the toolbar scratch draft separate from the live composer.
     clearTimeout(sessionSaveTimer);
     sessionSaveTimer = null;
     if (!chrome.storage?.session) return;
@@ -411,12 +410,12 @@ document.addEventListener('DOMContentLoaded', async () => {
     if (sessionTab?.id==null) return;
     try {
       const reply=await chrome.tabs.sendMessage(sessionTab.id,{type:'PO_PROBE_INSERT'},{frameId:0});
-      destination=reply?.ok?reply:null;updateResultTabs();
+      destination=reply?.ok?reply:null;updateResultTabs();return reply?.draft;
     } catch {destination=null;insert.hidden=true}
   }
   insert.onclick=async()=>{
     if(!destination || !state.latest || state.busy)return;
-    if(destination.hasDraft && !confirm('Replace the existing chat draft with this rewrite? Nothing will be sent.')) return;
+    if(destination.hasDraft && !confirm(destination.selection?'Replace the selected text?':'Replace the existing chat draft?')) return;
     insert.disabled=true;
     try{
       const reply=await chrome.tabs.sendMessage(sessionTab.id,{type:'PO_INSERT',token:destination.token,text:state.latest},{frameId:0});
@@ -467,10 +466,9 @@ document.addEventListener('DOMContentLoaded', async () => {
   async function useOffline(){
     const saved=await writeUserData('saveSettings',{onboardingComplete:true,preferredEngine:'offline',setupDismissed:false,uiMode:'simple'});
     state.engine='offline';engineSelect.setValue('offline',{silent:true});refreshLocal();
-    setOnboardingVisible(false);view('simple');await refreshSetupCard(saved);el.rawPrompt.focus();
+    view('simple');await refreshSetupCard(saved);el.rawPrompt.focus();
   }
-  byId('onboarding-offline').onclick=()=>useOffline().catch(e=>toast(e.message,'danger'));
-  probe();
+  const launchDraft=probe();
 
 
   /* ----------------------------------------------------------- Frameworks */
@@ -591,7 +589,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     resetOutput();
     updateClearDraftVisibility();
     setStatus('Ready', 'neutral');
-    try { await chrome.storage.session?.remove?.(SESSION_KEY); } catch {}
+    try { if (!fromChat) await chrome.storage.session?.remove?.(SESSION_KEY); } catch {}
     el.rawPrompt.focus();
   }
   el.clearDraftBtn.addEventListener('click', clearWorkspace);
@@ -1394,6 +1392,7 @@ document.addEventListener('DOMContentLoaded', async () => {
   el.setupProviderSlot.appendChild(setupProvider.element);
 
   async function refreshSetupCard(saved) {
+    if (!engineRevision) return;
     const revision = engineRevision;
     const s = saved || await getSettings();
     if (revision !== engineRevision) return;
@@ -1575,24 +1574,6 @@ document.addEventListener('DOMContentLoaded', async () => {
   initSiteRow();
   refreshTargetBadge();
 
-  /* ------------------------------------------------------------ First run */
-  function setOnboardingVisible(visible) {
-    byId('statusbar').hidden=byId('view-bar').hidden=visible;
-    el.onboardingView.hidden = !visible;
-    el.frameworkBar.hidden = visible;
-    el.mainView.hidden = visible;
-  }
-
-  async function finishOnboarding() {
-    setOnboardingVisible(false);
-    view('advanced');await writeUserData('saveSettings',{onboardingComplete:true,uiMode:'advanced',setupDismissed:false});
-    await refreshSetupCard();
-    el.rawPrompt.focus();
-  }
-
-  el.onboardingStart.addEventListener('click', finishOnboarding);
-
-
   setStatus('Ready', 'neutral');
 
   async function restoreSession() {
@@ -1634,20 +1615,20 @@ document.addEventListener('DOMContentLoaded', async () => {
     chrome.action.setTitle({ title: 'PromptOptimizer' });
   }
 
-  if (pending?.text) {
-    setOnboardingVisible(false);
-    el.rawPrompt.value = pending.text;
-    el.charCounter.textContent = String(pending.text.length);
+  const incoming=await launchDraft;
+  fromChat=incoming!==undefined;
+  byId('statusbar').hidden=byId('view-bar').hidden=el.mainView.hidden=false;
+  if (incoming!==undefined || pending?.text) {
+    el.rawPrompt.value = incoming ?? pending.text;
+    el.charCounter.textContent = String(el.rawPrompt.value.length);
     updateClearDraftVisibility();
     scheduleSessionSave();
     el.rawPrompt.focus();
-    if (pending.autoRun) el.optimizeBtn.click();
-  } else if (!settings.onboardingComplete) {
-    setOnboardingVisible(true);
+    if (!fromChat && pending?.autoRun) el.optimizeBtn.click();
   } else {
-    setOnboardingVisible(false);await restoreSession();matchDraft();
+    await restoreSession();matchDraft();
     el.rawPrompt.focus();
   }
   updateResultTabs();
-  if (settings.onboardingComplete || pending?.text) refreshSetupCard();
+  estimate.refresh();
 });

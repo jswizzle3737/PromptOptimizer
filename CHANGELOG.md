@@ -1,5 +1,10 @@
 # PromptOptimizer changes
 
+## 3.0.1
+
+- Open the toolbar editor directly from the star. Shift-click improves in place and Alt-click repairs typos.
+- Skip introductory prompts and remove passive notices. Keep chat drafts separate from the toolbar scratch draft.
+
 ## 3.0.0
 
 - Start offline without an account or connect a provider. Simple offers Improve, Shorten, Add detail, Fix grammar and Ask me first. Advanced keeps editable frameworks and model controls.
