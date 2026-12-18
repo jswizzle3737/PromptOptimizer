@@ -25,7 +25,7 @@ import firebaseConfig from '../firebase-applet-config.json';
 
 export const app = getApps().length ? getApp() : initializeApp(firebaseConfig);
 
-// CRITICAL: Always pass firebaseConfig.firestoreDatabaseId explicitly (never default to '(default)')
+// Always pass firebaseConfig.firestoreDatabaseId explicitly so the extension and the web companion use the same database.
 export const db = getFirestore(app, firebaseConfig.firestoreDatabaseId);
 export { firebaseConfig };
 

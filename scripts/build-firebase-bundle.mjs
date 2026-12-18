@@ -10,6 +10,17 @@ import { readFileSync } from 'node:fs';
 
 const root = dirname(dirname(fileURLToPath(import.meta.url)));
 
+// Guard: refuse to bundle a config that is missing the web app's values.
+const config = JSON.parse(readFileSync(join(root, 'firebase-applet-config.json'), 'utf8'));
+const missing = ['projectId', 'appId', 'apiKey', 'authDomain', 'messagingSenderId', 'firestoreDatabaseId'].filter(k => !config[k]);
+if (missing.length) {
+  throw new Error(
+    `firebase-applet-config.json is missing ${missing.join(', ')}. ` +
+    'Register the web app and copy its config: npx -y firebase-tools@latest apps:sdkconfig WEB --project ' + (config.projectId || '<project-id>') +
+    ' (see docs/firebase-email-auth.md).'
+  );
+}
+
 await build({
   entryPoints: [join(root, 'src/firebase-extension.ts')],
   outfile: join(root, 'shared/firebase-client.js'),
