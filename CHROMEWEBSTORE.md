@@ -1,6 +1,6 @@
 # Chrome Web Store Listing — PromptOptimizer
 
-> Unsubmitted draft for PromptOptimizer 3.0.2 · Manifest V3
+> Unsubmitted draft for PromptOptimizer 3.0.3 · Manifest V3
 >
 > Items marked **TODO (you supply)** need a real value before submission. They are placeholders on purpose; the review team checks them.
 
@@ -76,6 +76,7 @@ English
 | `activeTab` | permissions | When the user presses the keyboard shortcut or uses the right-click menu on a page that is not one of the listed AI sites, this temporary access lets the optimizer panel open or extract a page excerpt for review on that one page. |
 | `scripting` | permissions | Opens the optimizer panel on the current page in the situation above, and on sites the user has enabled, including optional Gmail drafting. Also reads visible text on request for Memory review. |
 | `offscreen` | permissions | Reads saved email style from extension local storage for Gmail replies. |
+| `sidePanel` | permissions | Opens the optimizer in Chrome's side panel, next to the page, when the user clicks the toolbar icon or the in-page star. |
 | `http://127.0.0.1/*` | host permissions | FreeLLMAPI model discovery and generation on port 31415. |
 | Content script on `chatgpt.com`, `chat.openai.com`, `claude.ai`, `gemini.google.com`, `aistudio.google.com`, `www.perplexity.ai`, `perplexity.ai`, `chat.deepseek.com`, `chat.mistral.ai`, `grok.com`, `copilot.microsoft.com`, `poe.com` | content_scripts (host access) | Shows the Optimize button beside the chat box and, after approval, uses visible chat excerpts for suggested replies. Reads the draft on request and writes the optimized prompt back. These are the AI chat sites the extension is built for. The script ignores password and credential fields. |
 | `https://*/*`, `http://*/*` | optional_host_permissions | Not requested at install. Requested for one site at a time, only when the user clicks "Turn on" for that site in the popup, so the Optimize button can appear there. The user can turn it off again, which removes the permission. |

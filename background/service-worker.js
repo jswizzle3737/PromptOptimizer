@@ -154,7 +154,7 @@ chrome.permissions.onRemoved.addListener(async () => {
  * 2. It is not: inject it now. This works on any page because both entry points
  *    (context menu, keyboard command) are user gestures that grant `activeTab`.
  * 3. The page is one extensions cannot script (chrome://, the Web Store, the PDF
- *    viewer): hand the text to the toolbar popup instead.
+ *    viewer): hand the text to the side panel instead.
  */
 async function openOptimizer(tab, payload) {
   if (!tab?.id || !(await storageIsolationReady)) return;
@@ -176,18 +176,31 @@ async function openOptimizer(tab, payload) {
     // The content script acknowledges only after initialization and opening.
     if (await sendOpen()) return;
   } catch (err) {
-    console.warn('PromptOptimizer cannot run on this page, using the popup instead:', err);
+    console.warn('PromptOptimizer cannot run on this page, using the side panel instead:', err);
   }
 
-  await openPopupWithText(payload);
+  await openPanelWithText(tab, payload);
 }
 
-async function openPopupWithText({ text = '', autoRun = false } = {}) {
+/** Open the optimizer in Chrome's right-side panel, scoped to one tab so it
+    never inserts into a tab the user has since left. Call it before any await:
+    Chrome only opens the panel inside the click's user gesture. */
+function openPanel(tabId) {
+  chrome.sidePanel.setOptions({ tabId, path: 'popup/popup.html', enabled: true }).catch(() => {});
+  return chrome.sidePanel.open({ tabId });
+}
+
+chrome.action.onClicked.addListener(tab => {
+  if (tab?.id != null) openPanel(tab.id).catch(() => {});
+});
+
+async function openPanelWithText(tab, { text = '', autoRun = false } = {}) {
   await setPendingPrompt({ text, autoRun });
   try {
-    await chrome.action.openPopup();
+    // shortcut: after the awaits above Chrome may drop the gesture, so the badge path below is the usual result; the panel then picks the text up on the next icon click.
+    await openPanel(tab.id);
   } catch {
-    // The popup could not be opened programmatically. Say so instead of
+    // The panel could not be opened programmatically. Say so instead of
     // silently dropping the request.
     await chrome.action.setBadgeText({ text: '!' });
     await chrome.action.setTitle({ title: 'PromptOptimizer: click to optimize the text you selected' });
@@ -568,6 +581,17 @@ const USER_WRITES = new Map([
 ]);
 
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
+  // Handled synchronously: the side panel opens only while the star click's user gesture lasts.
+  if (message?.type === 'OPEN_TOOLBAR') {
+    const tab=sender.tab;
+    if (!tab?.active || tab.id==null || sender.frameId!==0 || sender.id!==chrome.runtime.id ||
+        !toOrigin(sender.url) || toOrigin(sender.url)!==toOrigin(tab.url)) {
+      sendResponse({success:false,error:'Inactive tab'});
+      return false;
+    }
+    openPanel(tab.id).then(()=>sendResponse({success:true}),err=>sendResponse({success:false,error:err.message}));
+    return true;
+  }
   (async () => {
     try {
       await requireStorageIsolation();
@@ -576,14 +600,6 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       }
 
       switch (message.type) {
-        case 'OPEN_TOOLBAR': {
-          const tab=sender.tab;
-          if (!tab?.active || sender.frameId!==0 || sender.id!==chrome.runtime.id ||
-              !toOrigin(sender.url) || toOrigin(sender.url)!==toOrigin(tab.url)) throw Error('Inactive tab');
-          await chrome.action.openPopup({windowId:tab.windowId});
-          sendResponse({success:true});
-          break;
-        }
         case 'REQUEST_ESTIMATE': {
           const s=await getSettings();
           if (!isEngine(message.engine)) throw Error('Invalid engine');

@@ -20,6 +20,7 @@ for (const failure of ['missing', 'rejected']) {
       permissions: { onRemoved: on('removed') },
       contextMenus: { onClicked: on('menu'), removeAll: async () => {}, create() {} },
       commands: { onCommand: on('command') },
+      action: { onClicked: on('action') },
       tabs: { sendMessage: async () => { injections++; }, query: async () => [{ id: 7 }] },
       scripting: { executeScript: async () => { injections++; } }
     });

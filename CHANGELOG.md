@@ -1,5 +1,9 @@
 # PromptOptimizer changes
 
+## 3.0.3
+
+- The toolbar icon and the in-page star now open PromptOptimizer in Chrome's side panel on the right, instead of a popup over the page. The panel belongs to the tab it was opened on. Adds the `sidePanel` permission.
+
 ## 3.0.2
 
 - Offline rewrites recognize French drafts that start with an accented word, such as "Écris".
