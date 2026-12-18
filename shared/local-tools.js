@@ -1,4 +1,5 @@
 import { LOCALES, SITE_TONES, PROVIDER_DEFAULTS } from './storage.js';
+import { QUICK_ACTIONS } from './preferences.js';
 import { THEMES } from './theme-picker.js';
 import { MODES } from './modes.js';
 import { gatewayKey, detectSecrets } from './secrets.js';
@@ -92,6 +93,7 @@ export function recordUsage(engine, model, started, tokens) {
 
 // Only portable preferences. Never import consent, keys, destinations, examples or prompts.
 const fields = {
+  uiMode:['simple','advanced'], outputLanguage:LOCALES,
   theme:THEMES.map(t=>t.id), modeId:MODES.map(m=>m.id),
   maxHistoryItems:Array.from({length:96},(_,i)=>i+5),
   replyLocale:LOCALES, emailLocale:LOCALES, toneChatGPT:SITE_TONES, toneClaude:SITE_TONES, toneGemini:SITE_TONES, toneCode:SITE_TONES, toneEmail:SITE_TONES,
@@ -101,9 +103,15 @@ const fields = {
   variantCount:[1,2,3], optimizationIntensity:['light','balanced','aggressive']
 };
 export function portableSettings(settings) {
-  return Object.fromEntries(Object.entries(fields).filter(([key, type]) =>
+  const result = Object.fromEntries(Object.entries(fields).filter(([key, type]) =>
     Array.isArray(type) ? type.includes(settings[key]) : typeof settings[key] === type
   ).map(([key]) => [key,settings[key]]));
+  const favorites = settings.favoriteActions;
+  if (Array.isArray(favorites) && favorites.length <= QUICK_ACTIONS.length &&
+      favorites.every(id => QUICK_ACTIONS.some(action => action.id === id))) {
+    result.favoriteActions = [...new Set(favorites)];
+  }
+  return result;
 }
 
 // Only replace a primary gateway model. The approved provider, URL, keys and

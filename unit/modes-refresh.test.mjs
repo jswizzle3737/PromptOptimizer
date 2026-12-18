@@ -36,11 +36,15 @@ test('all concrete modes are distinct and include scannable prose plus format pr
   assert.equal(resolveMode('coding', 'Research official sources'), 'coding');
 });
 
-test('all offline templates preserve the raw prompt and share compact response guidance', () => {
+test('offline templates preserve the request and Concise omits response boilerplate', () => {
   for (const fw of DEFAULT_FRAMEWORKS) {
     const draft = 'Return JSON only; do not deploy.';
     const result = generateOfflineOptimization(draft, fw.id, DEFAULT_FRAMEWORKS, { modeId: 'extraction' });
     assert.ok(result.includes(draft), fw.id);
+    if (fw.id === 'concise') {
+      assert.equal(result, draft);
+      continue;
+    }
     assert.ok(result.includes(RESPONSE_STYLE) || result.includes(RESPONSE_STYLE.replaceAll('\n- ', ' ')), fw.id);
     assert.ok(result.includes(modeInstructions('extraction')), fw.id);
   }
@@ -60,7 +64,11 @@ test('auto mode reaches offline result and variants', async () => {
     installChromeStub({ promptcraft_settings: { schemaVersion: 6, preferredEngine: 'offline', modeId: 'auto' } });
     const r = await optimizePrompt('Extract fields from the invoice as JSON', { variantCount: 3 });
     assert.ok(r.optimized.includes(modeInstructions('extraction')));
-    assert.ok(r.variants.every(v => v.text.includes(modeInstructions('extraction'))));
+    assert.equal(r.variants.length, 3);
+    for (const v of r.variants) {
+      if (v.framework === 'concise') assert.equal(v.text, 'Extract fields from the invoice as JSON');
+      else assert.ok(v.text.includes(modeInstructions('extraction')));
+    }
     assert.ok(r.techniques.some(c => c.label === 'Auto: Extraction'));
   } finally { globalThis.chrome = prior; }
 });
@@ -70,6 +78,7 @@ test('defaults favor concise and scannable prose without inventing extra deliver
   for (const fw of DEFAULT_FRAMEWORKS) {
     const text=generateOfflineOptimization(draft,fw.id,DEFAULT_FRAMEWORKS,{modeId:'general'});
     assert.ok(text.includes(draft));
+    if (fw.id==='concise') { assert.equal(text,draft); continue; }
     assert.equal(text.replaceAll('\n- ', ' ').split(RESPONSE_STYLE.replaceAll('\n- ', ' ')).length,2);
     assert.match(text,/fewest words/);
     assert.match(text,/headings and bullet points/);

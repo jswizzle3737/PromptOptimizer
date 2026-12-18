@@ -7,7 +7,7 @@ import { ENGINES } from '../shared/engines.js';
 import { startRun } from '../shared/run-client.js';
 import { maskSensitive } from '../shared/secrets.js';
 import { TYPES, active, unexpired, allowed, assertSafe, changeProject, listProjects, newProject, observeMemory, purgeExpired, selectedRecords, snapshot } from '../shared/memory.js';
-import { conflicts, search, pack, contextLimit } from '../shared/memory-search.js';
+import { MATCH_PROJECTS_KEY, matchingEnabled, projectHints, clearProjectHints, conflictDetails, reviewReminders, search, pack, contextLimit } from '../shared/memory-search.js';
 import { REPLY_INTENT_LABELS, REPLY_HOSTS, continuationText } from '../shared/suggested-replies.js';
 import { loadVectors } from '../shared/embeddings.js';
 import { chooseDriveFile } from './picker.js';
@@ -51,6 +51,16 @@ applyTheme(document.documentElement,settings.theme);
 watchTheme(id=>applyTheme(document.documentElement,id));
 $('engine').replaceChildren(...ENGINES.map(e=>option(e.label,e.value)));
 $('engine').value=settings.preferredEngine;
+$('profile').replaceChildren(option('No profile',''),...settings.profiles.map(p=>option(p.name,p.id)));
+$('profile').value=settings.activeProfile;
+$('matchProjects').checked=await matchingEnabled();
+$('matchProjects').disabled=!!chrome.extension?.inIncognitoContext;
+$('matchProjects').onchange=guard(async()=>{
+  const enabled=$('matchProjects').checked;
+  if (!enabled) clearProjectHints();
+  try { await chrome.storage.local.set({[MATCH_PROJECTS_KEY]:enabled}); }
+  finally { $('matchProjects').checked=await matchingEnabled();refresh(); }
+});
 $('framework').replaceChildren(option('Auto','auto'),...(await getFrameworks()).map(f=>option(f.icon+' '+f.name,f.id)));
 $('kind').replaceChildren(...TYPES.map(t=>option(t,t)));
 $('type').append(option('All types',''),...TYPES.map(t=>option(t,t)));
@@ -93,6 +103,11 @@ function route(mode) {
   return {draft,budget,context,memory,isReply};
 }
 function preview() {
+  const profile=settings.profiles.find(p=>p.id===$('profile').value);
+  $('profileInfo').hidden=!profile;
+  $('instructions').textContent=profile?.instructions||'';
+  $('privacy').textContent=$('engine').value==='offline'?'This rewrite stays on this device.':
+    'Review the draft'+(profile?', profile instructions':'')+' and any selected references before sending.';
   const area=$('preview');
   area.replaceChildren();
   const text=$('draft').value.trim();
@@ -147,9 +162,9 @@ function renderMatch({row,reason}) {
   line.append(label,btn('Edit',()=>edit(row)));
   const info=[row.type,row.platform || row.source,dateLabel(row.updated),reason];
   if (include.disabled) info.push(row.private?'Private':row.archived?'Archived':'Excluded');
-  if (Date.now()-row.updated>180*86400000) info.push('Check age');
+  info.push(...reviewReminders(row));
   if (row.expires) info.push('Expires '+dateLabel(row.expires-1));
-  if (conflicts(row,rows)) info.push('Check for conflict');
+  for (const note of conflictDetails(row,rows)) info.push('Check '+note.title+' · '+note.reason);
   const snippet=node('p',row.text.slice(0,300));
   card.append(line,node('small',info.filter(Boolean).join(' · ')),snippet);
   const controls=node('div',''); controls.className='row';
@@ -158,8 +173,40 @@ function renderMatch({row,reason}) {
   card.append(controls);
   return card;
 }
+let hintTimer;
+function suggestContext(signal, matches=[]) {
+  clearTimeout(hintTimer);
+  const panel=$('recommendations'), list=$('matches');
+  panel.hidden=true;
+  list.replaceChildren();
+  if (project) {
+    const candidates=matches.filter(({row})=>allowed(project,row) && !picks.has(row.id)).slice(0,3);
+    $('suggestionTitle').textContent='Related references · Select to include';
+    for (const {row,reason} of candidates) {
+      list.append(btn(row.title+' · '+reason,()=>{
+        if (signal.aborted || !project || !allowed(project,row)) return;
+        if (picks.size>=3) throw Error('Remove one of the three references first.');
+        picks.set(row.id,row);
+        changed();
+      }));
+    }
+    panel.hidden=!candidates.length;
+  } else if ($('matchProjects').checked) {
+    hintTimer=setTimeout(guard(async()=>{
+      if (signal.aborted) return;
+      const hints=await projectHints({...capture,draft:$('draft').value},signal);
+      if (signal.aborted || project) return;
+      $('suggestionTitle').textContent='Possible projects · Open to review';
+      for (const hint of hints) list.append(btn(hint.name+' · '+hint.reason,()=>{
+        if (!signal.aborted && !project) return load(hint.id,true);
+      }));
+      panel.hidden=!hints.length;
+    }),300);
+  }
+}
 async function refresh() {
   queryRun?.abort();
+  $('recommendations').hidden=true;
   queryRun=new AbortController();
   const signal=queryRun.signal;
   const q=$('search').value.trim();
@@ -169,6 +216,7 @@ async function refresh() {
     const options={...filters(),vectors};
     const matches=await search(rows,project?.id,q || (suggest?draft:''),{...options,suggest},signal);
     if (signal.aborted) return;
+    suggestContext(signal,suggest?matches:[]);
     // Preserve access to the rest of the project when suggestions are scarce.
     if (suggest) {
       const found=new Set(matches.map(x=>x.row.id));
@@ -194,6 +242,7 @@ async function load(id='',switching=false) {
   }
   picks.clear();
   rows=[]; project=null;
+  $('recommendations').hidden=true;
   $('results').replaceChildren(); $('preview').replaceChildren();
   let all=await listProjects(), state=null;
   if (id && all.some(p=>p.id===id)) {
@@ -253,7 +302,7 @@ $('create').onclick=guard(async()=>{
 $('more').onclick=()=>{shown+=15;refresh();};
 $('reset').onclick=$('suggest').onclick=()=>{clearFilters();refresh();};
 for (const id of ['search','type','platform','source','from','through','match','archive']) $(id).oninput=()=>{shown=15;refresh();};
-for (const id of ['draft','engine','framework']) $(id).oninput=changed;
+for (const id of ['draft','engine','framework','profile']) $(id).oninput=changed;
 
 function edit(row={}) {
   if (!project) throw Error('Choose a project to save this item.');
@@ -422,7 +471,7 @@ function approve(destination,plan,extra='') {
   if (plan.isReply) {
     for (const turn of JSON.parse(plan.draft)) section(turn.role==='user'?'You':'Assistant',turn.text);
   } else section('Draft',plan.draft);
-  if (extra) section('Reply settings',extra);
+  if (extra) section('Request details',extra);
   for (const item of plan.context.items) section([item.ref,item.type,item.title,item.date].join(' · '),item.text);
   outgoing.scrollTop=0;
   const dialog=$('approve');
@@ -483,8 +532,8 @@ async function run(reply) {
   if (project) await selectedRecords(project,plan.memory.ids);
   if (version!==operation) return;
   const handle=reply?replyRun(plan,version):startRun({
-    action:'optimize',text:plan.draft,memory:plan.memory,frameworkId:$('framework').value,engine:$('engine').value
-  },{onApproval:details=>version===operation && approve((details.fallback?'Fallback · ':'')+'Send to '+details.engine+' · '+details.model+' ('+details.origin+')?',plan)});
+    action:'optimize',text:plan.draft,memory:plan.memory,profileId:$('profile').value,review:true,frameworkId:$('framework').value,engine:$('engine').value
+  },{onApproval:details=>version===operation && approve((details.fallback?'Fallback · ':'')+'Send to '+details.engine+' · '+details.model+' ('+details.origin+')?',plan,[details.estimate,details.preview].filter(Boolean).join('\n'))});
   current=handle;
   $('cancel').hidden=false;
   $('run').disabled=$('replies').disabled=true;

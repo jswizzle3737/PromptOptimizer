@@ -839,3 +839,49 @@ body {
 .route-checks button { min-height:36px; flex:1 1 180px; }
 #route-result { overflow-wrap:anywhere; font-size:14px; line-height:1.5; }
 #route-result:empty { display:none; }
+
+/* Rewrite defaults and local personalization. */
+#uiMode { width:auto; min-width:8em; }
+.controls-card .control-row { gap:var(--space-3); }
+.preferences-block, .preference-editor, #workflow-steps, #provider-rates {
+  display:grid; grid-template-columns:minmax(0, 1fr); gap:var(--space-3);
+}
+.preferences-block { scroll-margin-block-start:var(--space-3); }
+.preferences-block h3 { font-size:var(--text-md); }
+.preferences-block .pc-btnrow { column-gap:var(--space-4); }
+.preferences-block .pc-btnrow button { min-height:32px; }
+#favorite-actions { gap:var(--space-1) var(--space-4); }
+#favorite-actions label { min-height:36px; }
+#favorite-order { color:var(--text-primary); }
+.preference-tools, .workflow-step {
+  display:flex; gap:var(--space-3); flex-wrap:wrap; align-items:end;
+}
+.preference-tools { border-top:1px solid var(--border-default); padding-top:var(--space-3); }
+.preference-tools .pc-field, .workflow-step label { flex:1 1 200px; min-width:0; }
+.preference-tools button { min-height:36px; }
+.workflow-step { align-items:center; gap:var(--space-2); }
+.workflow-step label { display:flex; align-items:center; gap:var(--space-3); }
+.workflow-step select { min-width:0; flex:1; }
+.workflow-step .step-number {
+  display:grid; place-items:center; width:28px; height:28px;
+  background:var(--accent-soft); color:var(--accent-fg); border-radius:var(--radius-full);
+  font-size:var(--text-sm); font-weight:var(--weight-semibold);
+}
+.workflow-step .pc-btnrow { margin-inline-start:auto; gap:var(--space-1); }
+.preferences-block .control-row { padding-block:0; white-space:normal; }
+.learning-report {
+  display:grid; gap:var(--space-1); background:var(--bg-sunken);
+  border-radius:var(--radius-sm); padding:var(--space-3); font-size:var(--text-sm);
+}
+.learning-report p:empty { display:none; }
+#learning-guidance, #learning-actions { color:var(--text-secondary); }
+.provider-rate { display:grid; grid-template-columns:minmax(7em,1fr) repeat(2,minmax(0,1fr)); gap:var(--space-3); align-items:center; }
+.provider-rate .pc-field { gap:var(--space-1); }
+.provider-rate .pc-field__label { font-size:var(--text-xs); }
+@media (max-width:670px) {
+  .preferences-block .pc-grid-2 { grid-template-columns:minmax(0,1fr); }
+  .provider-rate { grid-template-columns:repeat(2,minmax(0,1fr)); }
+  .provider-rate strong { grid-column:1/-1; }
+  .preference-tools { align-items:stretch; flex-direction:column; }
+  .preference-tools .pc-field { flex-basis:auto; }
+}

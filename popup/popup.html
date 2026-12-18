@@ -42,69 +42,43 @@
       </button>
     </div>
   </header>
-  <div class="pc-toggles">
-    <label class="pc-switch" title="Show Continue and reply suggestions. Model requests require approval in each chat.">
-      <input type="checkbox" role="switch" id="replies-toggle" disabled>
-      <span class="pc-switch__track"><span class="pc-switch__thumb"></span></span>Replies
-    </label>
-    <label class="pc-switch" title="Show the floating optimizer on supported sites. Replies work independently.">
-      <input type="checkbox" role="switch" id="widget-toggle" disabled>
-      <span class="pc-switch__track"><span class="pc-switch__thumb"></span></span>Floating button
-    </label>
-    <label class="pc-switch" title="Repair typing errors before optimizing from the floating button">
-      <input type="checkbox" role="switch" id="repair-toggle" disabled>
-      <span class="pc-switch__track"><span class="pc-switch__thumb"></span></span>Quick repair
-    </label>
-  </div>
 
-  <!-- ── First run ───────────────────────────────────────────────── -->
   <section class="pc-onboarding" id="onboarding-view" hidden aria-labelledby="onboarding-title">
-    <h1 class="pc-onboarding__title" id="onboarding-title">Better prompts, without learning prompt engineering</h1>
-    <p class="pc-onboarding__lede">
-      PromptOptimizer rewrites a rough draft into a structured, high-performance prompt.
-      Three things worth knowing:
-    </p>
-
-    <ol class="pc-onboarding__steps">
-      <li class="pc-onboarding__step">
-        <span class="pc-onboarding__num">1</span>
-        <div>
-          <span class="pc-onboarding__step-title">Pick a framework</span>
-          <span class="pc-onboarding__step-desc">Each one shapes the prompt differently. Smart Expand is a safe default.</span>
-        </div>
-      </li>
-      <li class="pc-onboarding__step">
-        <span class="pc-onboarding__num">2</span>
-        <div>
-          <span class="pc-onboarding__step-title">Pick an engine</span>
-          <span class="pc-onboarding__step-desc" id="onboarding-engine-desc">Enter your FreeLLMAPI key after setup or choose a different provider in Settings.</span>
-        </div>
-      </li>
-      <li class="pc-onboarding__step">
-        <span class="pc-onboarding__num">3</span>
-        <div>
-          <span class="pc-onboarding__step-title">Use it inside your AI chat</span>
-          <span class="pc-onboarding__step-desc">On ChatGPT, Claude, Gemini and similar sites a floating star button appears beside the chat box to enhance your draft in place. Alt+O or the right-click menu opens the full modal on any page.</span>
-        </div>
-      </li>
-    </ol>
-
-    <div class="pc-onboarding__actions">
-      <button type="button" class="pc-btn pc-btn--primary pc-btn--md" id="onboarding-start">
-        Write a prompt
-      </button>
-      <button type="button" class="pc-btn pc-btn--ghost pc-btn--sm" id="onboarding-skip">
-        Skip
-      </button>
+    <div>
+      <h1 class="pc-onboarding__title" id="onboarding-title">How would you like to start?</h1>
+      <p class="pc-onboarding__lede">You can switch engines anytime in Advanced.</p>
     </div>
+    <section class="pc-onboarding__step">
+      <span class="pc-onboarding__num" data-icon="shield"></span>
+      <div>
+        <h2 class="pc-onboarding__step-title">On this device</h2>
+        <p class="pc-onboarding__step-desc">Structure a draft with templates, trim repetition and fix common typos. No account or API key required.</p>
+        <button type="button" class="pc-btn pc-btn--primary pc-btn--md" id="onboarding-offline">Start free offline</button>
+      </div>
+    </section>
+    <section class="pc-onboarding__step">
+      <span class="pc-onboarding__num" data-icon="cloud"></span>
+      <div>
+        <h2 class="pc-onboarding__step-title">With your AI provider</h2>
+        <p class="pc-onboarding__step-desc">Use a gateway or your own key for tailored rewrites and translation. Your provider processes your text and may charge for use.</p>
+        <button type="button" class="pc-btn pc-btn--secondary pc-btn--md" id="onboarding-start">Connect AI provider</button>
+      </div>
+    </section>
+    <p class="pc-onboarding__lede">In a chat, use the star to improve your draft or press <kbd class="pc-kbd">Alt + O</kbd> for the editor. You decide when to send.</p>
   </section>
 
-  <!-- ── Optimizer ───────────────────────────────────────────────── -->
-  <nav class="pc-frameworkbar" id="framework-bar">
-    <div class="pc-segmented" id="framework-tabs" role="tablist" aria-label="Optimizer framework"></div>
-  </nav>
+  <div class="view-bar" id="view-bar" hidden>
+    <div class="view-switch" role="group" aria-label="Editor view">
+      <button type="button" id="view-simple" aria-pressed="true">Simple</button>
+      <button type="button" id="view-advanced" aria-pressed="false">Advanced</button>
+    </div>
+    <button type="button" class="pc-linkbtn" id="view-engine" title="Choose your engine in Advanced"></button>
+  </div>
 
-  <main class="pc-main" id="main-view">
+  <main class="pc-main" id="main-view" hidden>
+    <nav class="pc-frameworkbar advanced-only" id="framework-bar" aria-label="Frameworks">
+      <div class="pc-segmented" id="framework-tabs" role="tablist" aria-label="Optimizer framework"></div>
+    </nav>
 
     <div class="pc-connection" id="local-panel" hidden>
       <span role="status" id="local-state"></span>
@@ -123,7 +97,7 @@
         </div>
         <div class="pc-setup__row pc-setup__row--actions">
           <a class="pc-setup__link" id="setup-key-link" href="#" target="_blank" rel="noopener">Get a key</a>
-          <button type="button" class="pc-btn pc-btn--ghost pc-btn--sm" id="setup-dismiss-btn">Not now</button>
+          <button type="button" class="pc-btn pc-btn--ghost pc-btn--sm" id="setup-dismiss-btn">Use offline</button>
           <button type="button" class="pc-btn pc-btn--primary pc-btn--sm" id="setup-save-btn">Test and save</button>
         </div>
       </div>
@@ -133,7 +107,7 @@
 
     <div class="pc-field">
       <div class="pc-field__row">
-        <label class="pc-label" for="raw-prompt">Raw prompt</label>
+        <label class="pc-label" for="raw-prompt">Your draft</label>
         <div class="pc-field__meta">
           <span class="pc-badge pc-badge--accent pc-badge--mono" id="target-badge" hidden></span>
           <button type="button" class="pc-icon-btn pc-clear-btn" id="clear-draft-btn"
@@ -144,11 +118,14 @@
         </div>
       </div>
       <textarea id="raw-prompt" class="pc-textarea" rows="4"
-                placeholder="Paste a rough idea or draft prompt…"
+                placeholder="What would you like the AI to do?"
                 spellcheck="false"></textarea>
     </div>
 
+    <button type="button" class="pc-linkbtn project-hint" id="project-hint" hidden></button>
     <div class="pc-assist-row">
+      <button type="button" class="pc-btn pc-btn--ghost pc-btn--sm simple-only" data-run="shorten">Shorten</button>
+      <button type="button" class="pc-btn pc-btn--ghost pc-btn--sm simple-only" data-run="expand">Add detail</button>
       <label class="pc-switch pc-context-toggle" title="Adds this tab's title and address to the request, so the rewrite can be specific to it">
         <input type="checkbox" id="context-toggle">
         <span class="pc-switch__track"><span class="pc-switch__thumb"></span></span>
@@ -157,10 +134,23 @@
       <button type="button" class="pc-btn pc-btn--ghost pc-btn--sm" id="fix-grammar">Fix grammar</button>
       <button type="button" class="pc-btn pc-btn--ghost pc-btn--sm" id="ask-first-btn"
               title="Answer up to three questions before the rewrite">
-        <span data-icon="brain" data-icon-size="13"></span><span>Ask me first</span>
+        <span>Ask me first</span>
       </button>
     </div>
 
+    <details class="more-options" id="more-options">
+      <summary><span id="tools-summary">Profile, language &amp; workflows</span></summary>
+      <div class="tool-grid">
+        <label>Profile<select id="profile" class="pc-input"></select></label>
+        <label>Action<select id="task-action" class="pc-input"></select></label>
+        <label class="tool-wide" hidden>Workflow<select id="workflow" class="pc-input"></select></label>
+        <span class="tool-wide" id="workflow-steps" hidden></span>
+        <label class="tool-wide" hidden>Instructions<textarea id="instructions" class="pc-textarea" rows="2" maxlength="1000" placeholder="How should the prompt change?"></textarea></label>
+        <label class="tool-wide" hidden>Translate to<select id="language" class="pc-input"></select></label>
+        <a class="tool-wide" href="../options/options.html#sec-profiles" target="_blank" rel="noopener">Manage profiles and workflows</a>
+      </div>
+    </details>
+    <div id="estimate-slot"></div>
     <div id="secret-slot"></div>
     <div id="clarify-slot"></div>
 
@@ -181,7 +171,8 @@
       <span>to optimize</span>
     </p>
 
-    <section class="pc-field pc-output">
+    <div id="advanced-slot" class="advanced-only"></div>
+    <section class="pc-field pc-output" id="output-section" tabindex="-1" aria-label="Rewrite">
       <div class="pc-field__row">
         <span class="pc-label">Optimized prompt</span>
         <span class="pc-badge pc-badge--mono" id="quality-chip" hidden></span>
@@ -200,7 +191,7 @@
 
       <div id="result-tabs-slot"></div>
       <div class="pc-output__box">
-        <div class="pc-empty" id="result-placeholder">
+        <div class="pc-empty" id="result-placeholder" data-empty>
           <span class="pc-empty__icon" data-icon="wand" data-icon-size="16"></span>
           <span class="pc-empty__title">No output yet</span>
           <span class="pc-empty__desc">Write a prompt above, then press Optimize.</span>
@@ -209,7 +200,7 @@
           <span class="pc-spinner"></span>
           <span id="loading-label">Preparing optimization…</span>
         </div>
-        <pre class="pc-output__text" id="result-text" hidden></pre>
+        <pre class="pc-output__text" id="result-text" aria-label="Editable result" role="textbox" aria-multiline="true" hidden></pre>
       </div>
 
       <div class="pc-variants" id="variant-chips" hidden></div>
@@ -219,10 +210,38 @@
 
     <div id="save-slot"></div>
 
-    <footer class="pc-statusbar">
+  <div class="pc-toggles">
+    <label class="pc-switch" title="Show Continue and reply suggestions. Model requests require approval in each chat.">
+      <input type="checkbox" role="switch" id="replies-toggle" disabled>
+      <span class="pc-switch__track"><span class="pc-switch__thumb"></span></span>Replies
+    </label>
+    <label class="pc-switch" title="Show the floating optimizer on supported sites. Replies work independently.">
+      <input type="checkbox" role="switch" id="widget-toggle" disabled>
+      <span class="pc-switch__track"><span class="pc-switch__thumb"></span></span>Floating button
+    </label>
+    <label class="pc-switch" title="Repair typing errors before optimizing from the floating button">
+      <input type="checkbox" role="switch" id="repair-toggle" disabled>
+      <span class="pc-switch__track"><span class="pc-switch__thumb"></span></span>Quick repair
+    </label>
+  </div>
+
+    <!-- Per-site opt-in. Hidden on pages the extension cannot run on. -->
+    <div class="pc-site" id="site-row" hidden>
+      <span class="pc-site__text" id="site-text"></span>
+      <button type="button" class="pc-btn pc-btn--ghost pc-btn--sm" id="site-toggle-btn" hidden></button>
+    </div>
+    <nav class="pc-shortcuts" aria-label="Saved prompts">
+      <button class="pc-linkbtn" id="open-memory" title="Find matching projects and references">Memory</button>
+      <button class="pc-linkbtn" id="open-history">History</button>
+      <button class="pc-linkbtn" id="open-favorites" title="Show prompts saved with the Favorite label">Favorites</button>
+      <button class="pc-linkbtn" id="open-library">Library</button>
+    </nav>
+  </main>
+
+    <footer class="pc-statusbar" id="statusbar" hidden>
       <span class="pc-statusbar__state">
         <span class="pc-status-dot" id="status-dot"></span>
-        <span id="status-message">Ready</span>
+        <span id="status-message" role="status">Ready</span>
       </span>
       <span class="pc-statusbar__right">
         <button type="button" id="save-btn" class="pc-btn pc-btn--secondary pc-btn--sm">
@@ -233,21 +252,11 @@
           <span data-icon="copy" data-icon-size="13"></span>
           <span>Copy</span>
         </button>
+        <button type="button" id="insert-btn" class="pc-btn pc-btn--primary pc-btn--sm" hidden>
+          <span data-icon="insert" data-icon-size="13"></span>Insert into chat
+        </button>
       </span>
     </footer>
-
-    <!-- Per-site opt-in. Hidden on pages the extension cannot run on. -->
-    <div class="pc-site" id="site-row" hidden>
-      <span class="pc-site__text" id="site-text"></span>
-      <button type="button" class="pc-btn pc-btn--ghost pc-btn--sm" id="site-toggle-btn" hidden></button>
-    </div>
-    <nav class="pc-shortcuts" aria-label="Saved prompts">
-      <button class="pc-linkbtn" id="open-memory">Memory</button>
-      <button class="pc-linkbtn" id="open-history">History</button>
-      <button class="pc-linkbtn" id="open-favorites" title="Show prompts saved with the Favorite label">Favorites</button>
-      <button class="pc-linkbtn" id="open-library">Library</button>
-    </nav>
-  </main>
 
   <!-- ── History ─────────────────────────────────────────────────── -->
   <section class="pc-history" id="history-view" hidden>

@@ -20,6 +20,10 @@
     <button id="policy">Privacy &amp; storage</button>
     <span id="space" class="push muted"></span>
   </div>
+  <div id="suggestions">
+    <label><input type="checkbox" id="matchProjects"> Suggest projects on this device</label>
+    <small>Use drafts and captures to find projects in Memory and the toolbar. Private entries stay out of suggestions. Nothing is attached automatically.</small>
+  </div>
   <div id="notice" role="status" aria-live="polite"></div>
   <section id="inbox" hidden class="box">
     <div class="row"><h2>Review capture</h2><span class="tag">Unsaved</span><button id="dismiss" class="push">Discard</button></div>
@@ -48,10 +52,17 @@
       <p class="muted" id="intro"></p>
       <textarea id="draft" maxlength="20000" rows="5" aria-label="Draft" placeholder="Describe your goal, constraints and expected output…"></textarea>
       <div id="guidance" class="muted"></div>
+      <section id="recommendations" hidden aria-labelledby="suggestionTitle">
+        <strong id="suggestionTitle"></strong>
+        <div id="matches"></div>
+      </section>
       <div class="row"><strong>Context preview</strong><span class="push muted" id="budget"></span></div>
       <div id="preview"></div>
       <p class="muted">Only checked excerpts are included. Removing one clears the previous result.</p>
       <div class="grid"><label>Framework<select id="framework"></select></label><label>Engine<select id="engine"></select></label></div>
+      <label>Rewrite profile<select id="profile"></select></label>
+      <details id="profileInfo" hidden><summary>Profile instructions</summary><p id="instructions"></p></details>
+      <div class="muted" id="privacy" role="status"></div>
       <div class="row">
         <button id="run" class="primary">Optimize</button>
         <button id="replies" hidden>Suggest replies</button>

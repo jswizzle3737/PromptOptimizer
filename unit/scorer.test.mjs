@@ -73,15 +73,20 @@ test('an empty contract yields no score rather than a fake 100', () => {
 
 test('contractTraitIds maps framework techniques to rubric traits', () => {
   assert.deepEqual(contractTraitIds('smart-expand'), ['constraints', 'verification', 'format']);
-  assert.deepEqual(contractTraitIds('concise'), ['format'], 'brevity has no text test and is dropped');
+  assert.deepEqual(contractTraitIds('concise'), [], 'measure length separately from structural traits');
   assert.equal(contractTraitIds('not-a-framework'), null, 'custom frameworks get the full rubric');
 });
 
-test('CONTRACT: every default framework\'s offline output scores 100 against its own contract', () => {
+test('CONTRACT: offline templates honor their structural or brevity contract', () => {
   for (const raw of CORPUS) {
     for (const fw of DEFAULT_FRAMEWORKS) {
       const out = generateOfflineOptimization(raw, fw.id, DEFAULT_FRAMEWORKS);
       const s = scorePrompt(out, { traitIds: contractTraitIds(fw.id) });
+      if (fw.id === 'concise') {
+        assert.equal(s.score, null);
+        assert.equal(out, raw, 'no extra instructions when the draft is already direct');
+        continue;
+      }
       assert.equal(
         s.score, 100,
         `${fw.id} missed [${s.missed.map(t => t.label).join(', ')}] for: "${raw}"`
@@ -90,12 +95,17 @@ test('CONTRACT: every default framework\'s offline output scores 100 against its
   }
 });
 
-test('CONTRACT: every offline output beats its raw draft', () => {
+test('CONTRACT: structural templates improve coverage, Concise cannot grow the draft', () => {
   for (const raw of CORPUS) {
     const before = scorePrompt(raw).score;
     for (const fw of DEFAULT_FRAMEWORKS) {
       const out = generateOfflineOptimization(raw, fw.id, DEFAULT_FRAMEWORKS);
       const after = scorePrompt(out, { traitIds: contractTraitIds(fw.id) }).score;
+      if (fw.id === 'concise') {
+        assert.equal(after, null);
+        assert.ok(out.length <= raw.length);
+        continue;
+      }
       assert.ok(before < after, `${fw.id}: before ${before} !< after ${after}`);
     }
   }

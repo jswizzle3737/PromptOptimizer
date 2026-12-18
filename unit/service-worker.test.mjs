@@ -814,3 +814,22 @@ test('chat excerpt needs approval, escapes source markup and skips history', asy
     assert.equal(stub.promptcraft_history?.length || 0,0);
   } finally { globalThis.fetch = prior; chrome.runtime.id = id; }
 });
+
+test('3.0 worker keeps instructions and aggregate learning private and ignores incognito',async()=>{
+  stub.promptcraft_settings={schemaVersion:6,profiles:[{id:'one',name:'Local',instructions:'private detail'}],
+    learningEnabled:true,rates:{openai:{input:2,output:1}}};
+  const signal={type:'ACCEPT_REWRITE',edited:true,delta:-22,quickAction:'friendly',text:'private draft'};
+  await send(signal,{url:'chrome-extension://fixture/popup/popup.html',tab:{incognito:true}});
+  assert.equal(stub.promptcraft_settings.learnedStyle,undefined);
+  await send(signal);
+  assert.equal(stub.promptcraft_settings.learnedStyle.shorter,1);
+  assert.ok(!JSON.stringify(stub).includes('private draft'));
+  const page=await send({type:'READ_STATE',keys:['settings']},{url:'https://example.com'});
+  assert.deepEqual(page.state.settings.profiles,[{id:'one',name:'Local'}]);
+  assert.equal(page.state.settings.learnedStyle,undefined);
+  assert.equal(page.state.settings.rates,undefined);
+  assert.ok(!JSON.stringify(page).includes('private detail'));
+  const estimate=await send({type:'REQUEST_ESTIMATE',engine:'openai',draftTokens:50,workflowId:'review'});
+  assert.match(estimate.label,/3 steps.*tokens.*\$/);
+  assert.equal((await send({type:'SET_UI_MODE',uiMode:'bad'})).success,false);
+});

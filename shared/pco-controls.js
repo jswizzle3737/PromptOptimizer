@@ -1,5 +1,5 @@
 import { MODES, DEFAULT_MODE, recommendMode, getMode } from './modes.js';
-import { reviewPromptIntent, intentReviewSummary } from './scorer.js';
+import { evaluateRewrite, intentReviewSummary } from './scorer.js';
 import { INTENSITIES, DEFAULT_INTENSITY } from './intensity.js';
 import { TARGET_PROFILES } from './target-profiles.js';
 
@@ -98,71 +98,130 @@ export function diffLines(a = '', b = '') {
   return out;
 }
 
-export function createResultTabs({ container, output }) {
-  const root = document.createElement('div');
-  root.className = 'pc-result-tabs';
-  root.hidden = true;
-  const bar = document.createElement('div');
-  bar.className = 'pc-result-tabs__bar';
-  bar.setAttribute('role', 'group');
-  bar.setAttribute('aria-label', 'Result view');
-  const buttons = ['optimized', 'compare'].map(id => {
-    const button = document.createElement('button');
-    button.type = 'button';
-    button.className = 'pc-result-tabs__item';
-    button.dataset.tab = id;
-    button.textContent = id === 'optimized' ? 'Optimized' : 'Compare';
-    bar.append(button);
-    return button;
-  });
-  const pane = document.createElement('div');
-  pane.className = 'pc-result-tab';
-  pane.dataset.tab = 'compare';
-  pane.hidden = true;
-  pane.setAttribute('aria-label', 'Changes from original draft');
-  root.append(bar, pane);
-  container.append(root);
-  let current = 'optimized', latest = '', original = '', enabled = false;
-  function renderDiff() {
-    pane.replaceChildren();
-    const hunks = diffLines(original, latest);
-    const changes = hunks.filter(h => h.type !== 'equal').length;
-    const summary = document.createElement('p');
-    summary.className = 'pc-diff__summary';
-    summary.textContent = changes ? changes + ' changed blocks · removed lines are struck through' : 'No changes from your draft';
-    pane.append(summary);
-    const review = document.createElement('p');
-    review.className = 'pc-diff__summary';
-    review.textContent = intentReviewSummary(reviewPromptIntent(original, latest));
-    pane.append(review);
-    const body = document.createElement('div');
-    body.className = 'pc-diff';
-    for (const h of hunks) {
-      const line = document.createElement('div');
-      line.className = 'pc-diff__line pc-diff__line--' + ({ equal:'same', add:'add', del:'del' })[h.type];
-      line.textContent = h.text;
-      if (h.type !== 'equal') line.setAttribute('aria-label', (h.type === 'add' ? 'Added: ' : 'Removed: ') + h.text);
-      body.append(line);
+export function diffWords(before,after) {
+  const split=s=>s.match(/[\p{L}\p{N}\p{M}]+|\s+|[^\s]/gu)||[];
+  const parts=[],changes=[];
+  let offset=0;
+  function push(a,b) {
+    const changed=a!==b;
+    let prev=parts.at(-1);
+    if (!prev || prev.changed!==changed) {
+      prev={before:'',after:'',offset,changed};
+      parts.push(prev);
+      if (changed) changes.push(prev);
+    }
+    prev.before+=a;prev.after+=b;offset+=b.length;
+  }
+  const coarse=before.length+after.length>60000;
+  const a=coarse?[]:split(before), b=coarse?[]:split(after);
+  if (coarse || (a.length+1)*(b.length+1)>400000) {
+    push(before,after);return {coarse:true,parts,changes};
+  }
+  const dp=Array.from({length:a.length+1},()=>new Uint32Array(b.length+1));
+  for(let i=a.length-1;i>=0;i--) for(let j=b.length-1;j>=0;j--)
+    dp[i][j]=a[i]===b[j]?dp[i+1][j+1]+1:Math.max(dp[i+1][j],dp[i][j+1]);
+  let i=0,j=0;
+  while(i<a.length || j<b.length) {
+    if(i<a.length && a[i]===b[j]) push(a[i++],b[j++]);
+    else if(i<a.length && (j>=b.length || dp[i+1][j]>=dp[i][j+1])) push(a[i++],'');
+    else push('',b[j++]);
+  }
+  return {coarse:false,parts,changes};
+}
+
+export function restoreChange(text,{before,after,offset}) {
+  if(offset>text.length || text.slice(offset,offset+after.length)!==after) return null;
+  return text.slice(0,offset)+before+text.slice(offset+after.length);
+}
+
+export function createDraftVersions(limit=12) {
+  let list=[],typing=false;
+  return {
+    record(source,text,editing=false) {
+      if(!source || !text) return;
+      if (list[0]!==source) {list=[source];typing=false}
+      if (text!==list.at(-1)) {
+        if (typing && editing && list.length>1) list.pop();
+        const existing=list.indexOf(text,1); if(existing>0)list.splice(existing,1);
+        list.push(text);
+        if(list.length>limit+1) list.splice(1,1);
+      }
+      typing=editing;
+    },
+    list:()=>list.slice(),
+    clear(){list=[];typing=false}
+  };
+}
+
+export function createResultTabs({container,output,onRestore}) {
+  const elem=(tag,text='')=>Object.assign(document.createElement(tag),{textContent:text});
+  const root=elem('div'),bar=elem('div'),pane=elem('div'),info=elem('div');
+  const history=createDraftVersions();
+  let latest='',source='',data={},tab='optimized';
+  root.hidden=true;root.className='pc-result-tabs';
+  bar.className='pc-result-tabs__bar';
+  bar.setAttribute('role','group');bar.setAttribute('aria-label','Result view');
+  pane.className='pc-result-tab';info.className='po-review-summary';
+  const action=(label,handler)=>{
+    const b=elem('button',label);b.type='button';b.className='pc-linkbtn';b.onclick=handler;return b;
+  };
+  function restore(text){
+    if(text==null || !text.trim())return;
+    tab='optimized';onRestore?.(text);showTab(tab);
+  }
+  for(const [id,label] of [['optimized','Optimized'],['compare','Compare'],['versions','Versions']]) {
+    const b=action(label,()=>showTab(id));b.dataset.tab=id;b.className='pc-result-tabs__item';bar.append(b);
+  }
+  function showTab(id) {
+    tab=id; pane.replaceChildren();
+    for(const b of bar.children){
+      b.classList.toggle('is-active',b.dataset.tab===id);
+      b.setAttribute('aria-pressed',String(b.dataset.tab===id));
+    }
+    pane.hidden=id==='optimized';output.hidden=!pane.hidden;
+    if(pane.hidden)return;
+    if(id==='versions'){
+      const list=history.list();
+      list.forEach((text,i)=>{
+        const row=elem('details'), title=i?'Version '+i:'Original';
+        row.append(elem('summary',title+(text===latest?' · Current':'')+' — '+text.slice(0,44)),elem('pre',text));
+        if(text!==latest)row.append(action('Restore '+title.toLowerCase(),()=>restore(text)));
+        pane.prepend(row);
+      });
+      return;
+    }
+    const stats=evaluateRewrite(source,latest);
+    const target=data.target?.name || data.target || 'General';
+    pane.append(elem('p',[data.engine,target,data.modeId,data.intensity].filter(Boolean).join(' · ')),
+      elem('p','Wording checks · Vague phrases '+stats.ambiguity.before+' → '+stats.ambiguity.after+' · New assumption cues '+stats.assumptions.added),
+      elem('p',intentReviewSummary(stats.intent)));
+    const {parts,changes,coarse}=diffWords(source,latest);
+    pane.append(elem('p',!changes.length?'No changes from your draft':coarse?'Large draft · Compare full blocks':'Removed words are struck through. Choose ↶ to undo a change.'));
+    const body=elem('div');body.className='po-word-diff';
+    let n=0;
+    for (const part of parts) {
+      if(!part.changed)body.append(document.createTextNode(part.before));
+      else {
+        if(part.before)body.append(elem('del',part.before));
+        if(part.after)body.append(elem('ins',part.after));
+        const undo=action('↶',()=>restore(restoreChange(latest,part)));
+        undo.title='Restore change '+(++n);undo.setAttribute('aria-label',undo.title);
+        body.append(undo);
+      }
     }
     pane.append(body);
   }
-  function showTab(id) {
-    current = enabled && id === 'compare' ? 'compare' : 'optimized';
-    const compare = current === 'compare';
-    output.hidden = compare;
-    pane.hidden = !compare;
-    for (const button of buttons) {
-      const selected = button.dataset.tab === current;
-      button.classList.toggle('is-active', selected);
-      button.setAttribute('aria-pressed', String(selected));
-    }
-    if (compare) renderDiff();
-  }
-  for (const button of buttons) button.addEventListener('click', () => showTab(button.dataset.tab));
-  return { showTab, refresh(text, source, busy = false) {
-    latest = text || ''; original = source || '';
-    enabled = Boolean(latest && original && !busy);
-    root.hidden = !enabled;
-    showTab(enabled ? current : 'optimized');
-  } };
+  root.append(info,bar,pane);container.append(root);
+  return {showTab,clear(){history.clear();tab='optimized';pane.replaceChildren();root.hidden=true;output.hidden=false},
+    refresh(text,original,busy=false,meta={},editing=false){
+      latest=text||'';source=original||'';data=meta||{};
+      root.hidden=!latest || !source || busy;
+      if(root.hidden){showTab('optimized');return}
+      history.record(source,latest,editing);
+      const {length,intent}=evaluateRewrite(source,latest);
+      info.textContent=[latest===source?'Unchanged':length.before+' → '+length.after+' words'+(length.percent!=null?' ('+(length.percent>0?'+':'')+length.percent+'%)':''),
+        intent.conflictCount && 'Check conflicting instructions',intent.missingCount && 'Check missing details',
+        data.profileWarning,data.workflowSteps?.join(' → ')].filter(Boolean).join(' · ');
+      showTab(tab);
+    }};
 }

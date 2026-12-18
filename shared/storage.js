@@ -9,6 +9,7 @@
  */
 
 import { gatewayKey, privateHistoryText } from './secrets.js';
+import { normalizePreferences, PROMPT_LANGUAGES } from './preferences.js';
 import { hasIcon } from './icons.js';
 import { isEngine } from './engines.js';
 import { isMode, DEFAULT_MODE } from './modes.js';
@@ -22,7 +23,7 @@ export { THEMES, DEFAULT_THEME, migrateTheme, LEGACY_THEME_IDS, hasIcon };
 
 /** Bump when persisted shapes change. Read by `migrateSettings`. */
 export const SCHEMA_VERSION = 6;
-export const LOCALES = ['Auto', 'English', 'French', 'Spanish', 'German', 'Italian', 'Portuguese', 'Japanese', 'Chinese', 'Korean', 'Arabic', 'Hindi', 'Russian'];
+export const LOCALES = PROMPT_LANGUAGES;
 export const SITE_TONES = ['Default', 'Friendly', 'Professional', 'Direct', 'Casual'];
 
 export const MAX_HISTORY_MIN = 5;
@@ -142,6 +143,7 @@ export const RETIRED_OPENROUTER_KEY_HASHES = new Set([
 ]);
 
 export const DEFAULT_SETTINGS = {
+  ...normalizePreferences(),
   schemaVersion: SCHEMA_VERSION,
   preferredEngine: 'freellmapi',
   replyLocale:'Auto', emailLocale:'Auto', toneChatGPT:'Default', toneClaude:'Default', toneGemini:'Default', toneCode:'Default', toneEmail:'Default',
@@ -283,7 +285,8 @@ export async function migrateSettings(stored, retiredKeyHashes = RETIRED_OPENROU
   merged.replyExample = typeof merged.replyExample === 'string' ? merged.replyExample.trim().slice(0,600) : '';
   merged.quickRepairEnabled = merged.quickRepairEnabled !== false;
 
-  Object.assign(merged, optimizationPatch(merged));
+  // Additive settings use the existing schema. Keep the familiar layout for returning users.
+  Object.assign(merged, optimizationPatch(merged), normalizePreferences(stored));
   merged.schemaVersion = SCHEMA_VERSION;
   return merged;
 }

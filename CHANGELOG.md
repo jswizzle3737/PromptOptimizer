@@ -1,5 +1,15 @@
 # PromptOptimizer changes
 
+## 3.0.0
+
+- Start offline without an account or connect a provider. Simple offers Improve, Shorten, Add detail, Fix grammar and Ask me first. Advanced keeps editable frameworks and model controls.
+- Right-click the star for favorite actions or a workflow. Review selected text before replacing it. The editor checks the original field and draft before insertion or undo.
+- Compare words, restore one change or revisit a version. Coverage measures framework elements. The checks flag possible conflicts and omissions for review.
+- Choose a rewrite profile, a language or a sequence of up to five actions. Review a provider request before sending and see estimated costs with your own rates. Workflows ask before each provider step.
+- Enable optional learning to count accepted actions and length changes locally. Turn it off and save to clear these counts.
+- Opt into project suggestions in Memory. Review related references, possible conflicts and aging decisions before choosing what to include.
+- Existing users keep their advanced controls. No extra browser permissions are required.
+
 ## 2.0.2
 
 - Importing a Memory backup no longer fails when an entry has expired since the export. Expired entries are skipped and the import confirmation says how many.

@@ -53,3 +53,18 @@ dialog::backdrop{background:var(--bg-overlay)}
 :focus-visible{outline:2px solid var(--border-focus);outline-offset:3px}
 @media(max-width:800px){.columns{grid-template-columns:minmax(0,1fr)}.box,dialog{padding:15px}.bar label{max-width:none}.bar .push{display:none}#results{max-height:380px;overflow:auto}}
 @media(max-width:460px){.grid{grid-template-columns:1fr}.bar label{flex-basis:100%}h2{font-size:18px}.row{gap:7px}}
+
+#suggestions {display:flex;align-items:baseline;gap:4px 12px;flex-wrap:wrap;margin-top:12px}
+#suggestions small {max-width:68ch}
+#recommendations {border-radius:10px;padding:12px;background:var(--accent-soft)}
+#matches .row {gap:8px;padding-top:8px}
+#matches .row + .row {margin-top:8px;border-top:1px solid var(--accent-border)}
+#matches .row>span {flex:1;min-width:10ch}
+#matches small {display:block}
+#matches button {min-height:32px}
+#profileInfo p,#payload {white-space:pre-wrap;overflow-wrap:anywhere;font:inherit;color:var(--text-secondary)}
+#privacy {border-inline-start:3px solid var(--accent-border);padding-inline-start:10px}
+#outgoing details {margin-block:12px}
+.reminder {display:block;color:var(--warning-fg);font-size:13px;margin:6px 0}
+#approve {width:min(690px,94vw)}
+#approve #outgoing {max-height:min(440px,50dvh)}

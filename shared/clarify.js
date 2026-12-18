@@ -26,7 +26,19 @@ export function getOfflineClarifyQuestions(text) {
     const questions = details.filter(([provided]) => !provided.test(draft)).map(([, question]) => question);
     if (questions.length) return questions;
   }
-  return DEFAULT_CLARIFY_QUESTIONS;
+  if (/\b(?:nda|contract|agreement|clause)\b/i.test(draft)) {
+    const questions=[];
+    if (!/\b(?:jurisdiction|governing law)\b/i.test(draft)) questions.push('Which jurisdiction or governing law applies?');
+    if (!/\b(?:represent|on behalf|our side)\b/i.test(draft)) questions.push('Which party are we reviewing for?');
+    if (questions.length) return questions;
+  }
+  const missing = [
+    !/\b(?:for (?:the |a |my )?(?:team|board|clients?|students?|customers?|managers?|staff|beginners?|readers?)|audience|recipient)\b/i.test(draft),
+    !/\b(?:bullets?|words?|memo|table|email|json|report|pages?|slides?|format|letter)\b/i.test(draft),
+    !/\b(?:avoid|exclude|include|do not|must|without|never|only)\b/i.test(draft)
+  ];
+  const result=DEFAULT_CLARIFY_QUESTIONS.filter((_,i)=>missing[i]);
+  return result.length ? result : [/\b(?:board|memo|report)\b/i.test(draft) ? 'What decision should this support?' : 'What would make the answer most useful to you?'];
 }
 
 /** One question per line; numbering and bullets stripped; at most three. */
