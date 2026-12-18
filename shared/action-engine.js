@@ -53,7 +53,7 @@ export function planAction(text,settings,options) {
     if (id==='translate') throw Error('Translation needs an available AI provider.');
     const localized=[
       [/\b(escribe|correo|para mis|explica|informe|resume el)\b/i,'Responde con claridad. Respeta los datos y los requisitos indicados.'],
-      [/\b(rédige|écris|explique|courriel|résume|pour les)\b/i,'Réponds clairement et respecte les consignes et les faits indiqués.'],
+      [/(?<!\p{L})(rédige|écris|explique|courriel|résume|pour les)\b/iu,'Réponds clairement et respecte les consignes et les faits indiqués.'],
       [/\b(schreibe|erstelle|erkläre|für die)\b/i,'Antworte klar und beachte die vorgegebenen Anforderungen.'],
       [/\b(scrivi|spiega|riassumi)\b/i,'Rispondi con chiarezza e rispetta i vincoli indicati.'],
       [/\b(escreva|explique o|resuma)\b/i,'Responda com clareza e respeite os requisitos.'],

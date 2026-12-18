@@ -1,7 +1,8 @@
 # PromptOptimizer changes
 
-## Unreleased
+## 3.0.2
 
+- Offline rewrites recognize French drafts that start with an accented word, such as "Écris".
 - Strengthen suggested-reply checks for consequential repository changes, including mixed-language instructions and Unicode punctuation.
 - Reject unexpected response fields, hidden display controls and contradictory refusal or tool-call output; recover valid fenced partial responses.
 - Add provider compatibility, multilingual and storage-quota regressions. No new extension permissions.

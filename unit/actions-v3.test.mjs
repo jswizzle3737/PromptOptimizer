@@ -124,3 +124,9 @@ test('beforeSend preview mirrors actual masked content while credential checks r
   assert.match(preview.userMessage,/bob@example.org/);
   assert.doesNotMatch(preview.outboundUser,/bob@example.org/);
 });
+
+test('offline localized hint matches French words that start with an accent', async () => {
+  setup();
+  const r = await action('Écris une lettre à Marie', 'professional');
+  assert.match(r.optimized, /Réponds clairement/);
+});
