@@ -4,9 +4,9 @@
  * A deterministic rule-based rubric (this file, `scorePrompt`). It checks
  *    the rewrite for concrete, checkable traits — expert role, output format,
  *    step-by-step structure, constraints, verification, success criteria — and
- *    returns 0-100. Deterministic means it is unit-testable as an output
- *    contract: every default framework's offline template must score 100
- *    against its own targeted traits (see unit/scorer.test.mjs).
+ *    returns 0-100 where a structural contract exists. It cannot measure
+ *    brevity or meaning. See evaluateRewrite for direct length comparisons
+ *    and the separate, intentionally limited checks for changes in wording.
  *
  * Scoring is framework-aware: `contractTraitIds` narrows the rubric to the
  * traits a framework actually targets (from FRAMEWORK_TECHNIQUES), so Concise
@@ -67,6 +67,9 @@ const TECHNIQUE_TO_TRAIT = {
  * full rubric applies (custom frameworks).
  */
 export function contractTraitIds(frameworkId) {
+  // A shorter prompt need not mention formatting. Rewarding those extra
+  // directions encouraged boilerplate, even on already concise drafts.
+  if (frameworkId === 'concise') return [];
   const ids = FRAMEWORK_TECHNIQUES[frameworkId];
   if (!ids) return null;
   const mapped = [...new Set(ids.map(id => TECHNIQUE_TO_TRAIT[id]).filter(Boolean))];
@@ -312,4 +315,43 @@ export function intentReviewSummary(review) {
     (changes ? ' · ' + changes : '') +
     (review.limited ? ' · Partial scan (size limit)' : '') +
     ' · Lexical check only; semantic equivalence is unverified, even at full marker coverage. Review meaning and any new requirements yourself.';
+}
+
+// Segment words using the same browser facility for both sides. Counting
+// spaces alone undercounts scripts such as Chinese and Japanese.
+const segmenter = new Intl.Segmenter(undefined, { granularity: 'word' });
+export function wordCount(text) {
+  let words = 0;
+  for (const part of segmenter.segment(String(text ?? '').replace(/(\p{L})-(?=\p{L})/gu,"$1'"))) if (part.isWordLike) words++;
+  return words;
+}
+
+// These are just English wording cues. A human must decide whether a term
+// actually needs clarification or an assumption is warranted.
+const VAGUE_TERMS = /\b(?:things?|stuff|somehow|as needed|etc|and so on|soon|better|appropriate|somewhere|some time|a while|several|various|reasonable)\b/giu;
+const ASSUMPTION = /\b(?:assume|assuming|suppose|presume|presuming|let['’]s say|on the assumption that)\b[^.?!\r\n;]{0,100}/giu;
+
+function assumptionCues(text) {
+  const cues = new Set();
+  for (const match of text.matchAll(ASSUMPTION)) {
+    const prior = text.slice(Math.max(0, match.index - 24), match.index);
+    if (/\b(?:not|never|avoid|without|don['’]t)\s*$/iu.test(prior)) continue;
+    cues.add(normalizeIntent(match[0]));
+  }
+  return cues;
+}
+
+/** Measured changes and hints are intentionally separate. Only aggregate
+ * figures leave this function. No detected phrases or secrets in metadata. */
+export function evaluateRewrite(original, result) {
+  const a = String(original ?? ''), b = String(result ?? '');
+  const before = wordCount(a), after = wordCount(b);
+  const source = a.slice(0, INTENT_LIMIT), target = b.slice(0, INTENT_LIMIT);
+  const prior = assumptionCues(source);
+  return {
+    length: { before, after, delta: after - before, percent: before ? Math.round((after - before) * 100 / before) : null },
+    intent: reviewPromptIntent(a, b),
+    ambiguity: { before: source.match(VAGUE_TERMS)?.length ?? 0, after: target.match(VAGUE_TERMS)?.length ?? 0 },
+    assumptions: { added: [...assumptionCues(target)].filter(cue => !prior.has(cue)).length }
+  };
 }

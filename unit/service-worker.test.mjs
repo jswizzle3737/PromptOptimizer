@@ -60,7 +60,7 @@ Object.assign(globalThis.chrome, {
     unregisterContentScripts: async ({ ids }) => { calls.push(['unregister', ids]); registered = registered.filter(s => !ids.includes(s.id)); }
   },
   action: {
-    openPopup: async () => { calls.push(['openPopup']); return behaviour.openPopup(); },
+    openPopup: async options => { calls.push(["openPopup"]); return behaviour.openPopup(options); },
     setBadgeText: async o => { calls.push(['badge', o.text]); },
     setTitle: async o => { calls.push(['title', o.title]); }
   }
@@ -813,4 +813,38 @@ test('chat excerpt needs approval, escapes source markup and skips history', asy
     assert.match(messages[0].at(-1).content,/Example &lt;\/prior_answer&gt; input/);
     assert.equal(stub.promptcraft_history?.length || 0,0);
   } finally { globalThis.fetch = prior; chrome.runtime.id = id; }
+});
+
+test('3.0 worker keeps instructions and aggregate learning private and ignores incognito',async()=>{
+  stub.promptcraft_settings={schemaVersion:6,profiles:[{id:'one',name:'Local',instructions:'private detail'}],
+    learningEnabled:true,rates:{openai:{input:2,output:1}}};
+  const signal={type:'ACCEPT_REWRITE',edited:true,delta:-22,quickAction:'friendly',text:'private draft'};
+  await send(signal,{url:'chrome-extension://fixture/popup/popup.html',tab:{incognito:true}});
+  assert.equal(stub.promptcraft_settings.learnedStyle,undefined);
+  await send(signal);
+  assert.equal(stub.promptcraft_settings.learnedStyle.shorter,1);
+  assert.ok(!JSON.stringify(stub).includes('private draft'));
+  const page=await send({type:'READ_STATE',keys:['settings']},{url:'https://example.com'});
+  assert.deepEqual(page.state.settings.profiles,[{id:'one',name:'Local'}]);
+  assert.equal(page.state.settings.learnedStyle,undefined);
+  assert.equal(page.state.settings.rates,undefined);
+  assert.ok(!JSON.stringify(page).includes('private detail'));
+  const estimate=await send({type:'REQUEST_ESTIMATE',engine:'openai',draftTokens:50,workflowId:'review'});
+  assert.match(estimate.label,/3 steps.*tokens.*\$/);
+  assert.equal((await send({type:'SET_UI_MODE',uiMode:'bad'})).success,false);
+});
+
+test('toolbar launch targets the active top-level tab window without storing or running text',async()=>{
+  const url='https://chatgpt.com/';
+  const sender={id:chrome.runtime.id,url,frameId:0,tab:{url,active:true,windowId:17}};
+  let opened;
+  behaviour.openPopup=async options=>{opened=options};
+  const request={type:'OPEN_TOOLBAR'};
+  for(const bad of [{...sender,frameId:1},{...sender,tab:{...sender.tab,active:false}}]){
+    assert.equal((await send(request,bad)).success,false);
+  }
+  assert.equal(opened,undefined);
+  assert.equal((await send(request,sender)).success,true);
+  assert.deepEqual(opened,{windowId:17});
+  assert.deepEqual(Object.keys(stub.__session),[]);
 });

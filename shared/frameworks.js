@@ -530,6 +530,7 @@ export function analyzePromptSignals(trimmed) {
  * @param {string} [options.targetNote] - Target-model formatting note (from
  *   target-profiles.js) appended as a final section when present.
  */
+import { concise } from './action-engine.js';
 export function generateOfflineOptimization(rawPrompt, frameworkId = 'smart-expand', customFrameworks = null, options = {}) {
   const trimmed = rawPrompt.trim();
   if (!trimmed) return '';
@@ -560,7 +561,7 @@ export function generateOfflineOptimization(rawPrompt, frameworkId = 'smart-expa
       const guidance = [mode, RESPONSE_STYLE.replaceAll('\n- ', ' '), note].filter(Boolean).join(' ');
       if (fw.id === 'expert-brief') return task.trimEnd() + ' ' + guidance;
       if (['rtf', 'gc-review'].includes(fw.id)) return task + '\n- ' + guidance;
-      if (fw.id === 'concise') return task + '\n\n' + guidance;
+      if (fw.id === 'concise') return concise(task);
     }
     return task + targetSection;
   }

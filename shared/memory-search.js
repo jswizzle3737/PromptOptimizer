@@ -1,4 +1,4 @@
-import { active, fold } from './memory.js';
+import { active, allowed, fold, listProjects, snapshot } from './memory.js';
 
 // Sparse local concept vectors. Exact identifiers retain a separate BM25 score.
 // No text, vector or query leaves the extension to build an index.
@@ -130,13 +130,151 @@ export async function search(rows,project,query='',filter={},signal) {
   return out.sort((a,b)=>b.score-a.score || b.row.updated-a.row.updated || a.row.id.localeCompare(b.row.id));
 }
 
+// Match across workspaces only after the user enables this in Memory. The
+// temporary index holds bounded term sets, never full entries or a draft.
+export const MATCH_PROJECTS_KEY = 'po_memory_match';
+const hintsCache = new Map();
+const guidanceTypes = new Set(['Instruction', 'Preference', 'Requirement', 'Decision']);
+const intersection = (a,b) => {
+  let n=0;
+  for (const term of a) if (b.has(term)) n++;
+  return n;
+};
+export function matchQuery({draft='', turns=[], text=''}={}) {
+  // A capture can include a large article or an entire visible conversation.
+  const source = turns?.length ? turns.slice(-3).map(t=>t.text).join(' ') : text;
+  return [draft.slice(0,1300), source?.slice(-1200)].filter(Boolean).join(' ').trim();
+}
+
+function signature(text) {
+  const {terms,vector}=encode(text);
+  return {terms:new Set([...terms.keys()].filter(t=>t.length>1).slice(0,96)),vector};
+}
+export function projectSignal(project,rows,signal) {
+  const {id,name,revision}=project;
+  const docs=[];
+  for (const row of rows) {
+    signal?.throwIfAborted();
+    if (!allowed(project,row)) continue;
+    const sample=row.text.length>1000 ? row.text.slice(0,700)+' '+row.text.slice(-300) : row.text;
+    docs.push({...signature(row.title+' '+sample),expires:row.expires});
+  }
+  return {id,name,revision,title:signature(name),docs};
+}
+
+// Project names and strong, specific word matches outrank broad topics. No
+// private, expired, excluded or archived entry contributes to the result.
+export function rankProjects(signals,query) {
+  const q=signature(query);
+  if (!q.terms.size) return [];
+  const candidates=[];
+  for (const {id,name,title,docs} of signals) {
+    const common=intersection(title.terms,q.terms);
+    const exact=common && common===title.terms.size;
+    let score=exact ? 20+common : common*3, reason='Project name';
+    for (const doc of docs) {
+      if (!active(doc)) continue;
+      const words=intersection(doc.terms,q.terms);
+      const topics=intersection(doc.vector,q.vector);
+      const value=words*2 + topics;
+      if (value>score && (words || topics>=2)) {
+        reason=words ? 'Matching words in saved context' : 'Related topics in saved context';
+        score=value;
+      }
+    }
+    if (score) candidates.push({score,id,name,reason});
+  }
+  return candidates.sort((a,b)=>b.score-a.score || a.name.localeCompare(b.name)).slice(0,3)
+    .map(({id,name,reason})=>({id,name,reason}));
+}
+
+export function clearProjectHints() { hintsCache.clear(); }
+export async function matchingEnabled() {
+  return !chrome.extension?.inIncognitoContext &&
+    (await chrome.storage.local.get(MATCH_PROJECTS_KEY))[MATCH_PROJECTS_KEY]===true;
+}
+export async function projectHints(input,signal) {
+  signal?.throwIfAborted();
+  const query=matchQuery(input);
+  if (!query) return [];
+  if (!await matchingEnabled()) { clearProjectHints(); return []; }
+  const all=await listProjects();
+  for (const id of hintsCache.keys()) if (!all.some(p=>p.id===id)) hintsCache.delete(id);
+  for (const project of all) {
+    signal?.throwIfAborted();
+    if (hintsCache.get(project.id)?.revision===project.revision) continue;
+    const state=await snapshot(project.id);
+    if (state.project.revision!==project.revision) continue;
+    // Yield between batches so editing or disabling matching cancels a large scan.
+    const index=projectSignal(project,[]);
+    for (let i=0;i<state.rows.length;i+=128) {
+      if (i>0) await (globalThis.scheduler?.yield?.() ?? new Promise(r=>setTimeout(r,0)));
+      index.docs.push(...projectSignal(project,state.rows.slice(i,i+128),signal).docs);
+    }
+    signal?.throwIfAborted();
+    hintsCache.set(project.id,index);
+  }
+  const current=await listProjects();
+  signal?.throwIfAborted();
+  if (!await matchingEnabled()) { clearProjectHints(); return []; }
+  signal?.throwIfAborted();
+  return rankProjects(current.flatMap(p=>{
+    const entry=hintsCache.get(p.id);
+    return entry?.revision===p.revision ? [entry] : [];
+  }),query);
+}
+
+const guidanceCache=new WeakMap();
+function guidance(row) {
+  let value=guidanceCache.get(row);
+  if (value?.text===row.text && value.title===row.title) return value;
+  const text=row.text.length>2400 ? row.text.slice(0,1600)+' '+row.text.slice(-800) : row.text;
+  const terms=signature(text).terms;
+  const keywords=new Set([...terms].filter(t=>!/^\d+$/.test(t) &&
+    !['never','not','disabl','avoid','forbid','cannot','exclud','no','only','always','must','includ','should','enabl'].includes(t)));
+  value={
+    text:row.text,title:row.title,name:fold(row.title),keywords,
+    negative:/\b(?:never|not|disable|avoid|forbid|cannot|exclude|no|don['’]t|mustn['’]t)\b/i.test(text),
+    amounts:new Set(text.match(/\b\d+(?:[.,]\d+)?%?/g) || [])
+  };
+  guidanceCache.set(row,value);
+  return value;
+}
+
+export function conflictDetails(row,rows) {
+  if (!guidanceTypes.has(row.type) || row.archived || !active(row)) return [];
+  const a=guidance(row),items=[];
+  for (const r of rows) {
+    if (r.project!==row.project || r.id===row.id || r.archived || !active(r) || !guidanceTypes.has(r.type)) continue;
+    const b=guidance(r);
+    const sameTitle=a.name===b.name;
+    const overlap=intersection(a.keywords,b.keywords);
+    if (!sameTitle && (!overlap || overlap/Math.sqrt(a.keywords.size*b.keywords.size)<.55)) continue;
+    const reversed=a.negative!==b.negative;
+    const changedQuantity=a.amounts.size && b.amounts.size &&
+      (a.amounts.size!==b.amounts.size || intersection(a.amounts,b.amounts)!==a.amounts.size);
+    const reason=reversed ? 'Opposing instructions' : changedQuantity ? 'Different numbers' :
+      sameTitle && r.type===row.type ? 'Same title' : '';
+    if (reason) items.push({id:r.id,title:r.title,reason});
+    if (items.length>=3) break;
+  }
+  return items;
+}
+
 export function conflicts(row,rows) {
-  if (!['Instruction','Preference','Requirement','Decision'].includes(row.type)) return false;
-  const negative=/\b(?:never|not|disable|avoid|forbid|cannot|exclude|no)\b/i;
-  const words=encode(row.text);
-  return rows.some(r=>r.project===row.project && r.id!==row.id && !r.archived && active(r) && r.type===row.type &&
-    (fold(r.title)===fold(row.title) || (negative.test(r.text)!==negative.test(row.text) &&
-      similarity(new Set(words.terms.keys()),encode(r.text).terms)>=.55)));
+  return conflictDetails(row,rows).length>0;
+}
+const day=86400000;
+export function reviewReminders(row,now=Date.now()) {
+  const notes=[];
+  if (!active(row,now)) return ['Expired'];
+  const age=Math.floor((now-row.updated)/day);
+  if (age>=180) notes.push('Check accuracy · '+age+' days since last update');
+  if (row.expires && row.expires-now<=7*day) {
+    const days=Math.ceil((row.expires-now)/day);
+    notes.push(days===1 ? 'Expires within 24 hours' : 'Expires within '+days+' days');
+  }
+  return notes;
 }
 
 const byteLength=s=>new TextEncoder().encode(s).length;

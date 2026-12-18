@@ -290,11 +290,18 @@ export function createSendNotice({ labelForEngine } = {}) {
   const title = root.querySelector('.pc-callout__title');
   const send = root.querySelector('[data-act="send"]');
   const cancel = root.querySelector('[data-act="cancel"]');
+  const outgoing=document.createElement('details');
+  const summary=document.createElement('summary'), body=document.createElement('pre');
+  summary.textContent='Review masked request';
+  outgoing.className='po-preview';
+  outgoing.append(summary,body);
+  text.after(outgoing);
   let resolveApproval = null;
   let returnFocus = null;
 
   function settle(approved) {
     root.hidden = true;
+    body.textContent=''; outgoing.open=false;
     const resolve = resolveApproval;
     resolveApproval = null;
     if (returnFocus?.isConnected) returnFocus.focus({ preventScroll: true });
@@ -314,21 +321,23 @@ export function createSendNotice({ labelForEngine } = {}) {
   });
   return {
     element: root,
-    ask({ engine, model, origin, secrets = [], fallback, email, conversation, mayIncurCharges }) {
+    ask({ engine, model, origin, secrets = [], fallback, email, conversation, mayIncurCharges,review,estimate,scope,preview }) {
       settle(false);
       const provider = labelForEngine?.(engine) || engine;
       const destination = [provider, model, origin].filter(Boolean).join(' · ');
       title.textContent = secrets.length ? 'Credential removed before sending'
         : mayIncurCharges ? 'Approve potentially chargeable request?'
-        : conversation ? 'Share this answer excerpt?' : email ? 'Draft with this provider?' : 'Send to the fallback provider?';
+        : conversation ? 'Share this answer excerpt?' : email ? 'Draft with this provider?' : fallback ? 'Send to the fallback provider?' : 'Review this request';
       let message = fallback ? `Your selected engine failed. The next provider is ${destination}.` : `Destination is ${destination}.`;
       if (conversation) message += ' This shares your draft and the previewed answer excerpt for this rewrite. A gateway may forward it upstream.';
       if (email) message += ' ' + (typeof email === 'string' ? email : 'This sends the incoming email, your notes and style instructions, and the samples you selected.');
       // runEngineOnce masks every detectSecrets match, so the value itself never leaves the device.
       if (secrets.length) message += ` Found ${secrets.join(', ')}. It is replaced with [REDACTED] and not sent.`;
       if (mayIncurCharges) message += ' This OpenRouter model may incur charges. Continue only if you accept that possibility.';
-      text.textContent = message;
-      send.textContent = mayIncurCharges || conversation ? 'Approve and send' : secrets.length ? 'Send without it' : email ? 'Approve and draft' : 'Send to fallback';
+      text.textContent = [message,scope,estimate].filter(Boolean).join(' ');
+      body.textContent=preview||'';
+      outgoing.hidden=!preview;
+      send.textContent = mayIncurCharges || conversation ? 'Approve and send' : secrets.length ? 'Send without it' : email ? 'Approve and draft' : review && !fallback ? 'Approve and send' : 'Send to fallback';
       returnFocus = root.getRootNode().activeElement;
       root.hidden = false;
       cancel.focus({ preventScroll: true });

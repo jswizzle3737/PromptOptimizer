@@ -1451,3 +1451,14 @@ button.pc-labelchip:focus-visible {
   .pc-switch input:checked + .pc-switch__track .pc-switch__thumb { background: HighlightText; }
   .pc-switch:has(input:focus-visible) { outline-color: Highlight; }
 }
+.po-estimate,.po-review-summary,.pc-result-tab {font-size:var(--text-sm);color:var(--text-secondary);overflow-wrap:anywhere;line-height:1.5}
+.po-estimate {display:flex;flex-wrap:wrap;gap:4px 12px;justify-content:space-between;font-size:var(--text-xs)}
+.po-estimate label,.po-preview summary,.pc-result-tab summary {cursor:pointer;color:var(--accent-fg)}
+.po-estimate input {vertical-align:middle}
+.po-preview pre,.pc-result-tab pre {white-space:pre-wrap;max-height:180px;overflow:auto;overflow-wrap:anywhere}
+.pc-result-tab p,.po-review-summary,.pc-result-tab details {margin-block:6px}
+.po-word-diff {white-space:pre-wrap;color:var(--text-primary)}
+.po-word-diff ins {color:var(--success-fg);background:var(--success-soft)}
+.po-word-diff del {color:var(--danger-fg);background:var(--danger-soft)}
+.po-word-diff button {min-height:24px;min-width:24px}
+.pc-result-tabs__bar {flex-wrap:wrap}

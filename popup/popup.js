@@ -1,3 +1,6 @@
+import { QUICK_ACTIONS,PROMPT_LANGUAGES } from '../shared/preferences.js';
+import { mountEstimate } from '../shared/estimate.js';
+import { projectHints } from '../shared/memory-search.js';
 import { STATS, discoverModels, safeModel } from '../shared/local-tools.js';
 import {
   getSettings, getHistory, getSites, takePendingPrompt, PROVIDER_DEFAULTS, isFreeOpenRouterModel
@@ -33,9 +36,6 @@ document.addEventListener('DOMContentLoaded', async () => {
   };
 
   const el = {
-    onboardingView: document.getElementById('onboarding-view'),
-    onboardingStart: document.getElementById('onboarding-start'),
-    onboardingSkip: document.getElementById('onboarding-skip'),
     frameworkBar: document.getElementById('framework-bar'),
     frameworkTabs: document.getElementById('framework-tabs'),
     themeSlot: document.getElementById('theme-toggle-slot'),
@@ -107,8 +107,13 @@ document.addEventListener('DOMContentLoaded', async () => {
     lastData: null
   };
 
-  const resultTabs = createResultTabs({ container: document.getElementById('result-tabs-slot'), output: el.resultText.closest('.pc-output__box') });
-  function updateResultTabs() { resultTabs.refresh(state.latest, state.original, state.busy); }
+  const resultTabs = createResultTabs({ container: document.getElementById('result-tabs-slot'), output: el.resultText.closest('.pc-output__box'),
+    onRestore(text){pushUndoSnapshot();el.resultText.textContent=text;el.resultText.dispatchEvent(new Event('input'));updateResultTabs()} });
+  function updateResultTabs(editing=false) {
+    resultTabs.refresh(state.latest,state.original,state.busy,state.lastData,editing);
+    insert.hidden=!destination || !state.latest;
+    insert.disabled=el.saveBtn.disabled=el.copyBtn.disabled=state.busy || !state.latest.trim();
+  }
   // Scope work to the conversation without storing a browsing URL in the key.
   const sessionTab = await activeTab();
   const namespace = JSON.stringify([sessionTab?.id ?? 'standalone', sessionTab?.url || '']);
@@ -142,8 +147,9 @@ document.addEventListener('DOMContentLoaded', async () => {
     el.clearDraftBtn.hidden = !(el.rawPrompt.value || state.latest || undoStack.canUndo());
   }
 
-  let sessionSaveTimer = null;
+  let sessionSaveTimer = null, fromChat = false;
   async function saveSession() {
+    if (fromChat) return; // Keep the toolbar scratch draft separate from the live composer.
     clearTimeout(sessionSaveTimer);
     sessionSaveTimer = null;
     if (!chrome.storage?.session) return;
@@ -300,7 +306,7 @@ document.addEventListener('DOMContentLoaded', async () => {
        every other site — a per-run choice silently reverted to the default there. */
     onChange: async v => {
       const revision = ++engineRevision;
-      state.engine = v;
+      state.engine = v;refreshTools();
       refreshLocal();
       // Do not leave a pasted credential visible while the destination changes.
       el.setupKey.value = '';
@@ -337,6 +343,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     label: 'Rewrite variants',
     onChange: async v => {
       state.variantCount = parseInt(v, 10) || 1;
+      estimate.refresh();
       try {
         await writeUserData('saveSettings', { variantCount: state.variantCount });
       } catch (error) {
@@ -347,8 +354,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     }
   });
   el.variantSlot.appendChild(variantSelect.element);
-  const advancedSlot = document.createElement('div');
-  el.variantSlot.parentElement.nextElementSibling.after(advancedSlot);
+  const advancedSlot = document.getElementById('advanced-slot');
   let preferredTarget = settings.preferredTarget;
   const advanced = createAdvancedControls({
     container: advancedSlot, value: settings, draft: el.rawPrompt,
@@ -376,6 +382,94 @@ document.addEventListener('DOMContentLoaded', async () => {
     preferredTarget = next.preferredTarget;
     refreshTargetBadge();
   });
+
+  const byId=id=>document.getElementById(id);
+  const profile=byId('profile'), action=byId('task-action'), workflow=byId('workflow'), lang=byId('language');
+  const actionLabel=id=>QUICK_ACTIONS.find(a=>a.id===id)?.label || 'Optimize';
+  profile.replaceChildren(new Option('No profile',''),...settings.profiles.map(p=>new Option(p.name,p.id)));
+  profile.value=settings.activeProfile;
+  workflow.replaceChildren(...settings.workflows.map(w=>new Option(w.name,w.id)));
+  lang.replaceChildren(...PROMPT_LANGUAGES.slice(1).map(s=>new Option(s,s)));
+  if(settings.outputLanguage!=='Auto')lang.value=settings.outputLanguage;
+  action.replaceChildren(new Option('Default',''),...QUICK_ACTIONS.filter(a=>a.id!=='workflow'||settings.workflows.length).map(a=>new Option(a.label,a.id)));
+  const simple=()=>document.body.dataset.view==='simple';
+  const plan=()=>({engine:state.engine,quickAction:action.value||(simple()?'improve':undefined),
+    profileId:profile.value,workflowId:workflow.value,variantCount:simple()||action.value==='workflow'||(action.value&&state.engine==='offline')?1:state.variantCount,
+    language:lang.value,instruction:action.value==='custom'?byId('instructions').value:'',
+    context:el.contextToggle.checked});
+  const estimate=mountEstimate({container:byId('estimate-slot'),draft:el.rawPrompt,read:plan});
+  let generated='', accepted=false, destination=null;
+  function recordAcceptance(){
+    if (chrome.extension?.inIncognitoContext || sessionTab?.incognito || !generated || accepted || !state.latest) return;
+    accepted=true;
+    chrome.runtime.sendMessage({type:'ACCEPT_REWRITE',quickAction:state.lastData?.quickAction,
+      edited:state.latest!==generated,delta:Math.min(100,100*(state.latest.length/generated.length-1))}).catch(()=>{});
+  }
+  const insert=byId('insert-btn');
+  async function probe(){
+    if (sessionTab?.id==null) return;
+    try {
+      const reply=await chrome.tabs.sendMessage(sessionTab.id,{type:'PO_PROBE_INSERT'},{frameId:0});
+      destination=reply?.ok?reply:null;updateResultTabs();return reply?.draft;
+    } catch {destination=null;insert.hidden=true}
+  }
+  insert.onclick=async()=>{
+    if(!destination || !state.latest || state.busy)return;
+    if(destination.hasDraft && !confirm(destination.selection?'Replace the selected text?':'Replace the existing chat draft?')) return;
+    insert.disabled=true;
+    try{
+      const reply=await chrome.tabs.sendMessage(sessionTab.id,{type:'PO_INSERT',token:destination.token,text:state.latest},{frameId:0});
+      if(!reply?.ok)throw Error(reply?.error||'Could not insert. Copy the rewrite instead.');
+      recordAcceptance();await saveSession();window.close();
+    }catch(error){destination=null;insert.hidden=true;toast(error.message,'danger')}
+  };
+  function refreshTools(){
+    byId('view-engine').textContent=(ENGINE_LABELS[state.engine]||state.engine)+' ▾';
+    byId('tools-summary').textContent=[profile.value && profile.selectedOptions[0]?.text,action.value && actionLabel(action.value)].filter(Boolean).join(' · ')||'Profile, language & workflows';
+    byId('instructions').parentElement.hidden=action.value!=='custom';
+    lang.parentElement.hidden=action.value!=='translate';
+    workflow.parentElement.hidden=byId('workflow-steps').hidden=action.value!=='workflow';
+    byId('workflow-steps').textContent=settings.workflows.find(w=>w.id===workflow.value)?.steps.map(actionLabel).join(' → ')||'';
+    if(!state.busy)el.optimizeBtn.lastElementChild.textContent=action.value?actionLabel(action.value):simple()?'Improve my prompt':'Optimize';
+    estimate.refresh();
+  }
+  function view(mode,save=false){
+    document.body.dataset.view=mode;
+    for(const id of ['simple','advanced'])byId('view-'+id).setAttribute('aria-pressed',String(mode===id));
+    if(save){action.value='';writeUserData('saveSettings',{uiMode:mode}).catch(e=>toast(e.message,'danger'))}
+    refreshTools();el.mainView.scrollTop=0;
+  }
+  byId('view-simple').onclick=()=>view('simple',true);
+  byId('view-advanced').onclick=()=>view('advanced',true);
+  byId('view-engine').onclick=()=>{view('advanced',true);el.engineSlot.querySelector('button')?.focus()};
+  byId('more-options').onchange=refreshTools;
+  el.contextToggle.addEventListener('change',refreshTools);
+  for(const b of document.querySelectorAll('[data-run]'))b.onclick=()=>optimize(b.dataset.run);
+  view(settings.uiMode);
+  let hintTimer,hintController;
+  const hint=byId('project-hint');
+  hint.onclick=()=>byId('open-memory').click();
+  function matchDraft(){
+    hint.hidden=true;clearTimeout(hintTimer);hintController?.abort();
+    const controller=hintController=new AbortController();
+    hintTimer=setTimeout(async()=>{
+      try{
+        const [match]=await projectHints({draft:el.rawPrompt.value},controller.signal);
+        if(match && !controller.signal.aborted){
+          hint.textContent='Review project match · '+match.name;
+          hint.hidden=false;
+        }
+      } catch { /* Optional local matching. */ }
+    },400);
+  }
+  el.rawPrompt.addEventListener('input',matchDraft);
+  async function useOffline(){
+    const saved=await writeUserData('saveSettings',{onboardingComplete:true,preferredEngine:'offline',setupDismissed:false,uiMode:'simple'});
+    state.engine='offline';engineSelect.setValue('offline',{silent:true});refreshLocal();
+    view('simple');await refreshSetupCard(saved);el.rawPrompt.focus();
+  }
+  const launchDraft=probe();
+
 
   /* ----------------------------------------------------------- Frameworks */
   const frameworks = await getFrameworks();
@@ -414,6 +508,7 @@ document.addEventListener('DOMContentLoaded', async () => {
       t.setAttribute('aria-selected', String(selected));
       t.setAttribute('tabindex', selected ? '0' : '-1');
     });
+    if (action.value) {action.value='';refreshTools()}
     state.framework = id;
     if (focus) target.focus();
     scheduleSessionSave();
@@ -457,6 +552,7 @@ document.addEventListener('DOMContentLoaded', async () => {
   });
 
   function resetOutput() {
+    generated='';resultTabs.clear();hint.hidden=true;el.resultPlaceholder.dataset.empty='';
     state.latest = '';
     state.original = '';
     state.resultEngine = '';
@@ -493,7 +589,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     resetOutput();
     updateClearDraftVisibility();
     setStatus('Ready', 'neutral');
-    try { await chrome.storage.session?.remove?.(SESSION_KEY); } catch {}
+    try { if (!fromChat) await chrome.storage.session?.remove?.(SESSION_KEY); } catch {}
     el.rawPrompt.focus();
   }
   el.clearDraftBtn.addEventListener('click', clearWorkspace);
@@ -547,6 +643,7 @@ document.addEventListener('DOMContentLoaded', async () => {
         stopWaitTimer();
         el.rawPrompt.value = item.original || '';
         el.charCounter.textContent = String(el.rawPrompt.value.length);
+        generated='';resultTabs.clear();
         state.latest = item.optimized || '';
         state.original = item.original || '';
         state.resultEngine = item.engine || '';
@@ -601,6 +698,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     state.historyOpen = open;
     el.historyView.hidden = !open;
     el.mainView.hidden = open;
+    byId('statusbar').hidden=byId('view-bar').hidden=open;
     el.historyToggle.setAttribute('aria-pressed', String(open));
     el.historyToggle.classList.toggle('is-active', open);
     if (open) {
@@ -663,7 +761,9 @@ document.addEventListener('DOMContentLoaded', async () => {
       ? `${icon('close', { size: 14 })}<span>Cancel</span>`
       : `${icon('wand', { size: 14 })}<span>Optimize</span>`;
     el.optimizeBtn.title = busy ? 'Stop this request' : 'Optimize prompt (Ctrl+Enter)';
+    refreshTools();
     el.askFirstBtn.disabled = grammar.disabled = busy;
+    for (const b of document.querySelectorAll('[data-run]')) b.disabled=busy;
     editableCtrl.setEditable(Boolean(state.latest && !busy));
     resultActions.update({ ...actionState(), busy });
   }
@@ -703,14 +803,13 @@ document.addEventListener('DOMContentLoaded', async () => {
       return;
     }
     const before = typeof score?.before === 'number' ? score.before : null;
-    el.qualityChip.textContent = before != null ? `Framework coverage ${before}→${after}` : `Quality ${after}/100`;
+    el.qualityChip.textContent = before != null ? `Framework coverage ${before}→${after}` : `Framework coverage ${after}/100`;
     const bits = ['Checks which framework elements are present', 'Use Ask me first to identify missing details'];
     if (Array.isArray(score.missed) && score.missed.length) {
       bits.push(`not shown: ${score.missed.map(t => t.label).join(', ')}`);
     }
     const intent = state.original && state.latest ? reviewPromptIntent(state.original, state.latest) : null;
     if (intent) {
-      el.qualityChip.textContent += intent.limited ? ' · Intent scan partial' : intent.conflictCount ? ' · Review ' + intent.conflictCount + ' potential conflicts' : intent.missingCount ? ' · Review ' + intent.missingCount + ' potential omissions' : intent.checked ? ' · ' + intent.retained + '/' + intent.checked + ' lexical markers retained · Meaning unverified' : ' · Meaning unverified (no markers)';
       bits.push(intentReviewSummary(intent));
     }
     el.qualityChip.title = bits.join(' · ');
@@ -800,7 +899,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     onSnapshot: () => pushUndoSnapshot(),
     onEdit: editedText => {
       state.latest = editedText;
-      updateResultTabs();
+      updateResultTabs(true);
       if (state.lastData) state.lastData = { ...state.lastData, optimized: editedText };
       const rule = scorePrompt(editedText, {
         traitIds: contractTraitIds(state.resultFramework || state.framework)
@@ -830,12 +929,13 @@ document.addEventListener('DOMContentLoaded', async () => {
       const active = variant.text === activeText;
       btn.className = 'pc-badge pc-badge--mono pc-variant-chip' + (active ? ' pc-badge--accent' : '');
       btn.textContent = `${String.fromCharCode(65 + index)} · ${variant.label || `Variant ${index + 1}`} ${variant.score ?? '·'}`;
-      btn.title = `Use this variant (quality ${variant.score ?? 'n/a'}/100)`;
+      btn.title = `Use this variant (framework coverage ${variant.score ?? 'n/a'}/100)`;
       btn.setAttribute('aria-pressed', String(active));
       btn.addEventListener('click', () => {
         if (variant.text === state.latest) return;
         pushUndoSnapshot();
         state.latest = variant.text;
+        generated=state.latest;accepted=false;
         if (state.lastData) state.lastData = { ...state.lastData, optimized: state.latest };
         el.resultText.textContent = variant.text;
         updateResultTabs();
@@ -920,6 +1020,8 @@ document.addEventListener('DOMContentLoaded', async () => {
     stopWaitTimer();
     state.lastData = data;
     state.latest = data.optimized;
+    generated=state.latest;accepted=false;
+    requestAnimationFrame(()=>byId('output-section').scrollIntoView({block:'start'}));
     state.original = original;
     state.resultEngine = data.engine || '';
     state.resultFramework = data.framework || state.framework;
@@ -995,8 +1097,9 @@ document.addEventListener('DOMContentLoaded', async () => {
     saveSheet.close();
     clarifySheet.close();
     secretNotice.hide();
-    const waitLabel = isOptimize && state.variantCount > 1
-      ? `Generating ${state.variantCount} variants…`
+    const requestedVariants=payload.variantCount||1;
+    const waitLabel = isOptimize && requestedVariants > 1
+      ? `Generating ${requestedVariants} variants…`
       : (isOptimize ? 'Optimizing…' : 'Refining…');
     setStatus(waitLabel, 'neutral');
     el.degradedNotice.hidden = true;
@@ -1025,14 +1128,14 @@ document.addEventListener('DOMContentLoaded', async () => {
     };
     if (base) paint(base);
 
-    currentRun = startRun({ ...payload, engine: state.engine, frameworkId: state.framework }, {
+    currentRun = startRun({review:estimate.review, ...payload, engine: state.engine, frameworkId: state.framework }, {
       onApproval: reviewSend,
       onStart: (engine, model) => {
         streamed = base;
         const label = ENGINE_LABELS[engine] || engine;
         const withModel = model ? `${label} (${model})` : label;
-        const engineWait = isOptimize && state.variantCount > 1
-          ? `${withModel} (${state.variantCount} variants)…`
+        const engineWait = isOptimize && requestedVariants > 1
+          ? `${withModel} (${requestedVariants} variants)…`
           : `${withModel}…`;
         if (base) {
           setStatus(engineWait, 'neutral');
@@ -1048,6 +1151,7 @@ document.addEventListener('DOMContentLoaded', async () => {
       },
       onStatus: info => {
         if (!state.busy) return;
+        if (info?.kind==='workflow') {setStatus('Step '+info.index+' of '+info.total+' · '+actionLabel(info.action),'neutral');return}
         const waitSec = info?.delayMs ? `${Math.max(1, Math.round(info.delayMs / 1000))}s` : '';
         const why = info?.status === 429 ? 'Rate limited (429)' : (info?.reason || 'Retrying');
         const msg = `${why}${waitSec ? `, retrying in ${waitSec}…` : ', retrying…'}`;
@@ -1077,9 +1181,10 @@ document.addEventListener('DOMContentLoaded', async () => {
     } catch (err) {
       if (revision !== draftRevision) return;
       stopWaitTimer();
-      if (isOptimize) {
+      if (isOptimize && !preRunSnapshot) {
         el.resultText.hidden = true;
         el.resultPlaceholder.hidden = false;
+        delete el.resultPlaceholder.dataset.empty;
         el.resultPlaceholder.innerHTML = `
           <span class="pc-empty__icon">${icon('alert', { size: 16 })}</span>
           <span class="pc-empty__title">Optimization failed</span>
@@ -1109,7 +1214,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     return [`Page title: ${tab.title || ''}`, `URL: ${url.origin}${url.pathname}`].join('\n');
   }
 
-  async function optimize() {
+  async function optimize(task) {
     const text = el.rawPrompt.value.trim();
     if (!text) {
       toast('Enter a prompt first', 'danger');
@@ -1123,38 +1228,13 @@ document.addEventListener('DOMContentLoaded', async () => {
     const context = await pageContext();
     if (revision !== draftRevision) return;
     await runRequest({
-      action: 'optimize',
-      text,
-      host,
-      variantCount: state.variantCount,
+      ...plan(), ...(task?{quickAction:task,variantCount:1}:{}),
+      action: 'optimize',text,host,
       context
     });
   }
 
-  grammar.onclick = async () => {
-    const text = el.rawPrompt.value.trim();
-    if (state.busy) return;
-    if (!text) { el.rawPrompt.focus(); toast('Enter a prompt first'); return; }
-    const revision = draftRevision;
-    setBusy(true);
-    setStatus('Checking grammar…','neutral');
-    try {
-      currentRun = startRun({action:'repair',text,engine:state.engine},{onApproval:reviewSend});
-      const result = await currentRun.promise;
-      if (revision !== draftRevision) return;
-      if (!result) {setStatus('Cancelled','neutral');return;}
-      if (!result.changed) {
-        setStatus('Draft unchanged','neutral');
-        toast(result.error || ({offline:'Select an AI engine',too_long:'Use up to 2,000 characters',
-          structured_tokens:'Structured references preserved',drift_rejected:'Correction changed too much'}[result.skipped] || 'No correction needed'));
-        return;
-      }
-      pushUndoSnapshot(currentSnapshot() || {text, original:text, framework:state.framework});
-      applyResult({...result,optimized:result.repaired},text);
-      setStatus('Grammar checked','success');
-    } catch(error) {setStatus('Check failed','danger');toast(error.message,'danger');}
-    finally {secretNotice.hide();currentRun=null;setBusy(false);}
-  };
+  grammar.onclick = () => optimize('grammar');
 
   el.optimizeBtn.addEventListener('click', () => {
     if (state.busy) { currentRun?.cancel(); return; }
@@ -1198,7 +1278,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     setStatus('Thinking of questions…', 'neutral');
     try {
       const revision = draftRevision;
-      currentRun = startRun({ action: 'clarify', text, engine: state.engine }, { onApproval: reviewSend });
+      currentRun = startRun({review:estimate.review, action: 'clarify', text, engine: state.engine }, { onApproval: reviewSend });
       const res = await currentRun.promise;
       if (revision !== draftRevision) return;
       if (!res) { setStatus('Cancelled', 'neutral'); return; }
@@ -1216,6 +1296,7 @@ document.addEventListener('DOMContentLoaded', async () => {
 
   /* Page context: opt-in, remembered. */
   el.contextToggle.checked = Boolean(settings.includePageContext);
+  estimate.refresh();
   el.contextToggle.addEventListener('change', () =>
     writeUserData('saveSettings', { includePageContext: el.contextToggle.checked }).catch(async error => {
       el.contextToggle.checked = (await getSettings()).includePageContext;
@@ -1250,6 +1331,7 @@ document.addEventListener('DOMContentLoaded', async () => {
       setLibraryOpen(false);
       pushUndoSnapshot();
       stopWaitTimer();
+      generated='';resultTabs.clear();
       state.lastData = null;
       state.latest = text;
       state.original = entry.original || '';
@@ -1310,6 +1392,7 @@ document.addEventListener('DOMContentLoaded', async () => {
   el.setupProviderSlot.appendChild(setupProvider.element);
 
   async function refreshSetupCard(saved) {
+    if (!engineRevision) return;
     const revision = engineRevision;
     const s = saved || await getSettings();
     if (revision !== engineRevision) return;
@@ -1352,7 +1435,7 @@ document.addEventListener('DOMContentLoaded', async () => {
       await verifyProvider(provider, { apiKey: key, model });
       if (provider !== setupProvider.getValue() || key !== el.setupKey.value.trim()) return;
       await writeUserData('saveSettings', { [`${provider}ApiKey`]: key, preferredEngine: provider });
-      state.engine = provider;
+      state.engine = provider;refreshTools();
       refreshLocal();
       engineSelect.setValue(provider, { silent: true });
       el.setupKey.value = '';
@@ -1366,13 +1449,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     }
   });
 
-  el.setupDismissBtn.addEventListener('click', async () => {
-    el.setupKey.value = '';
-    el.setupCard.hidden = true;
-    try { await writeUserData('saveSettings', { setupDismissed: true }); }
-    catch (error) { await refreshSetupCard(); toast(error.message, 'danger'); }
-  });
-
+  el.setupDismissBtn.onclick=()=>useOffline().catch(e=>toast(e.message,'danger'));
 
   /* ---------------------------------------------------------------- Copy */
   el.copyBtn.addEventListener('click', async () => {
@@ -1380,7 +1457,7 @@ document.addEventListener('DOMContentLoaded', async () => {
       toast('Nothing to copy yet', 'danger');
       return;
     }
-    await navigator.clipboard.writeText(state.latest);
+    try { await navigator.clipboard.writeText(state.latest);recordAcceptance() } catch {toast('Clipboard blocked. Select and copy the result manually.','danger');return}
     el.copyBtn.innerHTML = `${icon('check', { size: 13 })}<span>Copied</span>`;
     toast('Copied to clipboard', 'success');
     setTimeout(() => {
@@ -1403,7 +1480,7 @@ document.addEventListener('DOMContentLoaded', async () => {
         framework: state.resultFramework,
         engine: state.resultEngine
       });
-      toast('Saved to library', 'success');
+      recordAcceptance();toast('Saved to library', 'success');
     }
   });
   el.saveSlot.appendChild(saveSheet.element);
@@ -1497,23 +1574,6 @@ document.addEventListener('DOMContentLoaded', async () => {
   initSiteRow();
   refreshTargetBadge();
 
-  /* ------------------------------------------------------------ First run */
-  function setOnboardingVisible(visible) {
-    el.onboardingView.hidden = !visible;
-    el.frameworkBar.hidden = visible;
-    el.mainView.hidden = visible;
-  }
-
-  async function finishOnboarding() {
-    setOnboardingVisible(false);
-    await writeUserData('saveSettings', { onboardingComplete: true });
-    await refreshSetupCard();
-    el.rawPrompt.focus();
-  }
-
-  el.onboardingStart.addEventListener('click', finishOnboarding);
-  el.onboardingSkip.addEventListener('click', finishOnboarding);
-
   setStatus('Ready', 'neutral');
 
   async function restoreSession() {
@@ -1555,19 +1615,20 @@ document.addEventListener('DOMContentLoaded', async () => {
     chrome.action.setTitle({ title: 'PromptOptimizer' });
   }
 
-  if (pending?.text) {
-    setOnboardingVisible(false);
-    el.rawPrompt.value = pending.text;
-    el.charCounter.textContent = String(pending.text.length);
+  const incoming=await launchDraft;
+  fromChat=incoming!==undefined;
+  byId('statusbar').hidden=byId('view-bar').hidden=el.mainView.hidden=false;
+  if (incoming!==undefined || pending?.text) {
+    el.rawPrompt.value = incoming ?? pending.text;
+    el.charCounter.textContent = String(el.rawPrompt.value.length);
     updateClearDraftVisibility();
     scheduleSessionSave();
     el.rawPrompt.focus();
-    if (pending.autoRun) el.optimizeBtn.click();
-  } else if (!settings.onboardingComplete) {
-    setOnboardingVisible(true);
+    if (!fromChat && pending?.autoRun) el.optimizeBtn.click();
   } else {
-    await restoreSession();
+    await restoreSession();matchDraft();
     el.rawPrompt.focus();
   }
-  if (settings.onboardingComplete || pending?.text) refreshSetupCard();
+  updateResultTabs();
+  estimate.refresh();
 });

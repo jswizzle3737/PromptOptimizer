@@ -799,37 +799,19 @@ async function runTests() {
       throw new Error('Design tokens did not load — shared/theme.css is missing from the popup.');
     }
 
-    // First-run onboarding: a fresh profile must land on the guide, not the tool.
-    const onboardingCheck = await popupClient.send('Runtime.evaluate', {
-      expression: `(() => {
-        const guide = document.getElementById('onboarding-view');
-        const main = document.getElementById('main-view');
-        return {
-          guideVisible: Boolean(guide) && !guide.hidden,
-          mainHidden: Boolean(main) && main.hidden
-        };
-      })()`,
-      returnByValue: true
+    // A new profile opens directly on the editor.
+    const direct = await popupClient.send('Runtime.evaluate', {
+      expression: '!!document.querySelector("#main-view:not([hidden])") && !document.querySelector("#onboarding-view, #setup-card:not([hidden])")'
     });
-    console.log('✓ First-run onboarding shown:', onboardingCheck.result.value);
-    if (!onboardingCheck.result.value.guideVisible) {
-      throw new Error('First-run onboarding was not shown on a fresh profile.');
-    }
-    if (!onboardingCheck.result.value.mainHidden) {
-      throw new Error('Onboarding is visible but the main view was not hidden.');
-    }
-
-    // Dismiss it so the rest of the suite exercises the working surface.
-    await popupClient.send('Runtime.evaluate', {
-      expression: 'document.getElementById("onboarding-start")?.click()'
-    });
+    if (!direct.result.value) throw Error('Editor did not open directly');
+    await popupClient.send('Runtime.evaluate', {expression:'document.getElementById("view-advanced").click()'});
     await sleep(300);
     const dismissedCheck = await popupClient.send('Runtime.evaluate', {
       expression: 'document.getElementById("main-view")?.hidden === false'
     });
-    console.log('✓ Onboarding dismissed, main view visible:', dismissedCheck.result.value);
+    console.log('✓ Advanced editor visible:', dismissedCheck.result.value);
     if (dismissedCheck.result.value !== true) {
-      throw new Error('Onboarding did not dismiss to the main view.');
+      throw new Error('Advanced editor hidden.');
     }
 
     // Verify Default Selected Engine is FreeLLMAPI (custom listbox)
@@ -1179,6 +1161,13 @@ async function runTests() {
         const out = {};
 
         // 1. No FreeLLMAPI in this browser and no key: the setup card says so.
+        const engines=$('engine-slot');
+        for(const id of ['offline','freellmapi']){
+          engines.querySelector('.pc-select__trigger').click();
+          await wait(180);
+          engines.querySelector('.pc-select__option[data-value="'+id+'"]').click();
+          await wait(200);
+        }
         out.setupVisible = !(await until(() => !$('setup-card').hidden) === null);
         out.setupText = $('setup-text').textContent.slice(0, 60);
         const picker = $('setup-provider-slot');
@@ -2732,7 +2721,7 @@ async function runTests() {
         const prev = ta.value;
         ta.value = '   ';
         const shadow = document.getElementById('promptcraft-root-host').shadowRoot;
-        shadow.querySelector('#pc-star-btn').click();
+        shadow.querySelector('#pc-star-btn').dispatchEvent(new MouseEvent('click',{shiftKey:true}));
         await new Promise(r => setTimeout(r, 150));
         const modalOpen = shadow.querySelector('.pc-backdrop').classList.contains('is-open');
         const toastText = shadow.querySelector('#pc-toast').textContent.trim();
@@ -2744,7 +2733,7 @@ async function runTests() {
       if (emptyStarRes.result.value.modalOpen || !/Type a prompt/i.test(emptyStarRes.result.value.toastText)) {
         throw new Error(`Empty-draft star click behaved unexpectedly: ${JSON.stringify(emptyStarRes.result.value)}`);
       }
-      console.log('✓ Clicking star button with empty draft prompts cleanly without opening modal');
+      console.log('✓ Shift-clicking star button with empty draft prompts cleanly without opening modal');
 
       // Open the modal via OPEN_OPTIMIZER_MODAL command (Alt+O / Context menu path)
       console.log('→ Opening optimizer modal via OPEN_OPTIMIZER_MODAL command...');
@@ -3223,7 +3212,7 @@ async function runTests() {
 
         const shadow = document.getElementById('promptcraft-root-host').shadowRoot;
         const star = shadow.querySelector('#pc-star-btn');
-        star.click();
+        star.dispatchEvent(new MouseEvent('click',{shiftKey:true}));
 
         const replaced = await until(() => ta.value !== originalDraft && ta.value.includes(originalDraft));
         const modalWasOpened = shadow.querySelector('.pc-backdrop').classList.contains('is-open');
@@ -3252,6 +3241,43 @@ async function runTests() {
       }
       console.log(`✓ Star button auto-enhanced draft in-place via preconfigured RTF+offline without opening modal, then Undo restored original`);
 
+      // Verify the same selection and undo path that a user invokes from the star.
+      const partialEdit = await evalInIsolated(`(async () => {
+        const wait = ms => new Promise(r => setTimeout(r, ms));
+        const until = async fn => {
+          for (let i=0; i<80; i++) { if(fn()) return true; await wait(50); }
+          return false;
+        };
+        const ta = document.getElementById('prompt-textarea');
+        const shadow = document.getElementById('promptcraft-root-host').shadowRoot;
+        const find = selector => shadow.querySelector(selector);
+        const selected='Please write a report';
+        ta.value='Before '+selected+' after';
+        ta.focus();
+        ta.setSelectionRange(7,7+selected.length);
+        await wait(150);
+        find('#pc-star-btn').dispatchEvent(new MouseEvent('contextmenu',{bubbles:true,cancelable:true}));
+        if (!await until(()=>!find('#pc-quick-menu').hidden)) return 'menu did not open';
+        const shorten=[...shadow.querySelectorAll('#pc-quick-menu button')].find(b=>b.textContent==='Shorten');
+        if (!shorten) return 'no Shorten action';
+        shorten.click();
+        if (!await until(()=>find('#pc-result-text').textContent==='Write a report' && !find('#pc-insert-btn').disabled)) return 'rewrite unavailable';
+        if (find('#pc-raw-input').value!==selected) return 'incorrect selection';
+        find('#pc-review [data-tab=compare]').click();
+        if (!find('#pc-review del')) return 'no removal in comparison';
+        find('#pc-insert-btn').click();
+        if (!await until(()=>ta.value==='Before Write a report after')) return 'selection lost';
+        await wait(550);
+        ta.value+='!';
+        ta.dispatchEvent(new Event('input',{bubbles:true}));
+        find('.pc-toast__action')?.click();
+        return ta.value;
+      })()`, true);
+      if (partialEdit.result.value !== 'Before Write a report after!') {
+        throw new Error('Selection or guarded undo failed: '+JSON.stringify(partialEdit.result));
+      }
+      console.log('✓ Menu, word comparison, replacement and guarded undo preserve surrounding edits');
+
       // Test composer-shell anchoring (clears internal Send button, skips hidden backing textarea, enhances contenteditable)
       console.log('→ Testing content script composer-shell anchoring and contenteditable quick enhance on /composer...');
       isolatedContextId = null;
@@ -3272,7 +3298,7 @@ async function runTests() {
         const sendRect = document.getElementById('send-btn').getBoundingClientRect();
         const shellRect = document.getElementById('composer-shell').getBoundingClientRect();
 
-        star.click();
+        star.dispatchEvent(new MouseEvent('click',{shiftKey:true}));
         const updated = await until(() => /### Role/i.test(ce.innerText || ce.textContent) && (ce.innerText || ce.textContent).includes('draft a launch announcement'));
         const afterText = ce.innerText || ce.textContent;
         shadow.querySelector('.pc-toast__action')?.click();
@@ -3311,7 +3337,7 @@ async function runTests() {
         ce.textContent = 'submit reset check';
         ce.focus();
         await wait(150);
-        star.click();
+        star.dispatchEvent(new MouseEvent('click',{shiftKey:true}));
         const becameEnhanced = await until(() => star.dataset.state === 'enhanced');
         ce.textContent = '';
         sendBtn.click();
@@ -3376,7 +3402,7 @@ async function runTests() {
         ql.focus();
         await wait(150);
 
-        star.click();
+        star.dispatchEvent(new MouseEvent('click',{shiftKey:true}));
         const enhancedOk = await until(() => star.dataset.state === 'enhanced' && ql.textContent.includes('Explain event loop'));
         await wait(100);
         const enhancedPs = Array.from(ql.querySelectorAll('p')).map(p => p.textContent);
@@ -3384,7 +3410,7 @@ async function runTests() {
         const sendEnabledWhenEnhanced = !sendBtn.disabled;
 
         // Revert via in-button click and check exact multi-line restoration
-        star.click();
+        star.dispatchEvent(new MouseEvent('click',{shiftKey:true}));
         const revertedOk = await until(() => star.dataset.state === 'idle');
         await wait(120);
         const revertedParagraphs = Array.from(ql.querySelectorAll('p')).map(p => (p.textContent || '').replace(/\\u00a0/g, ' '));
@@ -3398,7 +3424,7 @@ async function runTests() {
         const afterShiftTop = star.getBoundingClientRect().top;
 
         // Submit auto-reset: enhance then click Send clearing back to <p><br></p>
-        star.click();
+        star.dispatchEvent(new MouseEvent('click',{shiftKey:true}));
         await until(() => star.dataset.state === 'enhanced');
         sendBtn.click();
         const resetAfterSubmit = await until(() => star.dataset.state === 'idle' && ql.classList.contains('ql-blank'), 2500);
@@ -3502,7 +3528,7 @@ async function runTests() {
         // 1. Two-stage Repair -> Enhance + In-Button Revert (enhanced -> idle)
         const typoDraft = 'wrte a tst for lgoin';
         ta.value = typoDraft;
-        star.click();
+        star.dispatchEvent(new MouseEvent('click',{shiftKey:true}));
         const enhancedDone = await until(() => star.dataset.state === 'enhanced' && ta.value === 'ENHANCED_MOCK: write a test for login');
         const enhancedState = {
           state: star.dataset.state,
@@ -3511,7 +3537,7 @@ async function runTests() {
           toastUndo: Boolean(shadow.querySelector('.pc-toast__action')),
           value: ta.value
         };
-        star.click(); // In-button ↩ revert
+        star.dispatchEvent(new MouseEvent('click',{shiftKey:true})); // In-button ↩ revert
         const revertedIdle = await until(() => star.dataset.state === 'idle');
         const afterButtonRevert = {
           revertedIdle: Boolean(revertedIdle),
@@ -3532,14 +3558,14 @@ async function runTests() {
           toastText: toastEl.textContent.trim(),
           value: ta.value
         };
-        star.click(); // In-button ↩ revert
+        star.dispatchEvent(new MouseEvent('click',{shiftKey:true})); // In-button ↩ revert
         await until(() => star.dataset.state === 'idle');
         const repairOnlyReverted = ta.value;
 
         // 3. Fast Step 1 + Slow Step 2 -> Mid-flight Cancel keeps Step 1 repair in repaired (↩) state -> Revert
         const slowStep2Orig = '__SLOW_STEP2__ helo wrld';
         ta.value = slowStep2Orig;
-        star.click();
+        star.dispatchEvent(new MouseEvent('click',{shiftKey:true}));
         const reachedStep2Busy = await until(() =>
           star.dataset.state === 'enhancing' &&
           star.classList.contains('is-busy') &&
@@ -3547,12 +3573,12 @@ async function runTests() {
           ta.value === '__SLOW_STEP2__ hello world'
         );
         const valueAtStep2Busy = ta.value;
-        star.click(); // Cancel Step 2 in flight
+        star.dispatchEvent(new MouseEvent('click',{shiftKey:true})); // Cancel Step 2 in flight
         const cancelledKeptRepair = await until(() => star.dataset.state === 'repaired' && !star.classList.contains('is-busy'));
         const midCancelToast = toastEl.textContent.trim();
         await wait(150);
         const valueAfterStep2Cancel = ta.value;
-        star.click(); // Revert Step 1 back to original
+        star.dispatchEvent(new MouseEvent('click',{shiftKey:true})); // Revert Step 1 back to original
         await until(() => star.dataset.state === 'idle');
         await wait(200);
         const valueAfterStep1Revert = ta.value;
@@ -3560,9 +3586,9 @@ async function runTests() {
         // 4. Slow Step 1 Cancel -> resets directly to idle without overwrite
         const slowStep1Orig = '__SLOW_STEP1__ draft';
         ta.value = slowStep1Orig;
-        star.click();
+        star.dispatchEvent(new MouseEvent('click',{shiftKey:true}));
         const reachedStep1Busy = await until(() => star.dataset.state === 'repairing' && star.classList.contains('is-busy'));
-        star.click();
+        star.dispatchEvent(new MouseEvent('click',{shiftKey:true}));
         const step1CancelIdle = await until(() => star.dataset.state === 'idle' && !star.classList.contains('is-busy'));
         const step1CancelVal = ta.value;
 
@@ -3572,7 +3598,7 @@ async function runTests() {
         });
         await wait(120);
         ta.value = '__SLOW_EDIT__ base prompt';
-        star.click();
+        star.dispatchEvent(new MouseEvent('click',{shiftKey:true}));
         await until(() => star.dataset.state === 'enhancing' && star.classList.contains('is-busy'));
         await wait(50);
         ta.value = '__SLOW_EDIT__ base prompt + user typed';
@@ -3586,7 +3612,7 @@ async function runTests() {
         });
         await wait(120);
         ta.value = 'a'.repeat(8001);
-        star.click();
+        star.dispatchEvent(new MouseEvent('click',{shiftKey:true}));
         await wait(120);
         const overLimitState = {
           state: star.dataset.state,
@@ -3595,7 +3621,7 @@ async function runTests() {
         };
 
         ta.value = 'reset on clear draft';
-        star.click();
+        star.dispatchEvent(new MouseEvent('click',{shiftKey:true}));
         const readyToClear = await until(() => star.dataset.state === 'enhanced');
         ta.value = '';
         ta.dispatchEvent(new Event('input', { bubbles: true }));
@@ -3977,7 +4003,7 @@ async function runTests() {
           const star = shadow.querySelector('#pc-star-btn');
           field.value = ${JSON.stringify(draft)};
           field.focus();
-          star.click();
+          star.dispatchEvent(new MouseEvent('click',{shiftKey:true}));
           if (!${waitForApproval}) return true;
           const notice = await until(() => shadow.querySelector('.pc-quick-send-notice:not([hidden])'));
           if (!notice) return null;

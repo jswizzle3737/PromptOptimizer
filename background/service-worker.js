@@ -6,6 +6,8 @@
  * lives in chrome.storage.
  */
 
+import { estimateRequest } from '../shared/estimate.js';
+import { learnPatch, normalizePreferences } from '../shared/preferences.js';
 import { launch, consume, capturePage, workspace, checkReferences, autoSave } from './memory.js';
 import { observeMemory, purgeExpired } from '../shared/memory.js';
 import {
@@ -51,8 +53,10 @@ const suggestedReplies = createSuggestedRepliesWorker({ requireStorageIsolation,
 const PUBLIC_SETTINGS = ['theme', 'preferredEngine', 'preferredFramework', 'variantCount',
   'replyLocale', 'autoFramework', 'includePageContext', 'repliesChatGPT', 'repliesGemini', 'repliesClaude', 'suggestedRepliesEnabled', 'enableFloatingWidget', 'quickRepairEnabled', 'modeId', 'preferredTarget', 'optimizationIntensity'];
 function publicSettings(value) {
-  return Object.fromEntries(PUBLIC_SETTINGS.filter(key => value && Object.hasOwn(value, key) &&
+  const scalar = Object.fromEntries(PUBLIC_SETTINGS.filter(key => value && Object.hasOwn(value, key) &&
     ['boolean', 'number', 'string'].includes(typeof value[key])).map(key => [key, value[key]]));
+  const {uiMode,favoriteActions,profiles,activeProfile,workflows,outputLanguage,learningEnabled}=normalizePreferences(value);
+  return {...scalar,uiMode,favoriteActions,profiles:profiles.map(({id,name})=>({id,name})),activeProfile,workflows,outputLanguage,learningEnabled};
 }
 function isOwnPage(sender, pathname) {
   try {
@@ -341,7 +345,7 @@ async function runFromSender(payload, sender, controller, io = {}) {
       try {
         const references=await verify();
         const result=await runRequest({action:'optimize',text:payload.text,engine:payload.engine,
-          frameworkId:payload.frameworkId,variantCount:1},sender,{
+          frameworkId:payload.frameworkId,profileId:payload.profileId,variantCount:1},sender,{
           ...io,onToken:undefined,signal:controller.signal,privateRun:true,references,verify
         });
         await verify();
@@ -389,11 +393,20 @@ async function runRequest(payload = {}, sender, io = {}) {
   })();
   const common = {
     frameworkId, engine, host: senderHost || host, ...io,
-    async beforeSend({ engine: destination, model, origin, fallback, systemPrompt, userMessage }) {
+    quickAction:payload.quickAction, workflowId:payload.workflowId, language:payload.language, profileId:payload.profileId, instruction,
+    async beforeSend({ engine: destination, model, origin, fallback, systemPrompt, userMessage, outboundSystem, outboundUser, workflowStep }) {
       const secrets = [...new Set([...detectSecrets(systemPrompt), ...detectSecrets(userMessage)])];
       const mayIncurCharges = destination === 'openrouter' && !isFreeOpenRouterModel(model);
-      if (!io.privateRun && !conversation && !email && !fallback && !secrets.length && !mayIncurCharges) return;
-      const approved = await io.requestApproval?.({ ...(io.privateRun && {privateRun:true}), engine: destination, model, origin, fallback, secrets, ...(conversation && { conversation:true }), ...(email && { email: emailScope }), ...(mayIncurCharges && { mayIncurCharges }) });
+      const review=payload.review===true || !!workflowStep;
+      if (!review && !io.privateRun && !conversation && !email && !fallback && !secrets.length && !mayIncurCharges) return;
+      const settings=await getSettings();
+      const estimate=estimateRequest({engine:destination,systemPrompt:outboundSystem,userMessage:outboundUser,rates:settings.rates}).label;
+      // Private system instructions stay out of the host page DOM.
+      const preview=isOwnPage(sender) && typeof outboundUser==='string' ?
+        'System instructions\n'+outboundSystem+'\n\nUser message\n'+outboundUser : '';
+      const scope=[review && 'Draft and rewrite instructions',context && 'page context',conversation && 'chat excerpt',
+        (payload.profileId??settings.activeProfile) && 'profile',workflowStep && ('step '+workflowStep.index+' of '+workflowStep.total+' · '+workflowStep.action)].filter(Boolean).join(' · ');
+      const approved = await io.requestApproval?.({ review,scope,estimate,preview,...(io.privateRun && {privateRun:true}), engine: destination, model, origin, fallback, secrets, ...(conversation && { conversation:true }), ...(email && { email: emailScope }), ...(mayIncurCharges && { mayIncurCharges }) });
       if (!approved || io.signal?.aborted) throw new CancelledError();
     }
   };
@@ -563,6 +576,41 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       }
 
       switch (message.type) {
+        case 'OPEN_TOOLBAR': {
+          const tab=sender.tab;
+          if (!tab?.active || sender.frameId!==0 || sender.id!==chrome.runtime.id ||
+              !toOrigin(sender.url) || toOrigin(sender.url)!==toOrigin(tab.url)) throw Error('Inactive tab');
+          await chrome.action.openPopup({windowId:tab.windowId});
+          sendResponse({success:true});
+          break;
+        }
+        case 'REQUEST_ESTIMATE': {
+          const s=await getSettings();
+          if (!isEngine(message.engine)) throw Error('Invalid engine');
+          const steps=s.workflows.find(w=>w.id===message.workflowId)?.steps.length||1;
+          const profile=s.profiles.find(p=>p.id===(message.profileId??s.activeProfile));
+          const inputTokens=350+Math.min(1000000,Math.max(0,Number(message.draftTokens)||0))+
+            Math.ceil(((profile?.instructions.length||0)+s.customSystemPrompt.length)/3);
+          const {label}=estimateRequest({engine:message.engine,rates:s.rates,inputTokens,steps,variants:steps>1?1:Math.min(3,Math.max(1,Number(message.variants)||1))});
+          sendResponse({success:true,label:(steps>1?steps+' steps · ':'')+label});
+          break;
+        }
+        case 'ACCEPT_REWRITE': {
+          if (!chrome.extension?.inIncognitoContext && !sender.tab?.incognito && (isOwnPage(sender) || sender.frameId===0 && sender.id===chrome.runtime.id)) {
+            await writeUserData(async()=>{
+              const patch=learnPatch(await getSettings(),message);
+              if (patch.learnedStyle) await saveSettings(patch);
+            });
+          }
+          sendResponse({success:true});
+          break;
+        }
+        case 'SET_UI_MODE': {
+          if (!['simple','advanced'].includes(message.uiMode)) throw Error('Invalid layout');
+          const saved=await writeUserData(()=>saveSettings({uiMode:message.uiMode}));
+          sendResponse({success:true,uiMode:saved.uiMode});
+          break;
+        }
         case 'OPEN_MEMORY': {
           if (sender.id!==chrome.runtime.id || sender.frameId!==0 || sender.tab?.incognito ||
               !(isOwnPage(sender) || allowedReplySender(sender,chrome.runtime.id) || (sender.tab?.url===sender.url && toOrigin(sender.url)))) throw Error('Unavailable on this page.');

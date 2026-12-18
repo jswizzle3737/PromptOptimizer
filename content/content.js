@@ -80,6 +80,30 @@
 
   /* Surface-specific layout only — all color comes from tokens. */
   const SURFACE_CSS = `
+    .pc-modal[data-mode=simple] :is(.pc-modal__tabs,#pc-advanced-slot,#pc-variant-slot),
+    .pc-modal[data-mode=advanced] [data-quick] {display:none}
+    .pc-modal[data-mode=simple] .pc-modal__controls {grid-template-columns:minmax(0,1fr) minmax(142px,.75fr)}
+    .pc-modal[data-mode=simple] #pc-engine-slot {grid-column:1/-2}
+    #pc-review:has(.pc-result-tabs[hidden]) {display:none}
+    #pc-review .pc-result-tabs__bar {display:flex;gap:6px}
+    #pc-review .pc-result-tabs__item {font:inherit;font-size:12px;border:1px solid var(--border-subtle);border-radius:16px;padding:5px 10px;cursor:pointer}
+    #pc-review .pc-result-tabs__item.is-active {color:var(--accent-fg);border-color:var(--accent-border);background:var(--bg-sunken)}
+    #pc-choices {color:var(--text-secondary);font-size:var(--text-sm)}
+    #pc-choices summary {color:var(--accent-fg);cursor:pointer}
+    #pc-choices>div {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;padding-top:8px}
+    #pc-choices label {min-width:0}
+    #pc-choices label:nth-child(n+3) {grid-column:1/-1}
+    #pc-choices :is(select,textarea) {width:100%;display:block;margin-top:4px}
+    #pc-assist-row {flex-wrap:wrap}
+    #pc-quick-menu {position:fixed;pointer-events:auto;z-index:2147483647;padding:6px;background:var(--bg-raised);
+      box-shadow:var(--shadow-3);border-radius:12px;border:1px solid var(--accent-border);width:min(214px,94vw);
+      max-height:min(440px,80vh);overflow:auto;color:var(--text-primary)}
+    #pc-quick-menu strong {display:block;padding:8px;color:var(--text-secondary);font-size:12px}
+    #pc-quick-menu button {display:block;border:none;padding:6px 10px;text-align:left;font:inherit;width:100%;
+      background:none;color:inherit;cursor:pointer;border-radius:6px}
+    #pc-quick-menu button:is(:hover,:focus-visible) {background:var(--bg-sunken);color:var(--accent-fg)}
+    #pc-quick-menu [data-favorite]::after {content:'★';float:right;color:var(--accent-fg)}
+
     /* Isolates the widget from host-page typography. Shadow DOM blocks
        page selectors, but inherited properties still cascade from the host. */
     .pc-root {
@@ -477,7 +501,7 @@
 
   async function loadModules() {
     try {
-      const [icons, select, themePicker, engines, saveSheet, library, runClient, assist, clarify, scorer, targetProfiles, pcoControls] = await Promise.all([
+      const [icons, select, themePicker, engines, saveSheet, library, runClient, assist, clarify, scorer, targetProfiles, pcoControls, preferences, estimate] = await Promise.all([
         import(SHARED + 'icons.js'),
         import(SHARED + 'select.js'),
         import(SHARED + 'theme-picker.js'),
@@ -489,9 +513,10 @@
         import(SHARED + 'clarify.js'),
         import(SHARED + 'scorer.js'),
         import(SHARED + 'target-profiles.js'),
-        import(SHARED + 'pco-controls.js')
+        import(SHARED + 'pco-controls.js'),
+        import(SHARED + 'preferences.js'), import(SHARED + 'estimate.js')
       ]);
-      return { icons, select, themePicker, engines, saveSheet, library, runClient, assist, clarify, scorer, targetProfiles, pcoControls };
+      return { icons, select, themePicker, engines, saveSheet, library, runClient, assist, clarify, scorer, targetProfiles, pcoControls, preferences, estimate };
     } catch (err) {
       console.warn('[PromptOptimizer] enhanced controls unavailable, falling back:', err);
       return null;
@@ -542,10 +567,11 @@
 
   const TEMPLATE = `
     <button type="button" class="pc-star-btn" id="pc-star-btn" data-state="idle"
-            aria-label="Auto-enhance prompt" title="Auto-enhance draft using your preconfigured setup (Alt+click to fix typos only)">
+            aria-label="Open PromptOptimizer" title="Open PromptOptimizer">
       <span data-icon="star" data-icon-size="15"></span>
     </button>
 
+    <div id="pc-quick-menu" role="menu" aria-label="Rewrite actions" hidden></div>
     <div class="pc-backdrop" id="pc-backdrop">
       <div class="pc-modal" role="dialog" aria-modal="true" aria-labelledby="pc-modal-title">
         <header class="pc-modal__header">
@@ -560,6 +586,7 @@
             </div>
           </div>
           <div class="pc-modal__actions">
+            <button type="button" id="pc-layout" class="pc-linkbtn">Advanced</button>
             <button type="button" class="pc-icon-btn" id="pc-library-btn" aria-pressed="false"
                     title="Saved prompts" aria-label="Saved prompts">
               <span data-icon="bookmark"></span>
@@ -588,6 +615,9 @@
           </div>
 
           <div class="pc-assist-row" id="pc-assist-row">
+            <button type="button" class="pc-btn pc-btn--ghost pc-btn--sm" data-quick="shorten">Shorten</button>
+            <button type="button" class="pc-btn pc-btn--ghost pc-btn--sm" data-quick="expand">Add detail</button>
+            <button type="button" class="pc-btn pc-btn--ghost pc-btn--sm" data-quick="grammar">Fix grammar</button>
             <label class="pc-switch pc-context-toggle" title="Adds this page's title, address and selected text to the request, so the rewrite can be specific to it">
               <input type="checkbox" id="pc-context-toggle">
               <span class="pc-switch__track"><span class="pc-switch__thumb"></span></span>
@@ -607,7 +637,17 @@
           <div id="pc-secret-slot"></div>
           <div id="pc-clarify-slot"></div>
 
+          <details id="pc-choices"><summary id="pc-summary">Profile, language & workflows</summary>
+            <div>
+              <label>Profile<select class="pc-input" id="pc-profile"></select></label>
+              <label>Action<select class="pc-input" id="pc-task"></select></label>
+              <label hidden>Workflow<select class="pc-input" id="pc-workflow"></select><small id="pc-steps"></small></label>
+              <label hidden>Translate to<select class="pc-input" id="pc-language"></select></label>
+              <label hidden>Instructions<textarea class="pc-textarea" rows="2" maxlength="1000" id="pc-instruction"></textarea></label>
+            </div>
+          </details>
           <div id="pc-advanced-slot"></div>
+          <div id="pc-estimate"></div>
           <div class="pc-modal__controls">
             <div id="pc-engine-slot"></div>
             <div id="pc-variant-slot"></div>
@@ -634,6 +674,7 @@
                 </button>
               </div>
             </div>
+            <div id="pc-review"></div>
             <div class="pc-modal__outbox">
               <div class="pc-empty" id="pc-placeholder">
                 <span class="pc-empty__icon" data-icon="wand" data-icon-size="16"></span>
@@ -824,7 +865,8 @@
       syncOutputButtons();
     }
     function syncOutputButtons() {
-      insertBtn.disabled = copyBtn.disabled = saveBtn.disabled = busy || !latest?.trim();
+      copyBtn.disabled = saveBtn.disabled = busy || !latest?.trim();
+      insertBtn.disabled = copyBtn.disabled || !editSession;
     }
     let busy = false;
     let quickRun = null;
@@ -854,6 +896,8 @@
     let widgetEnabled = false;
     let returnFocusTo = null;
     let lastContextTarget = null;
+    let editSession = null;
+    let menuSession = null;
 
     const ENGINE_LABELS = ds?.engines?.ENGINE_LABELS || {};
     const DEFAULT_ENGINE = ds?.engines?.DEFAULT_ENGINE || 'freellmapi';
@@ -892,11 +936,9 @@
         targetBadge.title = '';
       }
       if (!isQuickBusy() && quickState.mode === 'idle') {
-        const label = profile
-          ? `Auto-enhance draft for ${profile.name} using your preconfigured setup (Alt+click to fix typos only)`
-          : 'Auto-enhance draft using your preconfigured setup (Alt+click to fix typos only)';
-        starBtn.title = label;
-        starBtn.setAttribute('aria-label', label);
+        const label = 'Open PromptOptimizer · Shift-click to improve · Alt-click to fix typos';
+        starBtn.title = label + ' · Right-click or press ↓ for actions';
+        starBtn.setAttribute('aria-label', starBtn.title);
       }
       return profile;
     }
@@ -1065,7 +1107,7 @@
            a page never writes settings directly. The engine picked here is the
            one the popup and every other page use. */
         onChange: v => {
-          engine = v;
+          engine = v;refreshTools();
           Promise.resolve(chrome.runtime.sendMessage({ type: 'SET_ENGINE', payload: { engine: v } }))
             .catch(err => console.warn('[PromptOptimizer] could not persist the engine:', err));
         }
@@ -1078,7 +1120,7 @@
       sel.innerHTML = engineList
         .map(o => `<option value="${escapeHtml(o.value)}">${escapeHtml(o.label)} · ${escapeHtml(o.desc)}</option>`).join('');
       sel.addEventListener('change', () => {
-        engine = sel.value;
+        engine = sel.value;refreshTools();
         Promise.resolve(chrome.runtime.sendMessage({ type: 'SET_ENGINE', payload: { engine } }))
           .catch(err => console.warn('[PromptOptimizer] could not persist the engine:', err));
       });
@@ -1117,7 +1159,7 @@
         placement: 'up',
         label: 'Rewrite variants',
         onChange: v => {
-          variantCount = parseInt(v, 10) || 1;
+          variantCount = parseInt(v, 10) || 1;refreshTools();
           Promise.resolve(chrome.runtime.sendMessage({ type: 'SET_VARIANTS', payload: { count: variantCount } }))
             .catch(err => console.warn('[PromptOptimizer] could not persist variants:', err));
         }
@@ -1234,6 +1276,7 @@
         t.setAttribute('aria-selected', String(selected));
         t.setAttribute('tabindex', selected ? '0' : '-1');
       });
+      if (task.value) {task.value='';refreshTools()}
       activeFramework = id;
       $('#pc-framework-note').textContent = target.dataset.note;
       if (target.offsetParent) target.scrollIntoView({block:'nearest',inline:'nearest'});
@@ -1286,10 +1329,27 @@
       }, 1000);
     }
 
-    async function openModal(initialText = '', autoRun = false, { fromContextMenu = false } = {}) {
+    async function openModal(initialText = '', autoRun = false, { fromContextMenu = false, session, selected = false } = {}) {
       // Capture where focus was before the modal takes it, to hand it back on close.
       const active = getDeepActiveElement();
-      returnFocusTo = (isFieldLike(active) ? active : null) || currentTargetElement || active;
+      const protectedField = isFieldLike(active) && !isEligibleField(active);
+      const target = protectedField ? null : session?.target ||
+        (fromContextMenu && lastContextTarget?.isConnected ? lastContextTarget : null) ||
+        fieldFrom(active) || (currentTargetElement?.isConnected ? currentTargetElement : null) || findChatInput();
+      returnFocusTo = target || active;
+      // Bind the operation to this editor and route before opening. A later focus
+      // change must never redirect an in-flight rewrite to another chat.
+      editSession = session || captureEdit(target, selected);
+      if (selected && editSession?.selection?.text.trim() !== initialText.trim()) {
+        // Article/page text may be optimized and copied, never substituted for
+        // an unrelated non-empty draft or an unverifiable selection.
+        if (editSession?.before || editSession?.selection) editSession = null;
+      }
+      if (target) currentTargetElement = target;
+      insertBtn.innerHTML = ICON('insert',13) + '<span>' + (editSession?.selection ? 'Replace selection'
+        : editSession?.before ? 'Replace draft' : 'Insert') + '</span>';
+      insertBtn.title = editSession ? '' : 'No matching editor. Copy the rewrite instead.';
+      syncOutputButtons();
 
       if (isQuickBusy()) {
         cancelQuickRun({ preserveRevert: Boolean(quickState.hasAppliedStep1) });
@@ -1306,6 +1366,7 @@
       } catch {}
       if (!isModalOpen) return;
       const settings = stored.promptcraft_settings || {};
+      closeQuickMenu();
       setTheme(settings.theme || 'dark');
       setEngine(settings.preferredEngine || DEFAULT_ENGINE);
       setVariantCount(settings.variantCount);
@@ -1317,23 +1378,12 @@
       const priorDraft = rawInput.value;
       if (initialText) {
         rawInput.value = initialText;
-      } else if (isFieldLike(active) && !isEligibleField(active)) {
-        // Focus is in a field we must not read (a password box, say). Leave the
-        // modal empty rather than guessing at some other field on the page.
-        rawInput.value = '';
       } else {
-        const target = (fromContextMenu && lastContextTarget?.isConnected ? lastContextTarget : null)
-          || fieldFrom(active)
-          || (currentTargetElement?.isConnected ? currentTargetElement : null)
-          || findChatInput();
-        if (target) {
-          currentTargetElement = target;
-          const extracted = getElementValue(target);
-          if (extracted) rawInput.value = extracted;
-        }
+        rawInput.value = editSession?.selection?.text || editSession?.before || '';
       }
 
       if (priorDraft !== rawInput.value) draftChanged();
+      configureTools(settings);
       updateCharCount();
       rawInput.focus();
       if (autoRun && rawInput.value.trim()) runOptimization();
@@ -1351,6 +1401,7 @@
       clarifyRun?.cancel();
       secretNotice?.hide();
       resetAnswer();
+      editSession = null;
       isModalOpen = false;
       backdrop.classList.remove('is-open');
       const focusTarget = (insertedTarget?.isConnected && insertedTarget)
@@ -1418,9 +1469,35 @@
       host.addEventListener(type, e => e.stopPropagation());
     });
 
+    let launch=null;
+    async function openToolbar() {
+      if (launch && launch.expires>Date.now()) return;
+      closeQuickMenu();
+      const ticket=launch={edit:captureEdit(currentTargetElement,true),expires:Date.now()+5000};
+      try {
+        const result=await chrome.runtime.sendMessage({type:'OPEN_TOOLBAR'});
+        if (!result?.success) throw Error();
+      } catch {
+        if (launch===ticket) launch=null;
+        toast('Toolbar unavailable. Open PromptOptimizer from Chrome.', 'danger');
+      } finally {
+        setTimeout(()=>{if(launch===ticket) launch=null},5000);
+      }
+    }
     starBtn.addEventListener('mousedown', e => e.preventDefault());
     starBtn.addEventListener('click', e => {
       e.stopPropagation();
+      if (!e.shiftKey && !e.altKey && quickState.mode==='idle') return openToolbar();
+      const session=captureEdit(currentTargetElement,true);
+      if (session?.selection && !isQuickBusy()) {
+        openModal(session.selection.text,false,{session,selected:true}).then(()=>{
+          if(editSession!==session) return;
+          task.value=e.altKey?'grammar':'improve';
+          refreshTools();
+          runOptimization();
+        });
+        return;
+      }
       autoEnhanceChatInput({ altKey: Boolean(e.altKey) });
     });
 
@@ -1428,11 +1505,15 @@
     handleOpen = payload => {
       if (payload.fromShortcut) {
         // Selected text is optimized straight away; otherwise the focused field is read.
-        const selection = window.getSelection().toString().trim();
-        return openModal(selection, Boolean(selection));
+        const active = getDeepActiveElement();
+        if (isFieldLike(active) && !isEligibleField(active)) return openModal();
+        const selection = (readSelection(fieldFrom(active))?.text || window.getSelection()?.toString() || '').trim();
+        return openModal(selection, Boolean(selection), { selected: Boolean(selection) });
       }
       const text = (payload.text || '').trim();
-      return openModal(text, payload.autoRun && Boolean(text), { fromContextMenu: Boolean(payload.fromContextMenu) });
+      return openModal(text, payload.autoRun && Boolean(text), {
+        fromContextMenu: Boolean(payload.fromContextMenu), selected: Boolean(text)
+      });
     };
     /* Optimize --------------------------------------------------------- */
     function updateCharCount() {
@@ -1442,6 +1523,7 @@
     let draftRevision = 0;
     function draftChanged() {
       draftRevision++;
+      review?.clear();generated='';
       updateCharCount();
       if (!busy && !latest && !lastData) return;
       (currentRun || clarifyRun)?.cancel();
@@ -1474,6 +1556,8 @@
         : `${ICON('wand', 14)}<span>Optimize</span>`;
       optimizeBtn.title = next && canCancel ? 'Stop this request' : 'Optimize prompt (Ctrl+Enter)';
       askBtn.disabled = next;
+      refreshReview();refreshTools();
+      for (const b of root.querySelectorAll('[data-quick]')) b.disabled=next;
       syncOutputButtons();
       editableCtrl?.setEditable(Boolean(latest && !next));
       resultActions?.update({ ...actionState(), busy: next });
@@ -1515,14 +1599,13 @@
         return;
       }
       const before = typeof score?.before === 'number' ? score.before : null;
-      qualityChip.textContent = before != null ? `Framework coverage ${before}→${after}` : `Quality ${after}/100`;
+      qualityChip.textContent = before != null ? `Framework coverage ${before}→${after}` : `Framework coverage ${after}/100`;
       const bits = ['Checks which framework elements are present', 'Use Ask me first to identify missing details'];
       if (Array.isArray(score.missed) && score.missed.length) {
         bits.push(`not shown: ${score.missed.map(t => t.label).join(', ')}`);
       }
       const intent = lastOriginal && latest ? ds?.scorer?.reviewPromptIntent(lastOriginal, latest) : null;
       if (intent) {
-        qualityChip.textContent += intent.limited ? ' · Intent scan partial' : intent.conflictCount ? ' · Review ' + intent.conflictCount + ' potential conflicts' : intent.missingCount ? ' · Review ' + intent.missingCount + ' potential omissions' : intent.checked ? ' · ' + intent.retained + '/' + intent.checked + ' lexical markers retained · Meaning unverified' : ' · Meaning unverified (no markers)';
         bits.push(ds.scorer.intentReviewSummary(intent));
       }
       qualityChip.title = bits.join(' · ');
@@ -1603,6 +1686,7 @@
       }
       editableCtrl?.setEditable(Boolean(latest && !busy));
       resultActions?.update({ ...actionState(), busy });
+      refreshReview();
       if (statusText) setStatus(statusText, 'neutral');
     }
 
@@ -1612,6 +1696,7 @@
         onSnapshot: () => pushUndoSnapshot(),
         onEdit: editedText => {
           setLatest(editedText);
+          refreshReview(true);
           if (lastData) lastData = { ...lastData, optimized: editedText };
           if (ds?.scorer) {
             const rule = ds.scorer.scorePrompt(editedText, {
@@ -1640,7 +1725,7 @@
         const active = variant.text === latest;
         btn.className = 'pc-badge pc-badge--mono pc-variant-chip' + (active ? ' pc-badge--accent' : '');
         btn.textContent = `${String.fromCharCode(65 + index)} · ${variant.label || `Variant ${index + 1}`} ${variant.score ?? '·'}`;
-        btn.title = `Use this variant (quality ${variant.score ?? 'n/a'}/100)`;
+        btn.title = `Use this variant (framework coverage ${variant.score ?? 'n/a'}/100)`;
         btn.setAttribute('aria-pressed', String(active));
         btn.addEventListener('click', () => {
           if (variant.text === latest) return;
@@ -1648,6 +1733,7 @@
           setLatest(variant.text);
           if (lastData) lastData = { ...lastData, optimized: latest };
           resultText.textContent = latest;
+          generated=latest;accepted=false;refreshReview();
           renderVariantChips();
           renderQualityChip({ before: scoreBefore(), after: variant.score, method: 'rules' });
           resultActions?.update({ ...actionState(), busy });
@@ -1686,9 +1772,153 @@
       })
       : null;
     if (resultActions) actionsSlot.appendChild(resultActions.element);
+    const task = $('#pc-task'), profileChoice = $('#pc-profile'), workflow = $('#pc-workflow');
+    const language = $('#pc-language'), settingsPanel = $('#pc-choices'), modeButton = $('#pc-layout');
+    const quickMenu = $('#pc-quick-menu');
+    const choices = ds?.preferences?.QUICK_ACTIONS || [];
+    const actionName = id => choices.find(a => a.id === id)?.label;
+    const simple = () => modal.dataset.mode === 'simple';
+    const toolPlan = () => ({
+      engine, quickAction:task.value || (simple()?'improve':undefined),
+      profileId:profileChoice.value, workflowId:workflow.value,
+      instruction:task.value==='custom'?$('#pc-instruction').value:'',
+      language:language.value, variantCount:simple()||task.value==='workflow'||(task.value&&engine==='offline')?1:variantCount
+    });
+    const estimate = ds?.estimate?.mountEstimate({
+      container:$('#pc-estimate'),draft:rawInput,
+      read:()=>({...toolPlan(),context:contextToggle.checked,conversation:!!attachedAnswer})
+    });
+    const review = ds?.pcoControls?.createResultTabs({
+      container:$('#pc-review'),output:$('.pc-modal__outbox'),
+      onRestore(text) {
+        pushUndoSnapshot();
+        resultText.textContent=text;
+        resultText.dispatchEvent(new Event('input'));
+        refreshReview();
+      }
+    });
+    let generated='', accepted=false, workflows=[];
+    function recordAcceptance() {
+      if (!generated || accepted || !latest) return;
+      accepted=true;
+      chrome.runtime.sendMessage({type:'ACCEPT_REWRITE',quickAction:lastData?.quickAction,
+        edited:latest!==generated,delta:Math.min(100,100*(latest.length/generated.length-1))}).catch(()=>{});
+    }
+    function refreshReview(editing=false) {
+      review?.refresh(latest,lastOriginal,busy,lastData,editing);
+    }
+    function refreshTools() {
+      language.parentElement.hidden=task.value!=='translate';
+      workflow.parentElement.hidden=task.value!=='workflow';
+      $('#pc-instruction').parentElement.hidden=task.value!=='custom';
+      $('#pc-steps').textContent=task.value==='workflow'
+        ? workflows.find(w=>w.id===workflow.value)?.steps.map(actionName).join(' → ')||'' : '';
+      $('#pc-summary').textContent=[profileChoice.value && profileChoice.selectedOptions[0]?.text,actionName(task.value)]
+        .filter(Boolean).join(' · ') || 'Profile, language & workflows';
+      if (!busy) optimizeBtn.lastElementChild.textContent=actionName(task.value) || (simple()?'Improve':'Optimize');
+      modeButton.textContent=simple()?'Advanced':'Simple';
+      estimate?.refresh();
+    }
+    function configureTools(settings) {
+      modal.dataset.mode=settings.uiMode || 'advanced';
+      workflows=settings.workflows || [];
+      task.replaceChildren(new Option('Default',''),...choices.filter(a=>a.id!=='workflow'||workflows.length).map(a=>new Option(a.label,a.id)));
+      profileChoice.replaceChildren(new Option('No profile',''),...(settings.profiles||[]).map(p=>new Option(p.name,p.id)));
+      profileChoice.value=settings.activeProfile||'';
+      language.replaceChildren(...(ds?.preferences?.PROMPT_LANGUAGES||[]).slice(1).map(l=>new Option(l,l)));
+      if (settings.outputLanguage && settings.outputLanguage!=='Auto') language.value=settings.outputLanguage;
+      workflow.replaceChildren(...workflows.map(w=>new Option(w.name,w.id)));
+      settingsPanel.open=false;
+      $('#pc-instruction').value='';
+      refreshTools();
+    }
+    modeButton.onclick=()=>{
+      modal.dataset.mode=simple()?'advanced':'simple';
+      task.value='';
+      refreshTools();
+      chrome.runtime.sendMessage({type:'SET_UI_MODE',uiMode:modal.dataset.mode}).catch(()=>toast('Layout changed for this session only','neutral'));
+    };
+    settingsPanel.onchange=refreshTools;
+    for (const field of [contextToggle,answerToggle]) field.addEventListener('change',refreshTools);
+    for (const b of root.querySelectorAll('[data-quick]')) b.onclick=()=>{
+      if (busy) return;
+      task.value=b.dataset.quick;
+      refreshTools();
+      runOptimization();
+    };
+
+    function closeQuickMenu() {
+      quickMenu.hidden=true;
+      starBtn.setAttribute('aria-expanded','false');
+    }
+    async function showQuickMenu(event) {
+      if (!choices.length || isQuickBusy()) return;
+      const session=captureEdit(currentTargetElement,true);
+      if (!session) return;
+      event.preventDefault();
+      const bounds=starBtn.getBoundingClientRect();
+      const state=await readPageState(['settings']).catch(()=>({}));
+      if (!isCurrentEdit(session) || isModalOpen) return;
+      const settings=state.promptcraft_settings||{};
+      const favorites=settings.favoriteActions||[];
+      const rank=a=>favorites.includes(a.id)?favorites.indexOf(a.id):choices.length;
+      const buttons=[];
+      const title=document.createElement('strong');
+      title.textContent=session.selection?'Edit selection':'Edit draft';
+      quickMenu.replaceChildren(title);
+      for (const a of [...choices].sort((a,b)=>rank(a)-rank(b))) {
+        if (a.id==='workflow' && !settings.workflows?.length) continue;
+        const button=document.createElement('button');
+        button.type='button';
+        button.setAttribute('role','menuitem');
+        button.textContent=a.label;
+        if (favorites.includes(a.id)) button.dataset.favorite='true';
+        button.onclick=async()=>{
+          closeQuickMenu();
+          if (!isCurrentEdit(session)) return toast('The draft changed. Open the menu again.','neutral');
+          await openModal(session.selection?.text||session.before,false,{session});
+          if (!isModalOpen || editSession!==session) return;
+          task.value=a.id;
+          refreshTools();
+          if (['workflow','custom','translate'].includes(a.id)) {
+            settingsPanel.open=true;
+            ({workflow,custom:$('#pc-instruction'),translate:language})[a.id].focus();
+          } else if (rawInput.value.trim()) runOptimization();
+        };
+        buttons.push(button);
+        quickMenu.append(button);
+      }
+      quickMenu.hidden=false;
+      starBtn.setAttribute('aria-expanded','true');
+      quickMenu.style.left=Math.max(8,Math.min(innerWidth-quickMenu.offsetWidth-8,bounds.right-quickMenu.offsetWidth))+'px';
+      quickMenu.style.top=Math.max(8,Math.min(innerHeight-quickMenu.offsetHeight-8,bounds.top-quickMenu.offsetHeight-4))+'px';
+      buttons[0]?.focus({preventScroll:true});
+      quickMenu.onkeydown=e=>{
+        if (e.key==='Escape') {closeQuickMenu();starBtn.focus();}
+        if (e.key==='Tab') closeQuickMenu();
+        if (['ArrowUp','ArrowDown','Home','End'].includes(e.key)) {
+          e.preventDefault();
+          const i=buttons.indexOf(e.target), n=buttons.length;
+          buttons[e.key==='Home'?0:e.key==='End'?n-1:(i+n+(e.key==='ArrowDown'?1:-1))%n].focus();
+        }
+      };
+    }
+    starBtn.setAttribute('aria-haspopup','menu');
+    starBtn.addEventListener('contextmenu',showQuickMenu);
+    starBtn.addEventListener('keydown',e=>{
+      if (e.key==='ArrowDown'||(e.shiftKey&&e.key==='F10')) showQuickMenu(e);
+    });
+    document.addEventListener('pointerdown',e=>{
+      if (!quickMenu.hidden && !e.composedPath().includes(host)) closeQuickMenu();
+    },true);
+    root.addEventListener('pointerdown',e=>{if (!quickMenu.contains(e.target)) closeQuickMenu()});
+
+
 
     function applyResult(data, original) {
       stopWaitTimer();
+      generated=data.optimized;accepted=false;
+      requestAnimationFrame(()=>{if(isModalOpen) $('.pc-modal__output').scrollIntoView({block:'nearest'})});
       lastData = data;
       setLatest(data.optimized);
       lastOriginal = original;
@@ -1778,8 +2008,9 @@
       saveSheet?.close(); // the result it was about is being replaced
       clarifySheet?.close();
       secretNotice?.hide();
-      const waitLabel = isOptimize && variantCount > 1
-        ? `Generating ${variantCount} variants…`
+      const requestedVariants=payload.variantCount||1;
+      const waitLabel = isOptimize && requestedVariants > 1
+        ? `Generating ${requestedVariants} variants…`
         : (isOptimize ? 'Optimizing…' : 'Refining…');
       setStatus(waitLabel, 'neutral');
       degradedNotice.hidden = true;
@@ -1808,7 +2039,7 @@
       };
       if (base) paint(base);
 
-      const full = { ...payload, engine, frameworkId: activeFramework, host: location.hostname };
+      const full = { ...payload, review:estimate?.review, engine, frameworkId: activeFramework, host: location.hostname };
       try {
         let data;
         if (ds?.runClient) {
@@ -1818,8 +2049,8 @@
               streamed = base;
               const label = ENGINE_LABELS[name] || name;
               const withModel = model ? `${label} (${model})` : label;
-              const engineWait = isOptimize && variantCount > 1
-                ? `${withModel} (${variantCount} variants)…`
+              const engineWait = isOptimize && requestedVariants > 1
+                ? `${withModel} (${requestedVariants} variants)…`
                 : `${withModel}…`;
               if (base) {
                 setStatus(engineWait, 'neutral');
@@ -1835,6 +2066,7 @@
             },
             onStatus: info => {
               if (!busy) return;
+              if (info?.kind==='workflow') {setStatus('Step '+info.index+' of '+info.total+' · '+actionName(info.action),'neutral');return}
               const waitSec = info?.delayMs ? `${Math.max(1, Math.round(info.delayMs / 1000))}s` : '';
               const why = info?.status === 429 ? 'Rate limited (429)' : (info?.reason || 'Retrying');
               const msg = `${why}${waitSec ? `, retrying in ${waitSec}…` : ', retrying…'}`;
@@ -1866,7 +2098,7 @@
       } catch (err) {
         if (revision !== draftRevision) return;
         stopWaitTimer();
-        if (isOptimize) {
+        if (isOptimize && !preRunSnapshot) {
           degradedNotice.hidden = true;
           resultText.hidden = true;
           placeholder.hidden = false;
@@ -1915,7 +2147,7 @@
       const conversation = attachedAnswer?.signature;
       answerToggle.disabled = true;
       try {
-        await runRequest({ action: 'optimize', text, variantCount, context: pageContext(text), conversation,
+        await runRequest({ action: 'optimize', text, ...toolPlan(), context: pageContext(text), conversation,
           rememberApproved:Boolean(event?.isTrusted && adapter && !conversation) });
       } finally {
         resetAnswer();
@@ -1980,10 +2212,23 @@
 
     function revertQuickDraft() {
       if (quickState.originalBackup == null) return false;
-      const undoTarget = (quickState.target?.isConnected && isEligibleField(quickState.target) && quickState.target)
-        || (currentTargetElement?.isConnected && isEligibleField(currentTargetElement) && currentTargetElement)
-        || findChatInput();
+      const undoTarget = quickState.target;
       const backup = quickState.originalBackup;
+      const route = quickState.routeKey;
+      if (!siteAvailable || isQuickBusy() || isModalOpen || !isCurrentEdit({target:undoTarget,route,before:quickState.lastWritten})) {
+        resetQuickState();
+        if (siteAvailable && route===location.href && isEligibleField(undoTarget) && undoTarget.isConnected) {
+          toast('Your later edits were kept.', 'neutral', {
+            actionLabel: 'Copy original', duration:10000,
+            async onAction() {
+              if (route!==location.href || !siteAvailable || !undoTarget.isConnected) return;
+              try { await navigator.clipboard.writeText(backup); toast('Original copied.', 'success'); }
+              catch { toast('Clipboard blocked. Your draft was left unchanged.', 'danger'); }
+            }
+          });
+        }
+        return false;
+      }
       if (undoTarget && writeQuickText(undoTarget, backup)) {
         currentTargetElement = undoTarget;
         positionStarBtn(undoTarget);
@@ -2027,9 +2272,18 @@
       return await sendOnce(payload);
     }
 
-    function composerChangedByUser(el, expectedNorm) {
-      if (!el?.isConnected || !isEligibleField(el)) return true;
-      return !textsMatchSemantically(getElementValue(el), expectedNorm);
+    function composerChangedByUser(el, expected) {
+      return !siteAvailable || currentTargetElement!==el ||
+        !isCurrentEdit({target:el,route:quickState.routeKey,before:expected});
+    }
+
+    async function copyQuickFallback(text) {
+      try {
+        await navigator.clipboard.writeText(text);
+        toast('Could not update chat box. Rewrite copied.', 'neutral');
+      } catch {
+        toast('Insertion and copying failed. Use Alt+O to review and copy manually.', 'danger');
+      }
     }
 
     function formatQuickRetry(info) {
@@ -2099,7 +2353,7 @@
       const profile = resolveSiteProfile();
       const targetHint = profile ? ` for ${profile.name}` : '';
       const seq = ++quickRunSeq;
-      const snapshot0 = normalizeInsertedText(raw);
+      const snapshot0 = raw;
 
       quickState.target = target;
       quickState.originalBackup = raw;
@@ -2127,17 +2381,12 @@
           : (frameworks[0]?.id || 'smart-expand');
 
         let draftForEnhance = trimmed;
-        let currentExpectedNorm = snapshot0;
+        let expected = snapshot0;
 
         if (altKey) {
           if (trimmed.length > QUICK_REPAIR_MAX_CHARS) {
             resetQuickState();
             toast(`Draft exceeds ${QUICK_REPAIR_MAX_CHARS} chars for typo repair`, 'neutral');
-            return;
-          }
-          if (preEngine === 'offline') {
-            resetQuickState();
-            toast('Typo repair needs an AI engine in Options', 'neutral');
             return;
           }
           setStarVisual('repairing', 'Checking typos…');
@@ -2161,7 +2410,7 @@
             return;
           }
           if (rep.changed && rep.repaired) {
-            const liveTarget = (target.isConnected && isEligibleField(target) && target) || findChatInput();
+            const liveTarget = target;
             if (!liveTarget || composerChangedByUser(liveTarget, snapshot0)) {
               resetQuickState();
               toast('Draft changed while checking typos — skipped update', 'neutral');
@@ -2169,7 +2418,7 @@
             }
             if (writeQuickText(liveTarget, rep.repaired)) {
               quickState.target = liveTarget;
-              quickState.lastWritten = normalizeInsertedText(getElementValue(liveTarget));
+              quickState.lastWritten = getElementValue(liveTarget);
               quickState.hasAppliedStep1 = true;
               currentTargetElement = liveTarget;
               positionStarBtn(liveTarget);
@@ -2181,8 +2430,7 @@
               });
             } else {
               resetQuickState();
-              try { await navigator.clipboard.writeText(rep.repaired); } catch {}
-              toast('Could not update chat box — copied instead', 'danger');
+              await copyQuickFallback(rep.repaired);
             }
           } else {
             resetQuickState();
@@ -2224,7 +2472,7 @@
               return;
             }
             if (rep.changed && rep.repaired) {
-              const step1Target = (target.isConnected && isEligibleField(target) && target) || findChatInput();
+              const step1Target = target;
               if (!step1Target || composerChangedByUser(step1Target, snapshot0)) {
                 resetQuickState();
                 toast('Draft changed while checking typos — cancelled', 'neutral');
@@ -2232,8 +2480,8 @@
               }
               if (writeQuickText(step1Target, rep.repaired)) {
                 quickState.target = step1Target;
-                currentExpectedNorm = normalizeInsertedText(getElementValue(step1Target));
-                quickState.lastWritten = currentExpectedNorm;
+                expected = getElementValue(step1Target);
+                quickState.lastWritten = expected;
                 quickState.hasAppliedStep1 = true;
                 draftForEnhance = rep.repaired;
                 currentTargetElement = step1Target;
@@ -2253,6 +2501,7 @@
         const payload = {
           action: 'optimize',
           text: draftForEnhance,
+          quickAction:settings.uiMode==='simple'?'improve':undefined,
           engine: preEngine,
           frameworkId: preFramework,
           variantCount: 1,
@@ -2286,19 +2535,21 @@
           return;
         }
 
-        const writeTarget = (quickState.target?.isConnected && isEligibleField(quickState.target) && quickState.target)
-          || (target.isConnected && isEligibleField(target) && target)
-          || findChatInput();
-
-        if (!writeTarget || composerChangedByUser(writeTarget, currentExpectedNorm)) {
+        const writeTarget = target;
+        if (composerChangedByUser(writeTarget, expected)) {
           resetQuickState();
           toast('Draft changed while enhancing — kept your edit', 'neutral');
           return;
         }
 
+        if (data.optimized===raw && !quickState.hasAppliedStep1) {
+          resetQuickState();
+          toast(data.degraded ? 'Provider unavailable. Offline check left the draft unchanged.' : 'Draft unchanged.', 'neutral');
+          return;
+        }
         if (writeQuickText(writeTarget, data.optimized)) {
           quickState.target = writeTarget;
-          quickState.lastWritten = normalizeInsertedText(getElementValue(writeTarget));
+          quickState.lastWritten = getElementValue(writeTarget);
           currentTargetElement = writeTarget;
           positionStarBtn(writeTarget);
           setStarVisual('enhanced', 'Prompt enhanced — click to revert to original');
@@ -2325,8 +2576,7 @@
           } else {
             resetQuickState();
           }
-          try { await navigator.clipboard.writeText(data.optimized); } catch {}
-          toast('Could not update chat box — copied instead', 'danger');
+          await copyQuickFallback(data.optimized);
         }
       } catch (err) {
         if (seq === quickRunSeq) {
@@ -2395,7 +2645,7 @@
         setStatus('Thinking of questions…', 'neutral');
         try {
           const revision = draftRevision;
-          clarifyRun = ds.runClient.startRun({ action: 'clarify', text, engine }, { onApproval: reviewSend });
+          clarifyRun = ds.runClient.startRun({ action: 'clarify', text, engine, review:estimate?.review }, { onApproval: reviewSend });
           const res = await clarifyRun.promise;
           if (revision !== draftRevision) return;
           if (!isModalOpen) return;
@@ -2437,6 +2687,7 @@
           lastData = null;
           setLatest(text);
           lastOriginal = entry.original || '';
+          generated='';review?.clear();refreshReview();
           lastEngine = entry.engine || '';
           lastFramework = entry.framework || '';
           currentVariants = [];
@@ -2489,6 +2740,7 @@
             }
           });
           if (!res?.success) throw new Error(res?.error || 'Could not save this prompt.');
+          recordAcceptance();
           toast('Saved to library', 'success');
         }
       })
@@ -2522,6 +2774,7 @@
         return;
       }
       copyBtn.innerHTML = `${ICON('check', 13)}<span>Copied</span>`;
+      recordAcceptance();
       toast('Copied to clipboard', 'success');
       setTimeout(() => {
         copyBtn.innerHTML = `${ICON('copy', 13)}<span>Copy</span>`;
@@ -2529,31 +2782,31 @@
     });
 
     insertBtn.addEventListener('click', async () => {
-      if (!latest) {
+      if (busy || !latest) {
         toast('Nothing to insert yet', 'danger');
         return;
       }
-      const target = currentTargetElement?.isConnected && isEligibleField(currentTargetElement)
-        ? currentTargetElement
-        : findChatInput();
-
-      const previous = target ? getElementValue(target) : '';
-      if (insertTextIntoElement(target, latest)) {
-        if (target) currentTargetElement = target;
+      const session = editSession;
+      if (!isCurrentEdit(session)) {
+        insertBtn.disabled = true;
+        toast('The editor changed. Your draft is safe. Copy the rewrite instead.', 'neutral');
+        return;
+      }
+      const {target, before:previous} = session;
+      if (applyEdit(session, latest)) {
+        recordAcceptance();
+        currentTargetElement = target;
+        editSession = null;
+        insertBtn.disabled = true;
         insertBtn.innerHTML = `${ICON('check', 13)}<span>Inserted</span>`;
-        if (target) offerInsertionUndo(target,previous);
+        offerInsertionUndo(target,previous);
         clearTimeout(insertCloseTimer);
         insertCloseTimer = setTimeout(() => {
           insertCloseTimer = null;
           closeModal({ insertedTarget: target });
         }, 350);
       } else {
-        try {
-          await navigator.clipboard.writeText(latest);
-          toast('Could not insert. Rewrite copied.', 'neutral');
-        } catch {
-          toast('Select the rewrite and copy it manually.', 'danger');
-        }
+        toast('Could not verify insertion. Check the draft or copy the rewrite.', 'danger');
       }
     });
 
@@ -2641,6 +2894,71 @@
       return '';
     }
 
+    const EMBEDDED_CONTENT = 'img,video,audio,[contenteditable="false"],[data-mention],[data-attachment]';
+    function readSelection(target) {
+      if (!isEligibleField(target)) return null;
+      if (!target.isContentEditable) {
+        const {selectionStart:start,selectionEnd:end} = target;
+        const text = target.value.slice(start,end);
+        return text.trim() ? {start,end,text} : null;
+      }
+      const sel = target.getRootNode()?.getSelection?.() || window.getSelection();
+      if (!sel?.rangeCount || sel.isCollapsed) return null;
+      const range = sel.getRangeAt(0);
+      if (!target.contains(range.commonAncestorContainer)) return null;
+      const text = sel.toString();
+      if (!text.trim()) return null;
+      // Preserve immutable boundaries. A live Range follows DOM replacements
+      // and could silently move away from the user's original selection.
+      const {startContainer,startOffset,endContainer,endOffset} = range;
+      return {text,startContainer,startOffset,endContainer,endOffset,plain:range.toString()};
+    }
+    function captureEdit(target, selected = false) {
+      if (!isEligibleField(target) || !isVisibleElement(target)) return null;
+      return { target, route:location.href, before:getElementValue(target),
+        selection:selected ? readSelection(target) : null };
+    }
+    function isCurrentEdit(session) {
+      if (!session || session.route !== location.href) return false;
+      const {target,before} = session;
+      return isEligibleField(target) && isVisibleElement(target) &&
+        !target.querySelector(EMBEDDED_CONTENT) && before === getElementValue(target);
+    }
+    function applyEdit(session,text) {
+      if (!isCurrentEdit(session)) return false;
+      const {target,selection,before} = session;
+      if (!selection) return insertTextIntoElement(target,text);
+      // Keep spaces at selection boundaries when replacing trimmed text.
+      const replacement = selection.text.match(/^\s*/)[0] + text.trim() + selection.text.match(/\s*$/)[0];
+      if (!target.isContentEditable) {
+        const merged = before.slice(0,selection.start) + replacement + before.slice(selection.end);
+        return insertTextIntoElement(target,merged);
+      }
+      try {
+        target.focus({preventScroll:true});
+        if (!isCurrentEdit(session)) return false;
+        const range = document.createRange();
+        range.setStart(selection.startContainer,selection.startOffset);
+        range.setEnd(selection.endContainer,selection.endOffset);
+        if (!target.contains(range.commonAncestorContainer) || range.collapsed || range.toString()!==selection.plain) return false;
+        const sel = target.getRootNode()?.getSelection?.() || window.getSelection();
+        sel.removeAllRanges();
+        sel.addRange(range);
+        if (!isCurrentEdit(session) || sel.toString()!==selection.text) return false;
+        // Do not fall back to replacing the entire rich editor. Native editing
+        // preserves inline marks around the selected text and editor history.
+        const prefix = range.cloneRange(), suffix = range.cloneRange();
+        prefix.setStart(target,0);
+        prefix.setEnd(range.startContainer,range.startOffset);
+        suffix.setStart(range.endContainer,range.endOffset);
+        suffix.setEnd(target,target.childNodes.length);
+        const expected = prefix.toString()+replacement+suffix.toString();
+        const plain = s=>s.replace(/[\r\n]/g,'').replace(/\u00a0/g,' ');
+        return document.execCommand('insertText',false,replacement) &&
+          plain(target.textContent)===plain(expected);
+      } catch { return false; }
+    }
+
     function normalizeInsertedText(str) {
       if (ds?.targetProfiles?.normalizeEditableText) {
         return ds.targetProfiles.normalizeEditableText(str);
@@ -2690,11 +3008,7 @@
     }
 
     function insertTextIntoElement(el, text, { onlyIfEmpty = false } = {}) {
-      if (!isEligibleField(el)) {
-        if (onlyIfEmpty) return false;
-        el = findChatInput();
-      }
-      if (!el) return false;
+      if (!isEligibleField(el) || !isVisibleElement(el) || el.querySelector(EMBEDDED_CONTENT)) return false;
       if (onlyIfEmpty) {
         const inserted = suggestedReplies?.insertEmptyReplyText(el,text,{
           readDraft:getElementValue,eligible:isEligibleField,matches:textsMatchSemantically
@@ -2703,12 +3017,17 @@
         return Boolean(inserted);
       }
 
+      const previous = getElementValue(el);
+      const route = location.href;
       try {
         el.focus({ preventScroll: true });
       } catch {
         el.focus();
       }
+      if (!el.isConnected || !isEligibleField(el) || getElementValue(el)!==previous ||
+          route!==location.href || el.querySelector(EMBEDDED_CONTENT)) return false;
       if (el.tagName === 'TEXTAREA' || el.tagName === 'INPUT') {
+        if (el.tagName === 'INPUT' && /[\r\n]/.test(text)) return false;
         try {
           const proto = el.tagName === 'TEXTAREA'
             ? window.HTMLTextAreaElement.prototype
@@ -2718,7 +3037,7 @@
         if (el.value !== text) el.value = text;
         el.dispatchEvent(new Event('input', { bubbles: true, composed: true }));
         el.dispatchEvent(new Event('change', { bubbles: true, composed: true }));
-        return true;
+        return el.isConnected && route===location.href && el.value===text;
       }
 
       if (el.isContentEditable) {
@@ -2758,13 +3077,15 @@
 
         // 3. Direct DOM fallback (Trusted Types safe: builds <p> blots without innerHTML).
         try {
-          el.dispatchEvent(new InputEvent('beforeinput', {
+          const allowed = el.dispatchEvent(new InputEvent('beforeinput', {
             bubbles: true,
             cancelable: true,
             inputType: 'insertReplacementText',
             data: text
           }));
+          if (!allowed) return textsMatchSemantically(getElementValue(el), text);
         } catch {}
+        if (!el.isConnected || !isEligibleField(el) || route!==location.href || el.querySelector(EMBEDDED_CONTENT)) return false;
         if (el.classList.contains('ql-editor') || el.classList.contains('ProseMirror')) {
           const lines = String(text ?? '').replace(/\r\n?/g, '\n').split('\n');
           const frag = document.createDocumentFragment();
@@ -2787,7 +3108,7 @@
         }));
         el.dispatchEvent(new Event('change', { bubbles: true, composed: true }));
         collapseSelectionToEnd(el, selection);
-        return true;
+        return textsMatchSemantically(getElementValue(el),text);
       }
 
       return false;
@@ -2895,6 +3216,60 @@
     const showReplies = settings => suggestedReplies?.repliesAllowed(settings, location.hostname) === true;
     let repliesEnabled = false;
     let replyLocale = 'Auto';
+    // The popup only learns whether a draft exists. Keep the target and
+    // its snapshot inside this document, including on optional origins.
+    let popupSession = null;
+    function verifiedComposer() {
+      if (!siteAvailable || !builtInSite || window.top!==window || isModalOpen || busy || isQuickBusy()) return null;
+      const active = getDeepActiveElement();
+      if (isFieldLike(active) && !isEligibleField(active)) return null;
+      const profile = ds?.targetProfiles?.getTargetProfile(location.hostname);
+      const selectors = ds?.targetProfiles?.PLATFORM_INPUT_SELECTORS?.[profile?.id] || ['#prompt-textarea'];
+      const choices = adapter ? [adapter.composer()] : [...document.querySelectorAll(selectors.join(','))];
+      const visible = choices.filter(el=>isEligibleField(el) && isVisibleElement(el) && !el.querySelector(EMBEDDED_CONTENT));
+      const target = visible.length===1 && visible[0];
+      if (!target || (isFieldLike(active) && fieldFrom(active)!==target)) return null;
+      const r = target.getBoundingClientRect();
+      return r.top<innerHeight && r.bottom>0 && r.left<innerWidth && r.right>0 ? target : null;
+    }
+    chrome.runtime.onMessage.addListener((message,sender,respond)=>{
+      if (!['PO_PROBE_INSERT','PO_INSERT'].includes(message?.type) || sender.id!==chrome.runtime.id ||
+          sender.url?.split('#')[0]!==chrome.runtime.getURL('popup/popup.html')) return;
+      const fail = error=>respond({ok:false,error});
+      const edit=launch?.expires>Date.now() ? launch.edit : null;
+      const target = verifiedComposer();
+      if (message.type==='PO_PROBE_INSERT') {
+        launch=null;
+        if (edit && (!isCurrentEdit(edit) || (target && edit.target!==target))) {
+          popupSession=null;
+          return fail('Draft changed');
+        }
+        popupSession = null;
+        if (!target) return edit ? respond({ok:false,draft:edit.selection?.text||edit.before}) :
+          fail('Open a supported chat with a visible editor.');
+        const token = crypto.randomUUID();
+        popupSession = {...(edit||captureEdit(target)),token,expires:Date.now()+600000};
+        respond({ok:true,token,hasDraft:Boolean(popupSession.before),selection:!!edit?.selection,
+          ...(edit && {draft:edit.selection?.text||edit.before})});
+        return;
+      }
+      const session = popupSession;
+      popupSession = null;
+      if (!session || session.token!==message.token || Date.now()>session.expires ||
+          !target || target!==session.target || !isCurrentEdit(session)) {
+        return fail('The editor changed. Reopen the popup or copy the rewrite.');
+      }
+      if (typeof message.text!=='string' || !message.text.trim() || !applyEdit(session,message.text)) {
+        return fail('Could not verify insertion. Check the editor or copy the rewrite.');
+      }
+      resetQuickState();
+      offerInsertionUndo(target,session.before);
+      respond({ok:true});
+    });
+    document.addEventListener('input',event=>{
+      if (popupSession && popupSession.target.contains(getDeepEventTarget(event))) popupSession=null;
+    },true);
+    window.addEventListener('pagehide',()=>{ popupSession=null; });
     function offerInsertionUndo(target, previous) {
       const inserted = getElementValue(target);
       const route = location.href;
@@ -2903,7 +3278,7 @@
         onAction:() => {
           if (!siteAvailable || isQuickBusy() || route!==location.href || !target.isConnected ||
               !isEligibleField(target) || getElementValue(target)!==inserted ||
-              target.querySelector('img,video,audio,[contenteditable="false"],[data-mention],[data-attachment]')) {
+              target.querySelector(EMBEDDED_CONTENT)) {
             toast('Draft changed. Your edits were kept.');
             return;
           }
@@ -3231,6 +3606,7 @@
 
     function setSiteAvailable(enabled) {
       if (origin === 'https://mail.google.com') enabled = false;
+      popupSession = null;
       siteAvailable = enabled;
       if (enabled) {
         ensureHost();
@@ -3280,6 +3656,9 @@
       currentTargetElement = target;
       await openModal(body);
       if (!isModalOpen || rawInput.value !== body) return;
+      if (command==='review') modal.dataset.mode='advanced';
+      task.value=command==='review'?'':command;
+      refreshTools();
       const framework = {shorten:'concise',review:'expert-brief'}[command];
       if (framework) {
         if (!tabsContainer.querySelector('[data-framework="' + framework + '"]')) {
@@ -3287,6 +3666,7 @@
           return;
         }
         selectFrameworkTab(framework);
+        if (command==='shorten') {task.value=command;refreshTools()}
       }
       setStatus('Review your draft and click Optimize.', 'neutral');
     }, true);

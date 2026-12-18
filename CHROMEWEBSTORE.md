@@ -1,6 +1,6 @@
 # Chrome Web Store Listing — PromptOptimizer
 
-> Unsubmitted draft for PromptOptimizer 2.0.2 · Manifest V3
+> Unsubmitted draft for PromptOptimizer 3.0.1 · Manifest V3
 >
 > Items marked **TODO (you supply)** need a real value before submission. They are placeholders on purpose; the review team checks them.
 
@@ -16,6 +16,10 @@ Rewrite prompts in ChatGPT, Claude and Gemini with editable frameworks, offline 
 PromptOptimizer rewrites rough, ambiguous drafts into structured prompts built for clearer, more accurate answers from AI chat assistants.
 
 Features:
+- Start offline for free. Switch between Simple actions and Advanced controls.
+- Compare individual changes, restore a version or replace a selection without sending the chat.
+- Customize profiles, favorite actions and workflows. Review estimated usage before provider requests.
+- Optional local learning counts accepted actions and length changes. Providers can receive the resulting style guidance. Project matching is opt-in and stays on the device.
 - An Optimize button beside the chat box on ChatGPT, Claude, Google Gemini, Perplexity, DeepSeek, and Mistral. On any other site, turn it on for that site only from the toolbar popup.
 - Seven editable frameworks include ✨ Smart Expand, 📐 RTF, 🏗️ CREATE, 🧠 Reasoning, ⚡ Concise, 🎯 Expert Brief and ⚖️ GC Review.
 - On supported chats, approve suggested follow-ups, review a new idea or insert a short continuation. You choose when to send.

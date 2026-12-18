@@ -22,13 +22,20 @@ Rewrite a draft in your browser, compare alternatives and insert the one you wan
 
 ## Quick tour
 
-Open the toolbar popup or press **Alt+O** on a supported page. Enter a draft, select a framework and click **Optimize**. Review the rewrite before inserting or copying it. Save reusable prompts in the library and use `{{variable}}` for details that change.
+The toolbar and the star beside a draft open the extension editor directly. **Alt+O** opens the in-page editor. Simple picks a framework, task mode and editing intensity. Choose **Advanced** for manual controls. Returning users start in Advanced.
+
+- Shift-click the star to improve a draft. Alt-click fixes typos. Right-click or focus the star and press Down for more actions. Select text first to review a replacement for just that passage.
+- Open **Profile, language & workflows** to choose instructions or run a sequence. In Settings, change favorites, profiles, workflows and provider rates. Offline uses templates and limited spelling rules. Translation and custom profile processing require a provider.
+- **Review before sending** shows the destination and estimated usage. The popup can show the masked request. Prices use your USD rates per million tokens. Output length, retries, routing and actual billing can differ. Each online workflow step needs approval.
+- **Compare** shows word changes and possible lost details. Use the arrow beside a change to restore it. **Versions** keeps the original and up to 12 revisions while the current draft is open. Check meaning yourself. Coverage only measures the presence of framework elements.
+- **Learn from accepted rewrites** is off by default. When enabled, copying, saving or inserting a rewrite in the popup or editor records local counts of actions and changes in length. A provider can receive the resulting style guidance. Turn learning off and save to erase the counts.
+- **Insert** appears in the popup when it can verify a supported chat editor. Review before sending in the chat. Save reusable prompts in the library and use `{{variable}}` for details that change.
 
 <img src="assets/popup-live.png" width="440" alt="Toolbar popup with GC Review selected and a sample NDA request">
 
 ### Project memory
 
-Open **Memory** or press **Alt+Shift+M**. Choose a project to find related notes, decisions and earlier work. New entries start private. Check individual excerpts before a rewrite or a suggested reply in ChatGPT, Claude or Gemini. Temporary mode skips workspace history and draft recovery.
+Open **Memory** or press **Alt+Shift+M**. Choose a project to find related notes, decisions and earlier work. New entries start private. Check individual excerpts before a rewrite or a suggested reply in ChatGPT, Claude or Gemini. Temporary mode skips workspace history and draft recovery. Enable **Suggest projects on this device** to match a draft or capture against project names and eligible notes locally. A match offers a project to open. Only references you select are attached. Check possible conflicts, dates and expiration reminders before using a note.
 
 [Try Memory offline, manage privacy and set up optional Google Drive selection](docs/project-memory.md).
 

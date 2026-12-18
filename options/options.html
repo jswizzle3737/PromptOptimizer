@@ -55,7 +55,7 @@
         <a href="#sec-engine" class="pc-nav__item"><span data-icon="cpu"></span>Engine & defaults</a>
         <a href="#sec-keys" class="pc-nav__item"><span data-icon="key"></span>API keys & models</a>
         <span class="pc-label pc-nav__heading">Writing</span>
-        <a href="#sec-guidelines" class="pc-nav__item"><span data-icon="sliders"></span>Guidelines</a>
+        <a href="#sec-guidelines" class="pc-nav__item"><span data-icon="sliders"></span>Guidelines &amp; profiles</a>
         <a href="#sec-replies" class="pc-nav__item"><span data-icon="send"></span>Suggested replies</a>
         <a href="email-reply.html" class="pc-nav__item pc-nav__external" target="_blank" rel="noopener"><span data-icon="edit"></span>Email replies<span data-icon="external" data-icon-size="13"></span></a>
         <a href="#sec-frameworks" class="pc-nav__item"><span data-icon="layers"></span>Frameworks</a>
@@ -77,6 +77,10 @@
           <p>Choose what appears in your chats. Save changes to apply them across tabs.</p>
         </header>
         <div class="pc-card controls-card">
+          <label class="control-row" for="uiMode">
+            <span><strong>Optimizer layout</strong><small>Simple starts with common tasks. Advanced shows all framework choices.</small></span>
+            <select class="pc-input" id="uiMode"><option value="simple">Simple</option><option value="advanced">Advanced</option></select>
+          </label>
           <label class="pc-switch control-row">
             <input type="checkbox" role="switch" id="enable-floating-widget">
             <span class="pc-switch__track"><span class="pc-switch__thumb"></span></span>
@@ -93,6 +97,16 @@
             <span><strong>Quick repair</strong><small>Fix typos before enhancing. Alt-click the star to repair only.</small></span>
           </label>
           <p id="widget-note" role="status" hidden>The floating button is off. Quick repair is paused. Replies have their own switch.</p>
+        </div>
+        <div class="pc-card preferences-block" id="sec-favorites">
+          <h3>Favorite actions</h3>
+          <p class="pc-field__hint" id="favorites-hint">Right-click the floating star to find these actions first. Choose them in the order you use them.</p>
+          <div id="favorite-actions" class="reply-sites" role="group" aria-label="Favorite actions" aria-describedby="favorites-hint"></div>
+          <p id="favorite-order" class="pc-field__hint" role="status"></p>
+          <div class="pc-btnrow">
+            <button type="button" id="reset-favorites" class="pc-linkbtn">Reset favorites</button>
+            <a href="#sec-workflows" class="pc-linkbtn">Edit workflows</a>
+          </div>
         </div>
         <div class="jump-row">
           <a href="#sec-keys"><span data-icon="key"></span><span>API keys &amp; models<small id="provider-summary"></small></span><span data-icon="arrowRight"></span></a>
@@ -210,13 +224,12 @@
           <hr class="pc-divider">
 
           <div class="pc-field">
-            <span class="pc-field__label">Privacy &amp; cloud fallback</span>
+            <span class="pc-field__label">Cloud fallback</span>
             <label class="pc-switch">
               <input type="checkbox" id="allow-cloud-fallback">
               <span class="pc-switch__track"><span class="pc-switch__thumb"></span></span>
               <span class="pc-switch__label">Allow the fallback providers I choose above</span>
             </label>
-            <span class="pc-field__hint">The offline template is the default backup for rewrites. If you enable provider fallback, you will review the destination before the extension sends the request.</span>
           </div>
         </div>
       </section>
@@ -415,9 +428,59 @@
       <!-- Guidelines -->
       <section class="pc-section" id="sec-guidelines">
         <header class="pc-section__head">
-          <h2>Guidelines</h2>
-          <p>Set the rules for rewriting your prompts.</p>
+          <h2>Guidelines &amp; profiles</h2>
+          <p>Choose your defaults. Save changes to apply them to new rewrites.</p>
         </header>
+        <div class="pc-card preferences-block" id="sec-profiles">
+          <h3>Instruction profiles</h3>
+          <div class="pc-grid-2">
+            <label class="pc-field"><span class="pc-field__label">Active profile</span><select class="pc-input" id="activeProfile"></select></label>
+            <label class="pc-field"><span class="pc-field__label">Rewrite language</span><select class="pc-input" id="outputLanguage"></select></label>
+          </div>
+          <p class="pc-field__hint">A profile adds its instructions to rewrites. Your provider can receive this text. Keep sensitive details out of it. Language support depends on your engine.</p>
+          <div class="preference-tools">
+            <label class="pc-field"><span class="pc-field__label">Profile to edit</span><select class="pc-input" id="profile-picker"></select></label>
+            <button type="button" class="pc-btn pc-btn--secondary pc-btn--sm" id="new-profile">New profile</button>
+          </div>
+          <div class="preference-editor" id="profile-editor">
+            <label class="pc-field"><span class="pc-field__label">Profile name</span><input class="pc-input" id="profile-name" autocomplete="off" maxlength="48" required></label>
+            <label class="pc-field"><span class="pc-field__label">Instructions</span>
+              <textarea class="pc-textarea" rows="4" id="profile-instructions" maxlength="1200" placeholder="Use plain language. Keep every quotation and source reference intact." required></textarea>
+            </label>
+            <div class="pc-btnrow">
+              <button type="button" class="pc-btn pc-btn--secondary pc-btn--sm" id="use-profile">Make active</button>
+              <button type="button" class="pc-btn pc-btn--ghost pc-btn--sm pc-btn--danger-text" id="remove-profile">Delete profile</button>
+            </div>
+          </div>
+        </div>
+        <div class="pc-card preferences-block" id="sec-workflows">
+          <h3>Workflows</h3>
+          <p class="pc-field__hint">Run up to five actions in order on one draft. Each step uses the last result and may incur a separate charge. Choose Workflow in the optimizer to run it.</p>
+          <div class="preference-tools">
+            <label class="pc-field"><span class="pc-field__label">Workflow to edit</span><select class="pc-input" id="workflow-picker"></select></label>
+            <button type="button" class="pc-btn pc-btn--secondary pc-btn--sm" id="new-workflow">New workflow</button>
+          </div>
+          <div class="preference-editor" id="workflow-editor">
+            <label class="pc-field"><span class="pc-field__label">Workflow name</span><input class="pc-input" id="workflow-name" maxlength="48" autocomplete="off" required></label>
+            <ol id="workflow-steps" aria-label="Workflow steps"></ol>
+            <div class="pc-btnrow">
+              <button type="button" class="pc-btn pc-btn--secondary pc-btn--sm" id="add-step">Add step</button>
+              <button type="button" class="pc-btn pc-btn--ghost pc-btn--sm pc-btn--danger-text" id="remove-workflow">Delete workflow</button>
+            </div>
+          </div>
+        </div>
+        <div class="pc-card preferences-block" id="sec-personalization">
+          <h3>Personalization</h3>
+          <label class="pc-switch control-row">
+            <input type="checkbox" role="switch" id="learningEnabled">
+            <span class="pc-switch__track"><span class="pc-switch__thumb"></span></span>
+            <span><strong>Learn from accepted rewrites</strong><small>Use preferences across supported sites in this Chrome profile.</small></span>
+          </label>
+          <div role="status" class="learning-report">
+            <p id="learning-counts"></p><p id="learning-actions"></p><p id="learning-guidance"></p>
+          </div>
+          <div class="pc-btnrow"><button type="button" class="pc-btn pc-btn--secondary pc-btn--sm" id="reset-learning">Clear learned preferences</button></div>
+        </div>
         <div class="pc-card">
           <div class="pc-field">
             <label class="pc-field__label" for="custom-system-prompt">Custom instructions</label>
@@ -582,6 +645,11 @@
           <h2>Usage &amp; backup</h2>
           <p>View activity and transfer preferences between devices.</p>
         </header>
+        <div class="pc-card preferences-block" id="sec-rates">
+          <h3>Cost estimates</h3>
+          <p class="pc-field__hint" id="rate-help">Enter US dollars per million tokens for each provider. Leave both fields blank if unknown. Estimates use these rates across models and may differ from your bill. Check your provider’s current pricing when changing models.</p>
+          <div id="provider-rates" role="group" aria-labelledby="rate-help"></div>
+        </div>
         <div class="pc-card">
           <h3>Usage on this device</h3>
           <p id="usage-summary" class="pc-field__hint"></p>
@@ -593,7 +661,7 @@
           </div>
           <p id="gateway-status" role="status" class="pc-field__hint"></p>
           <h3>Back up preferences</h3>
-          <p class="pc-field__hint">Includes appearance, replies, widget switches, intensity, mode, history preferences and variants. Excludes keys, provider destinations, examples, prompts, history and permissions.</p>
+          <p class="pc-field__hint">Includes layout, favorites, language, appearance, replies, widget switches, intensity, mode, history preferences and variants. Excludes profiles, workflows, learning, rates, keys, provider destinations, examples, prompts, history and permissions.</p>
           <div class="reply-sites">
             <button type="button" id="backup-settings" class="pc-btn pc-btn--secondary pc-btn--sm">Export preferences</button>
             <button type="button" id="restore-settings" class="pc-btn pc-btn--secondary pc-btn--sm">Restore preferences</button>
@@ -606,13 +674,12 @@
       <section class="pc-section" id="sec-history">
         <header class="pc-section__head">
           <h2>History</h2>
-          <p>Recent optimizations stored locally on this device.</p>
         </header>
         <div class="pc-card pc-grid-2">
           <label class="pc-switch control-row">
             <input type="checkbox" role="switch" id="recordHistory">
             <span class="pc-switch__track"><span class="pc-switch__thumb"></span></span>
-            <span><strong>Save new history</strong><small>Switch off to pause recording. Existing entries stay on this device.</small></span>
+            <span><strong>Save new history</strong><small>Switch off to pause recording.</small></span>
           </label>
             <div class="pc-field">
               <label class="pc-field__label" for="max-history">History entries kept</label>

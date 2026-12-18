@@ -1,3 +1,4 @@
+import { preferencesEditor } from './preferences-ui.js';
 import { gatewayIssue, verifyRoute, safeModel, STATS, discoverModels, portableSettings } from '../shared/local-tools.js';
 import { gatewayKey, detectSecrets } from '../shared/secrets.js';
 import {
@@ -100,6 +101,8 @@ document.addEventListener('DOMContentLoaded', async () => {
   };
 
   const settings = await getSettings();
+  const preferences=preferencesEditor(settings,syncDirtyState);
+  let preferenceSnapshot=preferences.snapshot();
   const extraControls = Object.fromEntries(Array.from(document.querySelectorAll(
     '#workflow-controls input, #reply-preferences input, #reply-preferences select, #reply-preferences textarea, #freellmapiTimeout, #variantCount, #includePageContext, #suggestedRepliesEnabled, #recordHistory'
   ), c => [c.id, c]));
@@ -221,7 +224,7 @@ document.addEventListener('DOMContentLoaded', async () => {
 
   function syncDirtyState() {
     if (savedSnapshot === null) return;
-    isDirty = Object.entries(getFormState()).some(([key, value]) => savedSnapshot[key] !== value);
+    isDirty = preferenceSnapshot!==preferences.snapshot() || Object.entries(getFormState()).some(([key, value]) => savedSnapshot[key] !== value);
     $('discard-edits').hidden = !isDirty;
     $('widget-note').hidden = el.widgetToggle.checked ||
       !el.quickRepairToggle.checked;
@@ -1722,7 +1725,10 @@ document.addEventListener('DOMContentLoaded', async () => {
     if (el.saveBtn.disabled) return;
     const submitted = getFormState();
     const patch = Object.fromEntries(Object.entries(submitted).filter(([key, value]) => savedSnapshot[key] !== value));
-    if (!Object.keys(patch).length) return;
+    if(preferenceSnapshot!==preferences.snapshot()){
+      try {Object.assign(patch,preferences.patch())}catch(e){toast(e.message,'danger');return}
+    }
+    if (!Object.keys(patch).length){preferenceSnapshot=preferences.snapshot();syncDirtyState();return}
 
     el.saveBtn.disabled = true;
     $('discard-edits').disabled = true;
@@ -1742,6 +1748,7 @@ document.addEventListener('DOMContentLoaded', async () => {
         if (patch[field] === '') patch[field] = PROVIDER_DEFAULTS[engine].model;
       }
       const saved = await writeUserData('saveSettings', patch);
+      preferences.saved(saved);preferenceSnapshot=preferences.snapshot();
       const current = getFormState();
       for (const [key, control] of Object.entries(getSettingControls())) {
         const value = saved[key];
