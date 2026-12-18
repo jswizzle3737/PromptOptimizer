@@ -395,7 +395,7 @@ document.addEventListener('DOMContentLoaded', async () => {
   action.replaceChildren(new Option('Default',''),...QUICK_ACTIONS.filter(a=>a.id!=='workflow'||settings.workflows.length).map(a=>new Option(a.label,a.id)));
   const simple=()=>document.body.dataset.view==='simple';
   const plan=()=>({engine:state.engine,quickAction:action.value||(simple()?'improve':undefined),
-    profileId:profile.value,workflowId:workflow.value,variantCount:simple()?1:state.variantCount,
+    profileId:profile.value,workflowId:workflow.value,variantCount:simple()||action.value==='workflow'||(action.value&&state.engine==='offline')?1:state.variantCount,
     language:lang.value,instruction:action.value==='custom'?byId('instructions').value:'',
     context:el.contextToggle.checked});
   const estimate=mountEstimate({container:byId('estimate-slot'),draft:el.rawPrompt,read:plan});
@@ -510,6 +510,7 @@ document.addEventListener('DOMContentLoaded', async () => {
       t.setAttribute('aria-selected', String(selected));
       t.setAttribute('tabindex', selected ? '0' : '-1');
     });
+    if (action.value) {action.value='';refreshTools()}
     state.framework = id;
     if (focus) target.focus();
     scheduleSessionSave();
@@ -644,6 +645,7 @@ document.addEventListener('DOMContentLoaded', async () => {
         stopWaitTimer();
         el.rawPrompt.value = item.original || '';
         el.charCounter.textContent = String(el.rawPrompt.value.length);
+        generated='';resultTabs.clear();
         state.latest = item.optimized || '';
         state.original = item.original || '';
         state.resultEngine = item.engine || '';
@@ -1097,8 +1099,9 @@ document.addEventListener('DOMContentLoaded', async () => {
     saveSheet.close();
     clarifySheet.close();
     secretNotice.hide();
-    const waitLabel = isOptimize && state.variantCount > 1
-      ? `Generating ${state.variantCount} variants…`
+    const requestedVariants=payload.variantCount||1;
+    const waitLabel = isOptimize && requestedVariants > 1
+      ? `Generating ${requestedVariants} variants…`
       : (isOptimize ? 'Optimizing…' : 'Refining…');
     setStatus(waitLabel, 'neutral');
     el.degradedNotice.hidden = true;
@@ -1133,8 +1136,8 @@ document.addEventListener('DOMContentLoaded', async () => {
         streamed = base;
         const label = ENGINE_LABELS[engine] || engine;
         const withModel = model ? `${label} (${model})` : label;
-        const engineWait = isOptimize && state.variantCount > 1
-          ? `${withModel} (${state.variantCount} variants)…`
+        const engineWait = isOptimize && requestedVariants > 1
+          ? `${withModel} (${requestedVariants} variants)…`
           : `${withModel}…`;
         if (base) {
           setStatus(engineWait, 'neutral');
@@ -1150,7 +1153,7 @@ document.addEventListener('DOMContentLoaded', async () => {
       },
       onStatus: info => {
         if (!state.busy) return;
-        if (info?.type==='workflow') {setStatus('Step '+info.index+' of '+info.total+' · '+actionLabel(info.action),'neutral');return}
+        if (info?.kind==='workflow') {setStatus('Step '+info.index+' of '+info.total+' · '+actionLabel(info.action),'neutral');return}
         const waitSec = info?.delayMs ? `${Math.max(1, Math.round(info.delayMs / 1000))}s` : '';
         const why = info?.status === 429 ? 'Rate limited (429)' : (info?.reason || 'Retrying');
         const msg = `${why}${waitSec ? `, retrying in ${waitSec}…` : ', retrying…'}`;
@@ -1227,7 +1230,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     const context = await pageContext();
     if (revision !== draftRevision) return;
     await runRequest({
-      ...plan(), quickAction:task||plan().quickAction,
+      ...plan(), ...(task?{quickAction:task,variantCount:1}:{}),
       action: 'optimize',text,host,
       context
     });
@@ -1295,6 +1298,7 @@ document.addEventListener('DOMContentLoaded', async () => {
 
   /* Page context: opt-in, remembered. */
   el.contextToggle.checked = Boolean(settings.includePageContext);
+  estimate.refresh();
   el.contextToggle.addEventListener('change', () =>
     writeUserData('saveSettings', { includePageContext: el.contextToggle.checked }).catch(async error => {
       el.contextToggle.checked = (await getSettings()).includePageContext;
@@ -1329,6 +1333,7 @@ document.addEventListener('DOMContentLoaded', async () => {
       setLibraryOpen(false);
       pushUndoSnapshot();
       stopWaitTimer();
+      generated='';resultTabs.clear();
       state.lastData = null;
       state.latest = text;
       state.original = entry.original || '';

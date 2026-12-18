@@ -63,6 +63,8 @@ test('local metrics separate measured length from limited heuristics and store n
 test('versions are bounded, coalesce typing, retain redo candidates and reset with the draft', () => {
   const versions = createDraftVersions(3);
   versions.record('prompt', 'one');
+  versions.record('prompt', 'prompt');
+  assert.deepEqual(versions.list(), ['prompt', 'one']);
   versions.record('prompt', 'two');
   versions.record('prompt', 'one');
   assert.deepEqual(versions.list(), ['prompt', 'two', 'one']);

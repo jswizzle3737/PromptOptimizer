@@ -3252,6 +3252,43 @@ async function runTests() {
       }
       console.log(`✓ Star button auto-enhanced draft in-place via preconfigured RTF+offline without opening modal, then Undo restored original`);
 
+      // Verify the same selection and undo path that a user invokes from the star.
+      const partialEdit = await evalInIsolated(`(async () => {
+        const wait = ms => new Promise(r => setTimeout(r, ms));
+        const until = async fn => {
+          for (let i=0; i<80; i++) { if(fn()) return true; await wait(50); }
+          return false;
+        };
+        const ta = document.getElementById('prompt-textarea');
+        const shadow = document.getElementById('promptcraft-root-host').shadowRoot;
+        const find = selector => shadow.querySelector(selector);
+        const selected='Please write a report';
+        ta.value='Before '+selected+' after';
+        ta.focus();
+        ta.setSelectionRange(7,7+selected.length);
+        await wait(150);
+        find('#pc-star-btn').dispatchEvent(new MouseEvent('contextmenu',{bubbles:true,cancelable:true}));
+        if (!await until(()=>!find('#pc-quick-menu').hidden)) return 'menu did not open';
+        const shorten=[...shadow.querySelectorAll('#pc-quick-menu button')].find(b=>b.textContent==='Shorten');
+        if (!shorten) return 'no Shorten action';
+        shorten.click();
+        if (!await until(()=>find('#pc-result-text').textContent==='Write a report' && !find('#pc-insert-btn').disabled)) return 'rewrite unavailable';
+        if (find('#pc-raw-input').value!==selected) return 'incorrect selection';
+        find('#pc-review [data-tab=compare]').click();
+        if (!find('#pc-review del')) return 'no removal in comparison';
+        find('#pc-insert-btn').click();
+        if (!await until(()=>ta.value==='Before Write a report after')) return 'selection lost';
+        await wait(550);
+        ta.value+='!';
+        ta.dispatchEvent(new Event('input',{bubbles:true}));
+        find('.pc-toast__action')?.click();
+        return ta.value;
+      })()`, true);
+      if (partialEdit.result.value !== 'Before Write a report after!') {
+        throw new Error('Selection or guarded undo failed: '+JSON.stringify(partialEdit.result));
+      }
+      console.log('✓ Menu, word comparison, replacement and guarded undo preserve surrounding edits');
+
       // Test composer-shell anchoring (clears internal Send button, skips hidden backing textarea, enhances contenteditable)
       console.log('→ Testing content script composer-shell anchoring and contenteditable quick enhance on /composer...');
       isolatedContextId = null;

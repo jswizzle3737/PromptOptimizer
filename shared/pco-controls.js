@@ -140,6 +140,7 @@ export function createDraftVersions(limit=12) {
     record(source,text,editing=false) {
       if(!source || !text) return;
       if (list[0]!==source) {list=[source];typing=false}
+      if (text===source) {typing=false;return}
       if (text!==list.at(-1)) {
         if (typing && editing && list.length>1) list.pop();
         const existing=list.indexOf(text,1); if(existing>0)list.splice(existing,1);

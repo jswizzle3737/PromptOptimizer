@@ -1278,6 +1278,7 @@
         t.setAttribute('aria-selected', String(selected));
         t.setAttribute('tabindex', selected ? '0' : '-1');
       });
+      if (task.value) {task.value='';refreshTools()}
       activeFramework = id;
       $('#pc-framework-note').textContent = target.dataset.note;
       if (target.offsetParent) target.scrollIntoView({block:'nearest',inline:'nearest'});
@@ -1474,7 +1475,7 @@
     starBtn.addEventListener('click', e => {
       e.stopPropagation();
       const session=captureEdit(currentTargetElement,true);
-      if (session?.selection && quickState.mode==='idle') {
+      if (session?.selection && !isQuickBusy()) {
         openModal(session.selection.text,false,{session,selected:true}).then(()=>{
           if(editSession!==session) return;
           task.value=e.altKey?'grammar':'improve';
@@ -1542,6 +1543,7 @@
       optimizeBtn.title = next && canCancel ? 'Stop this request' : 'Optimize prompt (Ctrl+Enter)';
       askBtn.disabled = next;
       refreshReview();refreshTools();
+      for (const b of root.querySelectorAll('[data-quick]')) b.disabled=next;
       syncOutputButtons();
       editableCtrl?.setEditable(Boolean(latest && !next));
       resultActions?.update({ ...actionState(), busy: next });
@@ -1766,7 +1768,7 @@
       engine, quickAction:task.value || (simple()?'improve':undefined),
       profileId:profileChoice.value, workflowId:workflow.value,
       instruction:task.value==='custom'?$('#pc-instruction').value:'',
-      language:language.value, variantCount:simple()?1:variantCount
+      language:language.value, variantCount:simple()||task.value==='workflow'||(task.value&&engine==='offline')?1:variantCount
     });
     const estimate = ds?.estimate?.mountEstimate({
       container:$('#pc-estimate'),draft:rawInput,
@@ -1992,8 +1994,9 @@
       saveSheet?.close(); // the result it was about is being replaced
       clarifySheet?.close();
       secretNotice?.hide();
-      const waitLabel = isOptimize && variantCount > 1
-        ? `Generating ${variantCount} variants…`
+      const requestedVariants=payload.variantCount||1;
+      const waitLabel = isOptimize && requestedVariants > 1
+        ? `Generating ${requestedVariants} variants…`
         : (isOptimize ? 'Optimizing…' : 'Refining…');
       setStatus(waitLabel, 'neutral');
       degradedNotice.hidden = true;
@@ -2032,8 +2035,8 @@
               streamed = base;
               const label = ENGINE_LABELS[name] || name;
               const withModel = model ? `${label} (${model})` : label;
-              const engineWait = isOptimize && variantCount > 1
-                ? `${withModel} (${variantCount} variants)…`
+              const engineWait = isOptimize && requestedVariants > 1
+                ? `${withModel} (${requestedVariants} variants)…`
                 : `${withModel}…`;
               if (base) {
                 setStatus(engineWait, 'neutral');
@@ -2049,7 +2052,7 @@
             },
             onStatus: info => {
               if (!busy) return;
-              if (info?.type==='workflow') {setStatus('Step '+info.index+' of '+info.total+' · '+actionName(info.action),'neutral');return}
+              if (info?.kind==='workflow') {setStatus('Step '+info.index+' of '+info.total+' · '+actionName(info.action),'neutral');return}
               const waitSec = info?.delayMs ? `${Math.max(1, Math.round(info.delayMs / 1000))}s` : '';
               const why = info?.status === 429 ? 'Rate limited (429)' : (info?.reason || 'Retrying');
               const msg = `${why}${waitSec ? `, retrying in ${waitSec}…` : ', retrying…'}`;
@@ -2081,7 +2084,7 @@
       } catch (err) {
         if (revision !== draftRevision) return;
         stopWaitTimer();
-        if (isOptimize) {
+        if (isOptimize && !preRunSnapshot) {
           degradedNotice.hidden = true;
           resultText.hidden = true;
           placeholder.hidden = false;
@@ -3641,6 +3644,7 @@
           return;
         }
         selectFrameworkTab(framework);
+        if (command==='shorten') {task.value=command;refreshTools()}
       }
       setStatus('Review your draft and click Optimize.', 'neutral');
     }, true);
