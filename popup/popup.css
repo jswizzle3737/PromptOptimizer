@@ -3,10 +3,9 @@
    Layout only. Every color resolves to a token from shared/theme.css.
    ========================================================================== */
 
-html { width: 440px; height: 600px; }
+html { height: 100%; }
 body {
-  width: min(440px, 100vw);
-  height: min(600px, 100vh);
+  height: 100vh;
   display: flex;
   flex-direction: column;
   overflow: hidden;

@@ -16,7 +16,7 @@ const manifest = JSON.parse(readFileSync(join(root, 'manifest.json'), 'utf8'));
 if (!/^\d+\.\d+\.\d+$/.test(manifest.version)) throw Error('Invalid extension version');
 
 const needed = [
-  'manifest.json', manifest.background.service_worker, manifest.action.default_popup,
+  'manifest.json', manifest.background.service_worker, manifest.side_panel.default_path,
   manifest.options_ui.page, 'offscreen/offscreen.html', 'offscreen/offscreen.js',
   ...Object.values(manifest.icons),
   ...manifest.content_scripts.flatMap(c => [...c.js, ...(c.css || [])]),

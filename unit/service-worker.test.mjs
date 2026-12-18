@@ -18,7 +18,7 @@ function resetBehaviour() {
   Object.assign(behaviour, {
     sendMessage: async () => ({ opened: true }),
     executeScript: async () => undefined,
-    openPopup: async () => undefined,
+    openPanel: async () => undefined,
     contains: async () => true,
     queryTabs: async () => [{ id: 7 }]
   });
@@ -59,8 +59,12 @@ Object.assign(globalThis.chrome, {
     registerContentScripts: async list => { calls.push(['register', list[0].id, list[0].matches]); registered.push(...list); },
     unregisterContentScripts: async ({ ids }) => { calls.push(['unregister', ids]); registered = registered.filter(s => !ids.includes(s.id)); }
   },
+  sidePanel: {
+    setOptions: async o => { calls.push(['panelOptions', o]); },
+    open: async options => { calls.push(['openPanel']); return behaviour.openPanel(options); }
+  },
   action: {
-    openPopup: async options => { calls.push(["openPopup"]); return behaviour.openPopup(options); },
+    onClicked: on('action'),
     setBadgeText: async o => { calls.push(['badge', o.text]); },
     setTitle: async o => { calls.push(['title', o.title]); }
   }
@@ -114,7 +118,7 @@ test('a tab with no content script gets one injected, then the message', async (
 test('delivered but unacknowledged modal request retries injection and falls back safely', async () => {
   behaviour.sendMessage = async () => undefined;
   await fire('menu', { menuItemId: 'promptcraft-optimize-selection', selectionText: 'synthetic draft' }, { id: 7 });
-  assert.deepEqual(names().filter(n => n !== 'query'), ['sendMessage', 'insertCSS', 'executeScript', 'sendMessage', 'openPopup']);
+  assert.deepEqual(names().filter(n => n !== 'query'), ['sendMessage', 'insertCSS', 'executeScript', 'sendMessage', 'panelOptions', 'openPanel']);
   assert.equal(stub.__session.promptcraft_pending.text, 'synthetic draft');
   assert.ok(!('promptcraft_pending' in stub));
 });
@@ -122,7 +126,7 @@ test('delivered but unacknowledged modal request retries injection and falls bac
 test('failed initialization response falls back; superseded request does not open a second surface', async () => {
   behaviour.sendMessage = async () => ({ opened: false });
   await fire('menu', { menuItemId: 'promptcraft-optimize-selection', selectionText: '' }, { id: 7 });
-  assert.ok(names().includes('openPopup'));
+  assert.ok(names().includes('openPanel'));
   calls.length = 0;
   behaviour.sendMessage = async () => ({ opened: false, superseded: true });
   await fire('command', 'open-optimizer', { id: 7 });
@@ -134,7 +138,7 @@ test('a page extensions cannot script falls back to the popup with the text park
   behaviour.executeScript = async () => { throw new Error('Cannot access a chrome:// URL'); };
   await fire('menu', { menuItemId: 'promptcraft-optimize-selection', selectionText: 'my draft' }, { id: 7 });
 
-  assert.ok(names().includes('openPopup'));
+  assert.ok(names().includes('openPanel'));
   assert.equal(stub.__session.promptcraft_pending.text, 'my draft');
   assert.equal(stub.__session.promptcraft_pending.autoRun, true);
   assert.ok(!('promptcraft_pending' in stub), 'never written to persistent storage');
@@ -143,7 +147,7 @@ test('a page extensions cannot script falls back to the popup with the text park
 test('if even the popup cannot open, the user is told through the badge', async () => {
   behaviour.sendMessage = async () => { throw new Error('nope'); };
   behaviour.executeScript = async () => { throw new Error('restricted'); };
-  behaviour.openPopup = async () => { throw new Error('no window'); };
+  behaviour.openPanel = async () => { throw new Error('no window'); };
   await fire('menu', { menuItemId: 'promptcraft-optimize-selection', selectionText: 'x' }, { id: 7 });
   assert.ok(calls.some(c => c[0] === 'badge' && c[1] === '!'));
   assert.ok(calls.some(c => c[0] === 'title'));
@@ -836,15 +840,24 @@ test('3.0 worker keeps instructions and aggregate learning private and ignores i
 
 test('toolbar launch targets the active top-level tab window without storing or running text',async()=>{
   const url='https://chatgpt.com/';
-  const sender={id:chrome.runtime.id,url,frameId:0,tab:{url,active:true,windowId:17}};
+  const sender={id:chrome.runtime.id,url,frameId:0,tab:{id:5,url,active:true,windowId:17}};
   let opened;
-  behaviour.openPopup=async options=>{opened=options};
+  behaviour.openPanel=async options=>{opened=options};
   const request={type:'OPEN_TOOLBAR'};
   for(const bad of [{...sender,frameId:1},{...sender,tab:{...sender.tab,active:false}}]){
     assert.equal((await send(request,bad)).success,false);
   }
   assert.equal(opened,undefined);
   assert.equal((await send(request,sender)).success,true);
-  assert.deepEqual(opened,{windowId:17});
+  assert.deepEqual(opened,{tabId:5});
+  assert.ok(calls.some(c=>c[0]==='panelOptions' && c[1].tabId===5 && c[1].path==='popup/popup.html' && c[1].enabled));
   assert.deepEqual(Object.keys(stub.__session),[]);
+});
+
+test('toolbar icon click opens the side panel for that tab',async()=>{
+  let opened;
+  behaviour.openPanel=async options=>{opened=options};
+  await fire('action',{id:11});
+  assert.deepEqual(opened,{tabId:11});
+  assert.ok(calls.some(c=>c[0]==='panelOptions' && c[1].tabId===11));
 });

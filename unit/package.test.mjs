@@ -17,7 +17,7 @@ test('every file the manifest or the email style bridge needs is in the ship lis
   const offscreenUrl = bridge.match(/OFFSCREEN_URL = '([^']+)'/)[1];
   const needed = [
     manifest.background.service_worker,
-    manifest.action.default_popup,
+    manifest.side_panel.default_path,
     manifest.options_ui.page,
     offscreenUrl,
     ...Object.values(manifest.icons),

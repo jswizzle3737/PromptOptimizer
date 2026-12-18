@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "PromptOptimizer",
-  "version": "3.0.2",
+  "version": "3.0.3",
   "minimum_chrome_version": "140",
   "description": "Turn rough prompts into structured, high-performance ones, right inside ChatGPT, Claude, Gemini, Perplexity, Grok, Copilot and more.",
   "icons": {
@@ -10,13 +10,15 @@
     "128": "icons/icon-128.png"
   },
   "action": {
-    "default_popup": "popup/popup.html",
     "default_title": "PromptOptimizer",
     "default_icon": {
       "16": "icons/icon-16.png",
       "48": "icons/icon-48.png",
       "128": "icons/icon-128.png"
     }
+  },
+  "side_panel": {
+    "default_path": "popup/popup.html"
   },
   "background": {
     "service_worker": "background/service-worker.js",
@@ -112,7 +114,8 @@
     "contextMenus",
     "activeTab",
     "scripting",
-    "offscreen"
+    "offscreen",
+    "sidePanel"
   ],
   "host_permissions": [
     "http://127.0.0.1/*",
