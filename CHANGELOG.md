@@ -1,5 +1,11 @@
 # PromptOptimizer changes
 
+## Unreleased
+
+- Strengthen suggested-reply checks for consequential repository changes, including mixed-language instructions and Unicode punctuation.
+- Reject unexpected response fields, hidden display controls and contradictory refusal or tool-call output; recover valid fenced partial responses.
+- Add provider compatibility, multilingual and storage-quota regressions. No new extension permissions.
+
 ## 3.0.1
 
 - Open the toolbar editor directly from the star. Shift-click improves in place and Alt-click repairs typos.

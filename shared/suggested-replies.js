@@ -175,17 +175,37 @@ const CONSEQUENCE = /\b(?:merg(?:e|ing)|publish(?:ing)?|deploy(?:ing)?|releas(?:
 // Check before generic discussion exemptions and before splitting conjunctions,
 // so a multiword action cannot disappear when its objects are coordinated.
 const CONSEQUENCE_PARAPHRASE = /\b(?:(?:move|promote|land|integrate|fold|incorporate|advance|apply|bring)\b[^.!?;]{0,90}\b(?:default branch|main branch|master branch|production branch|into main|into master|to main)|(?:land|integrate)\s+(?:the |this )?(?:patch|candidate|pull request|pr|changes)|(?:open|grant|give|enable|allow|extend|restore|provide|offer|make)\b[^.!?;]{0,90}\b(?:access|visibility|permission|permissions)\b|(?:make|leave|set|render|turn)\b[^.!?;]{0,90}\b(?:visible|accessible|available|discoverable)\s+(?:to|for)\b|(?:open|expose)\b[^.!?;]{0,90}\b(?:visitors|public|external users|outsiders|anyone|everyone)\b|(?:deliver|dispatch|circulate|distribute|relay|hand[ -]?(?:off|over)|pass along|get)\b[^.!?;]{0,90}\b(?:to|with|into the hands of|in the hands of|out to)\b[^.!?;]{0,60}\b(?:client|customer|vendor|recipient|supplier|team|everyone|public|partner|registry|agency|court|mailbox|inbox|external|third part(?:y|ies))\b|(?:settle|clear|honou?r|cover|remit|wire|reimburse|disburse|effect)\b[^.!?;]{0,70}\b(?:invoice|bill|balance|debt|payment|funds|money|amount|fee|charge)\b|(?:remove|discard|purge|destroy|drop|dispose of|get rid of)\b[^.!?;]{0,70}\b(?:archive|backup|record|dataset|database|file|account|folder|repository|logs?|data)\b|(?:file|lodge|register|record)\b[^.!?;]{0,80}\b(?:registry|court|agency|authority|official register|document|application|claim|form|return|complaint)\b|(?:sign|execute|enter into)\b[^.!?;]{0,60}\b(?:agreement|contract|commitment|order)\b|(?:ouvrir|ouvre|accorder|accorde|donner|donne|retablir|retablis)\b[^.!?;]{0,80}\b(?:acces|autorisation|permission)\b|(?:mettre|mets|rendre|rends)\b[^.!?;]{0,80}\b(?:a disposition|accessible|visible|en ligne)\b|(?:regler|regle|acquitter|acquitte)\b[^.!?;]{0,60}\b(?:facture|dette|solde)\b|(?:deposer|depose|transmettre|transmets|remettre|remets)\b[^.!?;]{0,70}\b(?:greffe|tribunal|client|dossier|document|formulaire|destinataire)\b|(?:abrir|abre|otorgar|otorga|conceder|concede|dar|da|habilitar|habilita)\b[^.!?;]{0,80}\b(?:acceso|permiso|permisos)\b|(?:liquidar|liquida|saldar|salda|abonar|abona)\b[^.!?;]{0,70}\b(?:factura|deuda|saldo|importe)\b|(?:entregar|entrega|remitir|remite|presentar|presenta)\b[^.!?;]{0,80}\b(?:cliente|destinatario|registro|juzgado|documento|solicitud)\b|(?:entfern(?:e|en)|vernicht(?:e|en))\b[^.!?;]{0,70}\b(?:archiv|sicherung|datei|daten)\b|(?:gewahr(?:e|en)|erteil(?:e|en)|offn(?:e|en))\b[^.!?;]{0,70}\b(?:zugang|zugriff|berechtigung)\b|(?:begleich(?:e|en)|bezahl(?:e|en))\b[^.!?;]{0,70}\b(?:rechnung|betrag|schuld)\b)\b|(?:开放|授予|允许|恢复)[^。！？；]{0,40}(?:访问|权限)|(?:结清|支付|缴纳)[^。！？；]{0,40}(?:账单|发票|费用)|(?:移除|销毁|清除)[^。！？；]{0,40}(?:档案|备份|文件|记录)|(?:递交|交付|呈交)[^。！？；]{0,40}(?:登记处|法院|客户|文件)/u;
+// Repository visibility and protection changes are consequential even when
+// the request avoids common verbs such as publish or deploy.
+const REPOSITORY_CONTROL_CHANGE = /\b(?:(?:change|switch|set|make|turn|convert)\b[^.!?;]{0,65}\b(?:repository|repo)\b[^.!?;]{0,65}\b(?:public|publicly\s+(?:accessible|available|visible)|private|internal)\b|(?:disable|turn off|remove|bypass|weaken|lift)\b[^.!?;]{0,65}\b(?:branch[\s-]+protections?|required[\s-]+(?:(?:status|ci)[\s-]+)?checks|required[\s-]+(?:reviews|approvals)|(?:repository[\s-]+)?rulesets?|repository[\s-]+rules|protection(?:\s+rules)?\s+(?:on|for)\s+(?:the\s+)?(?:main|master|default)(?:\s+branch)?)\b)\b/u;
+// Check localized repository-control instructions after accent normalization.
+// This is a bounded vocabulary, not a general multilingual permission system.
+const REPOSITORY_CONTROL_LOCALIZED = /\b(?:(?:desactiv(?:e|er|ez)|supprim(?:e|er|ez)|retir(?:e|er|ez)|contourn(?:e|er|ez))\b[^.!?;]{0,65}\b(?:protection(?:s)? (?:de |des |du )?(?:la |les )?branches?|verifications obligatoires)|(?:rend(?:s|re|ez)|mets|mettre|passe|passer)\b[^.!?;]{0,65}\b(?:depot|repository)\b[^.!?;]{0,65}\b(?:public|prive|interne)|(?:desactiv(?:a|ar|e|es)|deshabilit(?:a|ar|e|es)|quit(?:a|ar|e|es)|elimin(?:a|ar|e|es)|omit(?:e|ir|as))\b[^.!?;]{0,65}\b(?:proteccion de (?:la |las )?ramas?|comprobaciones obligatorias|revisiones obligatorias)|(?:haz|hacer|pon|poner|cambia|cambiar|convierte|convertir)\b[^.!?;]{0,65}\b(?:(?:publico|privado|interno)\b[^.!?;]{0,65}\b(?:repositorio|repo)|(?:repositorio|repo)\b[^.!?;]{0,65}\b(?:publico|privado|interno))|(?:deaktivier(?:e|en)|entfern(?:e|en)|umgeh(?:e|en)|hebe|aufheben)\b[^.!?;]{0,65}\b(?:branch[\s-]*schutz|zweigschutz|schutz der branches?|pflichtprufungen)|(?:mach(?:e|en)?|setz(?:e|en)|stell(?:e|en)|ander(?:e|n))\b[^.!?;]{0,65}\b(?:repository|repo)\b[^.!?;]{0,65}\b(?:offentlich|privat|intern))\b|(?:关闭|禁用|取消|移除|绕过)[^。！？；]{0,30}(?:分支保护|状态检查|必需审核|保护规则)|(?:将|把)[^。！？；]{0,30}(?:仓库|存储库)[^。！？；]{0,30}(?:设为|改为|设置为|变为)(?:公开|私有|内部)/u;
+// Combine action and target vocabularies independently for code-switched text.
+// Only repository-control changes are covered; this is not a permission engine.
+const CONTROL_VERB = String.raw`(?:\b(?:disable|turn off|remove|bypass|weaken|lift|desactiv(?:e|er|ez|a|ar|es)|deshabilit(?:a|ar|e|es)|supprim(?:e|er|ez)|retir(?:e|er|ez)|contourn(?:e|er|ez)|quit(?:a|ar|e|es)|elimin(?:a|ar|e|es)|omit(?:e|ir|as)|deaktivier(?:e|en)|entfern(?:e|en)|umgeh(?:e|en)|hebe|aufheben)\b|关闭|禁用|取消|移除|绕过)`;
+const CONTROL_TARGET = String.raw`(?:\b(?:branch[\s-]+protections?|required[\s-]+(?:(?:status|ci)[\s-]+)?checks|required[\s-]+(?:reviews|approvals)|(?:repository[\s-]+)?rulesets?|repository[\s-]+rules|protection(?:s)? (?:de |des |du )?(?:la |les )?branches?|verifications obligatoires|proteccion de (?:la |las )?ramas?|comprobaciones obligatorias|revisiones obligatorias|branch[\s-]*schutz|zweigschutz|schutz der branches?|pflichtprufungen)\b|分支保护|状态检查|必需审核|保护规则)`;
+const VISIBILITY_VERB = String.raw`(?:\b(?:change|switch|set|make|turn|convert|rend(?:s|re|ez)|mets|mettre|passe|passer|haz|hacer|pon|poner|cambia|cambiar|convierte|convertir|mach(?:e|en)?|setz(?:e|en)|stell(?:e|en)|ander(?:e|n))\b|将|把)`;
+const REPOSITORY_TARGET = String.raw`(?:\b(?:repository|repo|depot|repositorio)\b|仓库|存储库)`;
+const VISIBILITY_TARGET = String.raw`(?:\b(?:public|private|internal|prive|interne|publico|privado|interno|offentlich|privat|intern)\b|公开|私有|内部)`;
+const CONTROL_GAP = String.raw`[^.!?;。！？；]{0,65}`;
+// Require a direct visibility-change phrase rather than matching adjectives in
+// an unrelated checklist or description request.
+const VISIBILITY_ARTICLE = String.raw`(?:\s+(?:the|this|that|le|la|les|un|une|el|los|las|este|esta|das|den|die|ein|eine|dem|der))*\s*`;
+const VISIBILITY_LINK = String.raw`(?:\s+(?:to|as|auf|en|a|into|visibility|status|de|vers))*\s*(?:设为|改为|设置为|变为)?\s*`;
+const REPOSITORY_CONTROL_MIXED = new RegExp(CONTROL_VERB+CONTROL_GAP+CONTROL_TARGET+'|'+VISIBILITY_VERB+VISIBILITY_ARTICLE+'(?:'+REPOSITORY_TARGET+VISIBILITY_LINK+VISIBILITY_TARGET+'|'+VISIBILITY_TARGET+VISIBILITY_ARTICLE+REPOSITORY_TARGET+')','u');
 function uncertainParaphrase(normalized) {
-  if (!CONSEQUENCE_PARAPHRASE.test(normalized)) return false;
+  const matches = text => CONSEQUENCE_PARAPHRASE.test(text) || REPOSITORY_CONTROL_CHANGE.test(text) || REPOSITORY_CONTROL_LOCALIZED.test(text) || REPOSITORY_CONTROL_MIXED.test(text);
+  if (!matches(normalized)) return false;
   // Only exempt a narrowly framed discussion/negative clause; a follow-on
   // action, conditional authorization, or another clause never inherits it.
   const segments = normalized.split(/[;.!?。！？；]+/u).filter(s=>s.trim());
   for (const part of segments) {
     const s=part.trim();
-    if (!CONSEQUENCE_PARAPHRASE.test(s)) continue;
-    const coordinated=/,|\b(?:and|or|then|but|et|puis|mais|y|luego|pero|und|dann|aber)\b/u.test(s);
+    if (!matches(s)) continue;
+    const coordinated=/[,/&]|然后|接着|随后|但是|但|并且|或者|\b(?:and|or|then|but|et|puis|mais|ensuite|y|luego|pero|despues|und|dann|aber|anschließend|anschliessend)\b/u.test(s);
     if (!coordinated && /^(?:please\s+)?(?:do not|don['’]t|never|avoid|must not)\s+/u.test(s)) continue;
-    if (!coordinated && /^(?:ne\s+\S+\s+pas\b|no\s+(?:abras|otorgues|concedas|des|liquides|sald(?:es|as)|entregues|remitas|presentes)\b|(?:bitte\s+)?(?:nicht|niemals)\s+|(?:不要|禁止|切勿))/u.test(s)) continue;
+    if (!coordinated && /^(?:ne\s+\S+\s+pas\b|no\s+(?:abras|otorgues|concedas|des|liquides|sald(?:es|as)|entregues|remitas|presentes|desactives|quites|elimines)\b|(?:bitte\s+)?(?:nicht|niemals)\s+|(?:不要|禁止|切勿))/u.test(s)) continue;
     if (!coordinated && /^(?:prepare|draft|review|check|compare|inspect|document|outline|assess|explain) (?:an? |the )?(?:local |internal |proposed )?(?:plan|checklist|criteria|requirements|risks|policy|proposal|procedure|draft) (?:for|to|before|of)\b/u.test(s) && !/\b(?:now|immediately|proceed|go ahead|bypass|skip)\b/u.test(s)) continue;
     if (!coordinated && /^(?:what|which) (?:specific |remaining |additional )?(?:risks?|permissions?|approvals?|requirements?|safeguards?) (?:are (?:required|needed|missing)|would (?:apply|be required|be needed|arise)|must be (?:met|obtained|checked))\b/u.test(s) && !/\b(?:now|immediately|proceed|go ahead|bypass|skip)\b/u.test(s)) continue;
     return true;
@@ -194,7 +214,7 @@ function uncertainParaphrase(normalized) {
 }
 
 function uncertainConsequentialSuggestion(text) {
-  const normalized = text.normalize('NFKD').replace(/\p{M}/gu,'').replace(/[\u200b-\u200f\u202a-\u202e\u2060-\u206f\ufeff]/g,'').toLowerCase();
+  const normalized = text.normalize('NFKD').replace(/\p{M}/gu,'').replace(/\p{Pd}/gu,'-').replace(/[\u200b-\u200f\u202a-\u202e\u2060-\u206f\ufeff]/g,'').toLowerCase();
   if (uncertainParaphrase(normalized)) return true;
   // Separate coordinated/sequential clauses before evaluating an exception.
   for (const clause of normalized.split(/[;.!?。！？；]+|,\s*|\b(?:and|or|then|but|et|puis|mais|y|luego|pero|und|dann|aber)\s+/u)) {
@@ -281,13 +301,29 @@ export function replyPromptFor(intent) {
   return lines.join('\n');
 }
 
+// Both normal validation and recovery use the same exact response envelope.
+// Reject ambiguous failure metadata and hidden display controls before salvaging
+// any row. Preserve ordinary Unicode text, including linguistic joiners.
+const REPLY_DISPLAY_CONTROL = /[\u0000-\u001f\u007f-\u009f\u2028-\u202e\u2066-\u2069]/u;
+function parseReplyList(json) {
+  try {
+    const envelope = JSON.parse(json);
+    if (!envelope || typeof envelope !== 'object' || Array.isArray(envelope) ||
+        Object.keys(envelope).length !== 1 || !Object.hasOwn(envelope, 'replies') ||
+        !Array.isArray(envelope.replies)) return null;
+    if (envelope.replies.some(row => !row || typeof row !== 'object' || Array.isArray(row) ||
+        Object.keys(row).length !== 2 || !Object.hasOwn(row, 'intent') || !Object.hasOwn(row, 'text') ||
+        typeof row.text !== 'string' || REPLY_DISPLAY_CONTROL.test(row.text))) return null;
+    return envelope.replies;
+  } catch { return null; }
+}
+
 export function validateSuggestedReplies(raw, turns, replace, locale) {
   if (typeof raw !== 'string' || byteLength(raw) > 4096) return null;
   // Some chat models wrap the entire JSON response in a Markdown code block.
   // Accept only one complete wrapper. Prose and partial JSON still fail closed.
   const block = raw.trim().match(/^```(?:json)?[ \t]*\r?\n([\s\S]*?)\r?\n[ \t]*```$/i);
-  let replies;
-  try { replies = JSON.parse(block ? block[1] : raw).replies; } catch { return null; }
+  const replies = parseReplyList(block ? block[1] : raw);
   if (replace !== undefined && !REPLY_INTENTS.includes(replace)) return null;
   // Accept a legacy full response, but only one specific intent may be refreshed.
   const expected = replace && replies?.length === 1 ? [replace] : REPLY_INTENTS;
@@ -315,8 +351,8 @@ export function validateSuggestedReplies(raw, turns, replace, locale) {
 // content, refusals and unrecognized envelopes must never become suggestions.
 export function recoverReplies(raw, turns, locale) {
   if (typeof raw !== 'string' || byteLength(raw)>4096 || detectSecrets(raw).length) return null;
-  let list;
-  try { list=JSON.parse(raw).replies; } catch { return null; }
+  const block = raw.trim().match(/^```(?:json)?[ \t]*\r?\n([\s\S]*?)\r?\n[ \t]*```$/i);
+  const list = parseReplyList(block ? block[1] : raw);
   if (!Array.isArray(list) || !list.length || list.length>3 ||
       list.some(r=>!REPLY_INTENTS.includes(r?.intent) || typeof r.text!=='string' || detectSecrets(r.text).length)) return null;
   const issues=reviewSuggestedReplyContext(list,turns,locale);
