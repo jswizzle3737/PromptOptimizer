@@ -17,13 +17,13 @@ import {
 import { readSavedEmailStyle } from './email-style-bridge.js';
 import { GMAIL_ORIGIN, EMAIL_TASKS, EMAIL_STYLE_KEY, normalizeEmailStyle } from '../shared/email-draft.js';
 import { isEngine } from '../shared/engines.js';
-import { detectSecrets } from '../shared/secrets.js';
+import { detectSecrets, privateHistoryText } from '../shared/secrets.js';
 import { validateReplyContext, allowedReplySender } from '../shared/suggested-replies.js';
 import { createSuggestedRepliesWorker } from './suggested-replies.js';
 import {
-  protectHistory, addHistoryEntry, removeHistoryEntry, clearHistory, saveSettings, getSettings, getSites, optimizationPatch, setPendingPrompt, clearPendingPrompt, SITES_KEY, migrateTheme, isFreeOpenRouterModel
+  protectHistory, addHistoryEntry, removeHistoryEntry, clearHistory, saveSettings, getSettings, getSites, optimizationPatch, setPendingPrompt, clearPendingPrompt, SITES_KEY, migrateTheme, isFreeOpenRouterModel, MAX_HISTORY_MAX, HISTORY_TEXT_LIMIT
 } from '../shared/storage.js';
-import { saveToLibrary, updateLibraryEntry, deleteLibraryEntry, getLibrary, collectLabels } from '../shared/library.js';
+import { saveToLibrary, updateLibraryEntry, deleteLibraryEntry, getLibrary, collectLabels, LIBRARY_KEY, LIMITS as LIBRARY_LIMITS, normalizeLabels, deriveTitle } from '../shared/library.js';
 import { getFrameworks, saveFrameworks, upsertFramework, deleteFramework, resetFrameworksToDefault } from '../shared/frameworks.js';
 
 const MENU_ID = 'promptcraft-optimize-selection';
@@ -585,6 +585,42 @@ const USER_WRITES = new Map([
   ['saveToLibrary', entry => saveToLibrary(entry)],
   ['updateLibraryEntry', ({ id, patch }) => updateLibraryEntry(id, patch)],
   ['deleteLibraryEntry', id => deleteLibraryEntry(id)],
+  ['replaceLibrary', async entries => {
+    if (!Array.isArray(entries)) throw new Error('Invalid library payload.');
+    const clean = entries
+      .filter(e => e && typeof e.id === 'string' && typeof e.text === 'string' && e.text.trim())
+      .slice(0, LIBRARY_LIMITS.entries)
+      .map(e => ({
+        id: e.id.slice(0, 128),
+        title: (String(e.title ?? '').trim() || deriveTitle(e.text)).slice(0, LIBRARY_LIMITS.title),
+        text: String(e.text).trim().slice(0, LIBRARY_LIMITS.text),
+        original: String(e.original ?? '').trim().slice(0, LIBRARY_LIMITS.text),
+        labels: normalizeLabels(e.labels),
+        framework: String(e.framework ?? '').slice(0, 64),
+        engine: String(e.engine ?? '').slice(0, 64),
+        createdAt: Number(e.createdAt) || Date.now(),
+        updatedAt: Number(e.updatedAt) || Date.now()
+      }));
+    await chrome.storage.local.set({ [LIBRARY_KEY]: clean });
+    return clean;
+  }],
+  ['replaceHistory', async entries => {
+    if (!Array.isArray(entries)) throw new Error('Invalid history payload.');
+    const clean = entries
+      .filter(e => e && typeof e.id === 'string' && typeof e.optimized === 'string' && e.optimized.trim())
+      .slice(0, MAX_HISTORY_MAX)
+      .map(e => ({
+        id: e.id.slice(0, 128),
+        timestamp: Number(e.timestamp) || Date.now(),
+        original: privateHistoryText(String(e.original ?? '')).slice(0, HISTORY_TEXT_LIMIT),
+        optimized: privateHistoryText(String(e.optimized)).slice(0, HISTORY_TEXT_LIMIT),
+        engine: String(e.engine ?? 'offline').slice(0, 64),
+        framework: String(e.framework ?? '').slice(0, 64),
+        degraded: Boolean(e.degraded)
+      }));
+    await chrome.storage.local.set({ promptcraft_history: clean });
+    return clean;
+  }],
   ['saveFrameworks', frameworks => saveFrameworks(frameworks)],
   ['upsertFramework', framework => upsertFramework(framework)],
   ['deleteFramework', id => deleteFramework(id)],

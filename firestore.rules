@@ -1,0 +1,292 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Pillar 0: Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // ── Hardened Global Primitives ─────────────────────────────────────────
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(userId) {
+      return isVerifiedUser() && request.auth.uid == userId;
+    }
+
+    // Master Gate relational check: parent profile must exist
+    function hasUserProfile(userId) {
+      return exists(/databases/$(database)/documents/users/$(userId));
+    }
+
+    // ── Validation Blueprints (Anti-Update-Gap) ────────────────────────────
+
+    function isValidUserProfile(data) {
+      return data.keys().hasAll(['uid', 'email', 'displayName', 'photoURL', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'email', 'displayName', 'photoURL', 'createdAt', 'updatedAt'])
+        && isValidId(data.uid)
+        && data.uid == request.auth.uid
+        && data.email is string && data.email.size() >= 3 && data.email.size() <= 320
+        && data.displayName is string && data.displayName.size() <= 120
+        && data.photoURL is string && data.photoURL.size() <= 500
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidUserPreferences(data) {
+      return data.keys().hasAll([
+          'uid', 'uiMode', 'theme', 'modeId', 'optimizationIntensity', 'outputLanguage',
+          'preferredFramework', 'variantCount', 'maxHistoryItems', 'recordHistory',
+          'enableFloatingWidget', 'quickRepairEnabled', 'suggestedRepliesEnabled',
+          'showDiffView', 'autoFramework', 'replyLocale', 'emailLocale',
+          'replyTone', 'replyLength', 'favoriteActions', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'uid', 'uiMode', 'theme', 'modeId', 'optimizationIntensity', 'outputLanguage',
+          'preferredFramework', 'variantCount', 'maxHistoryItems', 'recordHistory',
+          'enableFloatingWidget', 'quickRepairEnabled', 'suggestedRepliesEnabled',
+          'showDiffView', 'autoFramework', 'replyLocale', 'emailLocale',
+          'replyTone', 'replyLength', 'favoriteActions', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.uid)
+        && data.uid == request.auth.uid
+        && data.uiMode is string && data.uiMode.size() <= 16 && data.uiMode in ['simple', 'advanced']
+        && data.theme is string && data.theme.size() >= 1 && data.theme.size() <= 32 && data.theme.matches('^[a-z0-9-]+$')
+        && data.modeId is string && data.modeId.size() >= 1 && data.modeId.size() <= 32 && data.modeId.matches('^[a-z0-9-]+$')
+        && data.optimizationIntensity is string && data.optimizationIntensity.size() <= 16 && data.optimizationIntensity in ['light', 'balanced', 'aggressive']
+        && data.outputLanguage is string && data.outputLanguage.size() >= 1 && data.outputLanguage.size() <= 32
+        && data.preferredFramework is string && data.preferredFramework.size() >= 1 && data.preferredFramework.size() <= 64 && data.preferredFramework.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.variantCount is int && data.variantCount >= 1 && data.variantCount <= 3
+        && data.maxHistoryItems is int && data.maxHistoryItems >= 5 && data.maxHistoryItems <= 100
+        && data.recordHistory is bool
+        && data.enableFloatingWidget is bool
+        && data.quickRepairEnabled is bool
+        && data.suggestedRepliesEnabled is bool
+        && data.showDiffView is bool
+        && data.autoFramework is bool
+        && data.replyLocale is string && data.replyLocale.size() >= 1 && data.replyLocale.size() <= 32
+        && data.emailLocale is string && data.emailLocale.size() >= 1 && data.emailLocale.size() <= 32
+        && data.replyTone is string && data.replyTone.size() <= 24 && data.replyTone in ['Professional', 'Casual', 'Direct', 'Friendly']
+        && data.replyLength is string && data.replyLength.size() <= 24 && data.replyLength in ['Short', 'Medium', 'Detailed']
+        && data.favoriteActions is list && data.favoriteActions.size() <= 11
+        && data.favoriteActions.hasOnly(['improve', 'shorten', 'expand', 'grammar', 'professional', 'friendly', 'legal', 'technical', 'translate', 'custom', 'workflow'])
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidSavedPrompt(data) {
+      return data.keys().hasAll([
+          'uid', 'title', 'text', 'original', 'labels', 'framework', 'engine',
+          'clientCreatedAt', 'clientUpdatedAt', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'uid', 'title', 'text', 'original', 'labels', 'framework', 'engine',
+          'clientCreatedAt', 'clientUpdatedAt', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.uid)
+        && data.uid == request.auth.uid
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 120
+        && data.text is string && data.text.size() >= 1 && data.text.size() <= 20000
+        && data.original is string && data.original.size() <= 20000
+        && data.labels is list && data.labels.size() <= 10
+        && (data.labels.size() == 0 || (data.labels[0] is string && data.labels[0].size() >= 1 && data.labels[0].size() <= 32))
+        && data.framework is string && data.framework.size() <= 64
+        && data.engine is string && data.engine.size() <= 64
+        && data.clientCreatedAt is int && data.clientCreatedAt >= 0
+        && data.clientUpdatedAt is int && data.clientUpdatedAt >= 0
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidCustomFramework(data) {
+      return data.keys().hasAll([
+          'uid', 'name', 'tagline', 'icon', 'systemPrompt', 'template',
+          'isDefault', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'uid', 'name', 'tagline', 'icon', 'systemPrompt', 'template',
+          'isDefault', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.uid)
+        && data.uid == request.auth.uid
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 80
+        && data.tagline is string && data.tagline.size() <= 240
+        && data.icon is string && data.icon.size() >= 1 && data.icon.size() <= 32
+        && data.systemPrompt is string && data.systemPrompt.size() <= 8000
+        && data.template is string && data.template.size() <= 8000
+        && (data.systemPrompt.size() > 0 || data.template.size() > 0)
+        && data.isDefault is bool
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidHistoryEntry(data) {
+      return data.keys().hasAll([
+          'uid', 'original', 'optimized', 'engine', 'framework', 'degraded',
+          'clientTimestamp', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'uid', 'original', 'optimized', 'engine', 'framework', 'degraded',
+          'clientTimestamp', 'createdAt'
+        ])
+        && isValidId(data.uid)
+        && data.uid == request.auth.uid
+        && data.original is string && data.original.size() <= 20000
+        && data.optimized is string && data.optimized.size() >= 1 && data.optimized.size() <= 20000
+        && data.engine is string && data.engine.size() <= 64
+        && data.framework is string && data.framework.size() <= 64
+        && data.degraded is bool
+        && data.clientTimestamp is int && data.clientTimestamp >= 0
+        && data.createdAt is timestamp;
+    }
+
+    // ── /users/{userId} (PII Isolated, Owner-Only) ─────────────────────────
+    match /users/{userId} {
+      allow get: if isOwner(userId) && isValidId(userId);
+      allow list: if false;
+
+      allow create: if isOwner(userId)
+        && isValidId(userId)
+        && isValidUserProfile(incoming())
+        && incoming().uid == userId
+        && incoming().email == request.auth.token.email
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isOwner(userId)
+        && isValidId(userId)
+        && isValidUserProfile(incoming())
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().email == request.auth.token.email
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'photoURL', 'email', 'updatedAt']);
+
+      allow delete: if isOwner(userId) && isValidId(userId);
+
+      // ── /users/{userId}/preferences/{prefId} ───────────────────────────
+      match /preferences/{prefId} {
+        allow get: if isOwner(userId) && isValidId(userId) && isValidId(prefId) && hasUserProfile(userId);
+        allow list: if isOwner(userId) && resource.data.uid == request.auth.uid && hasUserProfile(userId);
+
+        allow create: if isOwner(userId)
+          && isValidId(userId)
+          && prefId == 'portable'
+          && isValidUserPreferences(incoming())
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && hasUserProfile(userId);
+
+        allow update: if isOwner(userId)
+          && isValidId(userId)
+          && prefId == 'portable'
+          && isValidUserPreferences(incoming())
+          && incoming().uid == existing().uid
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'uiMode', 'theme', 'modeId', 'optimizationIntensity', 'outputLanguage',
+            'preferredFramework', 'variantCount', 'maxHistoryItems', 'recordHistory',
+            'enableFloatingWidget', 'quickRepairEnabled', 'suggestedRepliesEnabled',
+            'showDiffView', 'autoFramework', 'replyLocale', 'emailLocale',
+            'replyTone', 'replyLength', 'favoriteActions', 'updatedAt'
+          ])
+          && hasUserProfile(userId);
+
+        allow delete: if isOwner(userId) && isValidId(userId) && isValidId(prefId) && hasUserProfile(userId);
+      }
+
+      // ── /users/{userId}/prompts/{promptId} ─────────────────────────────
+      match /prompts/{promptId} {
+        allow get: if isOwner(userId) && isValidId(userId) && isValidId(promptId) && hasUserProfile(userId);
+        allow list: if isOwner(userId) && resource.data.uid == request.auth.uid && hasUserProfile(userId);
+
+        allow create: if isOwner(userId)
+          && isValidId(userId)
+          && isValidId(promptId)
+          && isValidSavedPrompt(incoming())
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && hasUserProfile(userId);
+
+        allow update: if isOwner(userId)
+          && isValidId(userId)
+          && isValidId(promptId)
+          && isValidSavedPrompt(incoming())
+          && incoming().uid == existing().uid
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'title', 'text', 'original', 'labels', 'framework', 'engine',
+            'clientUpdatedAt', 'updatedAt'
+          ])
+          && hasUserProfile(userId);
+
+        allow delete: if isOwner(userId) && isValidId(userId) && isValidId(promptId) && hasUserProfile(userId);
+      }
+
+      // ── /users/{userId}/frameworks/{frameworkId} ───────────────────────
+      match /frameworks/{frameworkId} {
+        allow get: if isOwner(userId) && isValidId(userId) && isValidId(frameworkId) && hasUserProfile(userId);
+        allow list: if isOwner(userId) && resource.data.uid == request.auth.uid && hasUserProfile(userId);
+
+        allow create: if isOwner(userId)
+          && isValidId(userId)
+          && isValidId(frameworkId)
+          && isValidCustomFramework(incoming())
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && hasUserProfile(userId);
+
+        allow update: if isOwner(userId)
+          && isValidId(userId)
+          && isValidId(frameworkId)
+          && isValidCustomFramework(incoming())
+          && incoming().uid == existing().uid
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'name', 'tagline', 'icon', 'systemPrompt', 'template', 'isDefault', 'updatedAt'
+          ])
+          && hasUserProfile(userId);
+
+        allow delete: if isOwner(userId) && isValidId(userId) && isValidId(frameworkId) && hasUserProfile(userId);
+      }
+
+      // ── /users/{userId}/history/{entryId} ──────────────────────────────
+      match /history/{entryId} {
+        allow get: if isOwner(userId) && isValidId(userId) && isValidId(entryId) && hasUserProfile(userId);
+        allow list: if isOwner(userId) && resource.data.uid == request.auth.uid && hasUserProfile(userId);
+
+        allow create: if isOwner(userId)
+          && isValidId(userId)
+          && isValidId(entryId)
+          && isValidHistoryEntry(incoming())
+          && incoming().createdAt == request.time
+          && hasUserProfile(userId);
+
+        allow update: if false;
+
+        allow delete: if isOwner(userId) && isValidId(userId) && isValidId(entryId) && hasUserProfile(userId);
+      }
+    }
+  }
+}

@@ -5,15 +5,30 @@ export function concise(text) {
   // Avoid editing literal, quoted or structured data.
   if (/[{}\x60<>"“”\n]|https?:|@|\b(?:verbatim|exactly|repeat)\b/i.test(text)) return text;
   const once = text.replace(/^(.{4,500}[.!?])(?:\s+\1)+$/u,'$1');
-  return once.replace(/^(?:(?:would|could|can) you (?:please )?|please[, ]+)+([a-z])(?=[a-z])/i,
-    (_,first)=>first.toUpperCase());
+  return once.replace(
+    /^(?:(?:i was wondering if you could|i would like you to|i want you to|i need you to|can you help me|could you help me|would you mind|would you|could you|can you)(?:\s+please)?[, ]+|please[, ]+)+([a-z])(?=[a-z])/i,
+    (_, first) => first.toUpperCase()
+  );
 }
 export function proofread(text) {
   if (/[{}\x60<>"“”]|https?:|@|\/|\b(?:verbatim|exactly|literal)\b/i.test(text)) return text;
-  const words = {teh:'the',adn:'and',recieve:'receive',seperate:'separate',adress:'address',occured:'occurred',thier:'their',wierd:'weird'};
-  return text.replace(/\b(teh|adn|recieve|seperate|adress|occured|thier|wierd)\b/gi,w=>{
-    const fix=words[w.toLowerCase()];
-    return w===w.toUpperCase()?fix.toUpperCase():w[0]===w[0].toUpperCase()?fix[0].toUpperCase()+fix.slice(1):fix;
+  const words = {
+    teh:'the', adn:'and', recieve:'receive', seperate:'separate', seperately:'separately',
+    adress:'address', occured:'occurred', occurence:'occurrence', thier:'their', wierd:'weird',
+    definately:'definitely', becuase:'because', untill:'until', accomodate:'accommodate',
+    enviroment:'environment', persistant:'persistent', calender:'calendar', impliment:'implement',
+    refernce:'reference', sucessful:'successful', existance:'existence', goverment:'government',
+    independant:'independent', neccessary:'necessary', privilage:'privilege', reccomend:'recommend',
+    responsiblity:'responsibility', arguement:'argument', commited:'committed', consistant:'consistent',
+    dependant:'dependent', efficency:'efficiency', maintainance:'maintenance', parrallel:'parallel',
+    performace:'performance', relavent:'relevant', requirment:'requirement', wich:'which',
+    hte:'the', taht:'that', tpyo:'typo', documnet:'document', sumary:'summary',
+    anaylze:'analyze', optmize:'optimize', repsonse:'response'
+  };
+  const re = new RegExp(`\\b(${Object.keys(words).join('|')})\\b`, 'gi');
+  return text.replace(re, w => {
+    const fix = words[w.toLowerCase()];
+    return w === w.toUpperCase() ? fix.toUpperCase() : w[0] === w[0].toUpperCase() ? fix[0].toUpperCase() + fix.slice(1) : fix;
   });
 }
 const actions={

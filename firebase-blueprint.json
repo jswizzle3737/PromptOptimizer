@@ -1,0 +1,387 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Authenticated PromptOptimizer account profile with isolated PII.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "description": "Firebase Authentication user UID.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "description": "Verified account email address.",
+          "minLength": 3,
+          "maxLength": 320
+        },
+        "displayName": {
+          "type": "string",
+          "description": "User display name.",
+          "maxLength": 120
+        },
+        "photoURL": {
+          "type": "string",
+          "description": "Optional avatar URL.",
+          "maxLength": 500
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the user profile was created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the user profile was last updated."
+        }
+      },
+      "required": [
+        "uid",
+        "email",
+        "displayName",
+        "photoURL",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "UserPreferences": {
+      "title": "UserPreferences",
+      "description": "Portable non-secret PromptOptimizer preferences synced across devices (API keys are never stored).",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "description": "Owner Firebase Auth UID.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "uiMode": {
+          "type": "string",
+          "enum": ["simple", "advanced"],
+          "maxLength": 16
+        },
+        "theme": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 32,
+          "pattern": "^[a-z0-9-]+$"
+        },
+        "modeId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 32,
+          "pattern": "^[a-z0-9-]+$"
+        },
+        "optimizationIntensity": {
+          "type": "string",
+          "enum": ["light", "balanced", "aggressive"],
+          "maxLength": 16
+        },
+        "outputLanguage": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 32
+        },
+        "preferredFramework": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "variantCount": {
+          "type": "integer",
+          "description": "Number of rewrites per optimization (1 to 3)."
+        },
+        "maxHistoryItems": {
+          "type": "integer",
+          "description": "Maximum local history entries kept (5 to 100)."
+        },
+        "recordHistory": {
+          "type": "boolean"
+        },
+        "enableFloatingWidget": {
+          "type": "boolean"
+        },
+        "quickRepairEnabled": {
+          "type": "boolean"
+        },
+        "suggestedRepliesEnabled": {
+          "type": "boolean"
+        },
+        "showDiffView": {
+          "type": "boolean"
+        },
+        "autoFramework": {
+          "type": "boolean"
+        },
+        "replyLocale": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 32
+        },
+        "emailLocale": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 32
+        },
+        "replyTone": {
+          "type": "string",
+          "enum": ["Professional", "Casual", "Direct", "Friendly"],
+          "maxLength": 24
+        },
+        "replyLength": {
+          "type": "string",
+          "enum": ["Short", "Medium", "Detailed"],
+          "maxLength": 24
+        },
+        "favoriteActions": {
+          "type": "array",
+          "description": "Up to 11 allowlisted quick action IDs."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "uid",
+        "uiMode",
+        "theme",
+        "modeId",
+        "optimizationIntensity",
+        "outputLanguage",
+        "preferredFramework",
+        "variantCount",
+        "maxHistoryItems",
+        "recordHistory",
+        "enableFloatingWidget",
+        "quickRepairEnabled",
+        "suggestedRepliesEnabled",
+        "showDiffView",
+        "autoFramework",
+        "replyLocale",
+        "emailLocale",
+        "replyTone",
+        "replyLength",
+        "favoriteActions",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "SavedPrompt": {
+      "title": "SavedPrompt",
+      "description": "A reusable prompt stored in the user's cloud-synced library.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "text": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 20000
+        },
+        "original": {
+          "type": "string",
+          "maxLength": 20000
+        },
+        "labels": {
+          "type": "array",
+          "description": "Up to 10 short string labels (<= 32 chars each)."
+        },
+        "framework": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "engine": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "clientCreatedAt": {
+          "type": "integer"
+        },
+        "clientUpdatedAt": {
+          "type": "integer"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "uid",
+        "title",
+        "text",
+        "original",
+        "labels",
+        "framework",
+        "engine",
+        "clientCreatedAt",
+        "clientUpdatedAt",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "CustomFramework": {
+      "title": "CustomFramework",
+      "description": "User-customized or custom-created optimizer framework persona.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "tagline": {
+          "type": "string",
+          "maxLength": 240
+        },
+        "icon": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 32
+        },
+        "systemPrompt": {
+          "type": "string",
+          "maxLength": 8000
+        },
+        "template": {
+          "type": "string",
+          "maxLength": 8000
+        },
+        "isDefault": {
+          "type": "boolean"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "uid",
+        "name",
+        "tagline",
+        "icon",
+        "systemPrompt",
+        "template",
+        "isDefault",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "HistoryEntry": {
+      "title": "HistoryEntry",
+      "description": "Sanitized prompt optimization history entry synced across devices.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "original": {
+          "type": "string",
+          "maxLength": 20000
+        },
+        "optimized": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 20000
+        },
+        "engine": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "framework": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "degraded": {
+          "type": "boolean"
+        },
+        "clientTimestamp": {
+          "type": "integer"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "uid",
+        "original",
+        "optimized",
+        "engine",
+        "framework",
+        "degraded",
+        "clientTimestamp",
+        "createdAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": {
+        "$ref": "#/entities/UserProfile"
+      },
+      "description": "Owner-only user profile document storing verified account identity."
+    },
+    "/users/{userId}/preferences/{prefId}": {
+      "schema": {
+        "$ref": "#/entities/UserPreferences"
+      },
+      "description": "Owner-only portable non-secret extension preferences (doc ID: portable)."
+    },
+    "/users/{userId}/prompts/{promptId}": {
+      "schema": {
+        "$ref": "#/entities/SavedPrompt"
+      },
+      "description": "Owner-only saved prompt library entries."
+    },
+    "/users/{userId}/frameworks/{frameworkId}": {
+      "schema": {
+        "$ref": "#/entities/CustomFramework"
+      },
+      "description": "Owner-only custom and edited optimizer frameworks."
+    },
+    "/users/{userId}/history/{entryId}": {
+      "schema": {
+        "$ref": "#/entities/HistoryEntry"
+      },
+      "description": "Owner-only sanitized optimization history entries."
+    }
+  }
+}

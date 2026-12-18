@@ -257,7 +257,11 @@ export const FRAMEWORK_TECHNIQUES = {
 const PERSONA_CHIP = {
   code: 'Code persona detected',
   writing: 'Writing persona detected',
-  analysis: 'Analysis persona detected'
+  analysis: 'Analysis persona detected',
+  legal: 'Legal persona detected',
+  security: 'Security persona detected',
+  product: 'Product persona detected',
+  research: 'Research persona detected'
 };
 
 /**

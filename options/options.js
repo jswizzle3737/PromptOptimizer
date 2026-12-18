@@ -18,6 +18,7 @@ import { getFrameworks } from '../shared/frameworks.js';
 import { createSelect, escapeHtml } from '../shared/select.js';
 import { THEMES, createThemePicker, applyTheme, watchTheme, getTheme } from '../shared/theme-picker.js';
 import { icon, hydrateIcons, ICON_NAMES, isEmoji, iconValue } from '../shared/icons.js';
+import { initCloudSyncUI } from './cloud-sync-ui.js';
 
 const CUSTOM_MODEL = '__custom__';
 const DEFAULT_FALLBACK_MODEL = '__default__';
@@ -1949,5 +1950,17 @@ document.addEventListener('DOMContentLoaded', async () => {
         btn.textContent = 'Test';
       }
     });
+  });
+
+  initCloudSyncUI({
+    getSettings,
+    getLibrary,
+    getFrameworks,
+    getHistory,
+    writeUserData,
+    onSynced: async () => {
+      await Promise.all([refreshFrameworks(), refreshLibrary(), refreshHistory()]);
+    },
+    toast
   });
 });

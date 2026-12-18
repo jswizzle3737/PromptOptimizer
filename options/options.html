@@ -63,6 +63,7 @@
         <a href="#sec-library" class="pc-nav__item"><span data-icon="bookmark"></span>Library</a>
         <span class="pc-label pc-nav__heading">Your data</span>
         <a href="#sec-sites" class="pc-nav__item"><span data-icon="shield"></span>Site access</a>
+        <a href="#sec-cloud-sync" class="pc-nav__item"><span data-icon="cloud"></span>Cloud sync</a>
         <a href="#sec-backup" class="pc-nav__item"><span data-icon="branch"></span>Usage & backup</a>
         <a href="#sec-history" class="pc-nav__item" id="history-nav-link"><span data-icon="clock"></span>History</a>
       </nav>
@@ -638,6 +639,51 @@
         <div class="pc-card">
           <h3>Sites you added</h3>
           <div id="extra-sites"></div>
+        </div>
+      </section>
+
+      <section class="pc-section" id="sec-cloud-sync">
+        <header class="pc-section__head">
+          <h2>Cloud sync</h2>
+          <p>Sync your saved prompts, custom frameworks, portable preferences, and sanitized history across devices with Firebase. API keys and credentials stay strictly in this browser.</p>
+        </header>
+        <div class="pc-card pc-cloud-card">
+          <div id="cloud-signed-out" class="pc-cloud-row">
+            <div class="pc-cloud-copy">
+              <h3>Connect with Google</h3>
+              <p class="pc-field__hint">Your cloud data is stored privately under your verified Google account and protected by owner-only Firestore security rules.</p>
+            </div>
+            <div class="pc-btnrow">
+              <button type="button" id="cloud-signin-btn" class="pc-btn pc-btn--primary pc-btn--md">
+                <span data-icon="cloud" data-icon-size="14"></span>
+                <span>Sign in with Google</span>
+              </button>
+            </div>
+          </div>
+
+          <div id="cloud-signed-in" class="pc-cloud-signedin" hidden>
+            <div class="pc-cloud-account">
+              <img id="cloud-user-avatar" class="pc-cloud-avatar" alt="" hidden>
+              <div class="pc-cloud-identity">
+                <strong id="cloud-user-name"></strong>
+                <span id="cloud-user-email" class="pc-field__hint"></span>
+              </div>
+              <button type="button" id="cloud-signout-btn" class="pc-btn pc-btn--ghost pc-btn--sm">Sign out</button>
+            </div>
+            <div class="pc-btnrow">
+              <button type="button" id="cloud-sync-btn" class="pc-btn pc-btn--primary pc-btn--sm">
+                <span data-icon="refresh" data-icon-size="13"></span>
+                <span>Sync now</span>
+              </button>
+              <button type="button" id="cloud-pull-btn" class="pc-btn pc-btn--secondary pc-btn--sm">Pull from cloud</button>
+              <button type="button" id="cloud-push-btn" class="pc-btn pc-btn--secondary pc-btn--sm">Push to cloud</button>
+            </div>
+          </div>
+
+          <div class="pc-cloud-meta">
+            <p id="cloud-sync-status" class="pc-field__hint" role="status"></p>
+            <p id="cloud-sync-counts" class="pc-field__hint"></p>
+          </div>
         </div>
       </section>
 

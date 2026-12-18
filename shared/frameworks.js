@@ -478,10 +478,14 @@ export async function resetFrameworksToDefault() {
   return DEFAULT_FRAMEWORKS;
 }
 
-/* Persona cues for the offline heuristic. Precedence: code, then writing, then analysis. */
-const CODE_CUES = /\b(?:code\w*|debug\w*|bugs?|functions?|python|javascript|css|golang|goroutines?|rust)\b|\b(?:in|using|with) go\b/i;
-const WRITING_CUES = /\b(?:write|writer|rewrite|article|blog|email|copy)s?\b/i;
-const ANALYSIS_CUES = /\b(?:analy[sz]e|analysis|data|metrics?|reports?|sql)\b/i;
+/* Persona cues for the offline heuristic. Precedence: code, writing, analysis, legal, security, product, research. */
+const CODE_CUES = /\b(?:code\w*|debug\w*|bugs?|functions?|python|javascript|typescript|css|golang|goroutines?|rust|refactor\w*|sql|regex|docker|kubernetes|api endpoint|unit tests?)\b|\b(?:in|using|with) go\b/i;
+const WRITING_CUES = /\b(?:write|writer|rewrite|article|blog|email|copy|memo|press release|newsletter|cover letter)s?\b/i;
+const ANALYSIS_CUES = /\b(?:analy[sz]e|analysis|data|metrics?|reports?|sql|forecast\w*|cohort|funnel|dashboard|kpi)\b/i;
+const LEGAL_CUES = /\b(?:contract|clause|nda|statute|liability|litigation|jurisdiction|compliance|governing law|indemnit\w*|privacy policy|terms of service|counsel|patent)\b/i;
+const SECURITY_CUES = /\b(?:security|vulnerabilit\w*|threat model|owasp|pentest\w*|xss|csrf|ssrf|injection|encryption|zero[- ]trust|iam|rbac|cve)\b/i;
+const PRODUCT_CUES = /\b(?:prd|product spec|roadmap|onboarding|user journey|wireframe|feature spec|acceptance criteria|release notes?|postmortem|rfc)\b/i;
+const RESEARCH_CUES = /\b(?:research|literature review|primary sources?|citations?|fact[- ]check|survey|study|benchmark|whitepaper)\b/i;
 
 /**
  * Extract the offline heuristic's read of a draft: persona, audience,
@@ -491,7 +495,7 @@ const ANALYSIS_CUES = /\b(?:analy[sz]e|analysis|data|metrics?|reports?|sql)\b/i;
  * "category", and "write" on "overwrite".
  *
  * @returns {{ persona: string, audience: string, deliverable: string,
- *             signal: 'code' | 'writing' | 'analysis' | null }}
+ *             signal: 'code' | 'writing' | 'analysis' | 'legal' | 'security' | 'product' | 'research' | null }}
  */
 export function analyzePromptSignals(trimmed) {
   let persona = 'Senior Domain Expert';
@@ -514,6 +518,26 @@ export function analyzePromptSignals(trimmed) {
     persona = 'Data Scientist';
     audience = 'Technical and leadership teams';
     deliverable = 'Findings supported by the supplied data';
+  } else if (LEGAL_CUES.test(trimmed)) {
+    signal = 'legal';
+    persona = 'Commercial Legal Counsel';
+    audience = 'Business stakeholders and legal reviewers';
+    deliverable = 'Risk-ranked legal analysis tied to specific clauses';
+  } else if (SECURITY_CUES.test(trimmed)) {
+    signal = 'security';
+    persona = 'Application Security Engineer';
+    audience = 'Engineering and security teams';
+    deliverable = 'Prioritized security findings with concrete mitigations';
+  } else if (PRODUCT_CUES.test(trimmed)) {
+    signal = 'product';
+    persona = 'Staff Product Strategist';
+    audience = 'Product, design and engineering leads';
+    deliverable = 'A crisp spec with scope, trade-offs and acceptance criteria';
+  } else if (RESEARCH_CUES.test(trimmed)) {
+    signal = 'research';
+    persona = 'Research Analyst';
+    audience = 'Decision-makers evaluating evidence';
+    deliverable = 'Source-backed findings distinguishing facts from inference';
   }
 
   return { persona, audience, deliverable, signal };
@@ -573,12 +597,12 @@ export function generateOfflineOptimization(rawPrompt, frameworkId = 'smart-expa
 // Deterministic, local and overridable. Respect deleted built-ins.
 export function chooseFramework(text, frameworks, fallback) {
   const rules = [
-    ['concise', /\b(shorten|concise|briefly|terse|summari[sz]e|tl;dr|cut down|condense)\b/i],
-    ['gc-review', /\b(contract|clause|legal|statute|liability|litigation|jurisdiction|compliance|nda)\b/i],
-    ['chain-of-thought', /\b(debug|troubleshoot|diagnose|compare|trade-?offs?|root cause|analy[sz]e|investigate)\b/i],
-    ['expert-brief', /\b(review|audit|strategy|design doc|architecture|proposal|recommend)\b/i],
-    ['rtf', /\b(email|e-mail|reply|letter|memo|csv|json|table|format)\b/i],
-    ['create', /\b(build|implement|create|design|develop|generate|plan)\b/i]
+    ['concise', /\b(shorten|concise|briefly|terse|summari[sz]e|tl;dr|cut down|condense|resume|résume|kurz|zusammenfassen|riassumi|resuma)\b|简短|总结|要約|요약/iu],
+    ['gc-review', /\b(contract|clause|legal|statute|liability|litigation|jurisdiction|compliance|nda|indemnit\w*|governing law|contrat|vertrag|contrato|privacy policy)\b|合同|契約|계약/iu],
+    ['chain-of-thought', /\b(debug|troubleshoot|diagnose|compare|trade-?offs?|root cause|analy[sz]e|investigate|postmortem|incident|failover|decision|evaluate|comparer|analizar|analysieren)\b|分析|比较|診断|분석/iu],
+    ['expert-brief', /\b(review|audit|strategy|design doc|architecture|proposal|recommend|rfc|migration|threat model|security review|revue|revisión)\b|审查|監査|검토/iu],
+    ['rtf', /\b(email|e-mail|reply|letter|memo|csv|json|table|format|schema|courriel|correo|brief)\b|邮件|メール|이메일/iu],
+    ['create', /\b(build|implement|create|design|develop|generate|plan|spec|prd|onboarding|roadmap|construire|erstelle|desarrollar)\b|构建|作成|구현/iu]
   ];
   return rules.find(([id,re]) => frameworks.some(f => f.id === id) && re.test(text))?.[0] || fallback;
 }

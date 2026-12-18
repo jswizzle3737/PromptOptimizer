@@ -16,6 +16,12 @@ const PATTERNS = [
   ['a Stripe secret key', /\b[rs]k_live_[0-9A-Za-z]{20,}/],
   ['a JSON Web Token', /\beyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}/],
   ['a private key', /-----BEGIN (?:[A-Z]+ )*PRIVATE KEY-----/],
+  ['a Hugging Face token', /\bhf_[A-Za-z0-9]{25,}\b/],
+  ['a Perplexity API key', /\bpplx-[A-Za-z0-9]{30,}\b/],
+  ['a Groq API key', /\bgsk_[A-Za-z0-9]{30,}\b/],
+  ['a SendGrid API key', /\bSG\.[A-Za-z0-9_-]{20,}\.[A-Za-z0-9_-]{20,}\b/],
+  ['an npm token', /\bnpm_[A-Za-z0-9]{36}\b/],
+  ['a database URL with credentials', /\b(?:postgres(?:ql)?|mysql|mongodb(?:\+srv)?|redis):\/\/[^:\s/]+:[^@\s]+@[^\s]+/i],
   ['a password', /\b(?:password|passwd|pwd)\s*[:=]\s*\S{6,}/i]
 ];
 

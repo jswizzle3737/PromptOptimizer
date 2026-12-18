@@ -1,0 +1,22 @@
+{
+  "name": "promptoptimizer",
+  "private": true,
+  "version": "3.0.3",
+  "scripts": {
+    "dev": "vite --port=3000 --host=0.0.0.0",
+    "build": "node scripts/build-firebase-bundle.mjs && vite build",
+    "lint": "eslint firestore.rules",
+    "test": "node --test unit/*.test.mjs",
+    "test:rules": "npx --yes tsx --test firestore.rules.test.ts"
+  },
+  "dependencies": {
+    "firebase": "^11.4.0"
+  },
+  "devDependencies": {
+    "@firebase/eslint-plugin-security-rules": "latest",
+    "esbuild": "^0.25.0",
+    "eslint": "^9.22.0",
+    "typescript": "^5.8.2",
+    "vite": "^6.2.0"
+  }
+}

@@ -885,3 +885,19 @@ body {
   .preference-tools { align-items:stretch; flex-direction:column; }
   .preference-tools .pc-field { flex-basis:auto; }
 }
+
+/* Firebase Cloud Sync */
+.pc-cloud-card { display:grid; gap:var(--space-4); }
+.pc-cloud-row { display:flex; align-items:center; justify-content:space-between; gap:var(--space-4); flex-wrap:wrap; }
+.pc-cloud-copy { display:grid; gap:var(--space-1); flex:1 1 280px; min-width:0; }
+.pc-cloud-copy h3 { margin:0; font-size:var(--text-md); color:var(--text-primary); }
+.pc-cloud-signedin { display:grid; gap:var(--space-4); }
+.pc-cloud-account { display:flex; align-items:center; gap:var(--space-3); flex-wrap:wrap; }
+.pc-cloud-avatar { width:36px; height:36px; border-radius:var(--radius-full); object-fit:cover; border:1px solid var(--border-default); flex-shrink:0; }
+.pc-cloud-identity { display:grid; gap:2px; flex:1 1 180px; min-width:0; }
+.pc-cloud-identity strong { font-size:var(--text-sm); color:var(--text-primary); }
+.pc-cloud-meta { display:grid; gap:var(--space-1); padding-top:var(--space-3); border-top:1px solid var(--border-subtle); }
+.pc-cloud-meta p { margin:0; }
+.pc-cloud-meta p:empty { display:none; }
+#cloud-sync-status[data-state="error"] { color:var(--danger-fg); }
+

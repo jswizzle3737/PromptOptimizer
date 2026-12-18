@@ -1,0 +1,372 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="dark">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>PromptOptimizer</title>
+  <meta name="description" content="Turn rough prompts into structured, high-performance ones with Firebase Cloud Sync for saved prompts, custom frameworks, portable preferences, and sanitized history.">
+  <meta property="og:title" content="PromptOptimizer">
+  <meta property="og:description" content="Turn rough prompts into structured, high-performance ones with Firebase Cloud Sync for saved prompts, custom frameworks, portable preferences, and sanitized history.">
+  <link rel="icon" type="image/png" href="/assets/icon-48-DVYLt6Ni.png">
+  <script type="module" crossorigin src="/assets/index-DmjgCb_W.js"></script>
+  <link rel="stylesheet" crossorigin href="/assets/index-DY2_ScSL.css">
+</head>
+<body>
+  <div class="pc-lockup">
+    <img class="pc-lockup__logo" src="/assets/logo-B856S0xY.png" alt="">
+    <span class="pc-lockup__word">yourlegalaid</span>
+  </div>
+
+  <header class="pc-appbar">
+    <div class="pc-brand">
+      <span class="pc-brand__mark" data-icon="wand" data-icon-size="16"></span>
+      <span>
+        <span class="pc-brand__name">PromptOptimizer</span>
+        <span class="pc-brand__sub">Cloud Sync Workspace</span>
+      </span>
+    </div>
+
+    <div class="pc-appbar__actions">
+      <label class="pc-theme-select-wrap" for="companion-theme">
+        <span class="sr-only">Interface design</span>
+        <select id="companion-theme" class="pc-input pc-theme-select" aria-label="Interface design"></select>
+      </label>
+      <button type="button" id="header-signin-btn" class="pc-btn pc-btn--secondary pc-btn--sm">
+        <span data-icon="cloud" data-icon-size="14"></span>
+        <span>Sign in</span>
+      </button>
+      <button type="button" id="header-sync-btn" class="pc-btn pc-btn--secondary pc-btn--sm" hidden>
+        <span data-icon="refresh" data-icon-size="14"></span>
+        <span>Sync now</span>
+      </button>
+    </div>
+  </header>
+
+  <div class="pc-shell pc-companion-shell">
+    <aside class="pc-sidebar">
+      <nav class="pc-nav" role="tablist" aria-label="Workspace sections">
+        <span class="pc-label pc-nav__heading">Cloud Workspace</span>
+        <button type="button" role="tab" id="tab-library" class="pc-nav__item is-active" aria-selected="true" aria-controls="panel-library">
+          <span data-icon="bookmark"></span>
+          <span>Prompt library</span>
+          <span class="pc-nav__count" id="nav-count-library">0</span>
+        </button>
+        <button type="button" role="tab" id="tab-optimizer" class="pc-nav__item" aria-selected="false" aria-controls="panel-optimizer">
+          <span data-icon="wand"></span>
+          <span>Quick optimizer</span>
+        </button>
+        <button type="button" role="tab" id="tab-frameworks" class="pc-nav__item" aria-selected="false" aria-controls="panel-frameworks">
+          <span data-icon="layers"></span>
+          <span>Frameworks</span>
+          <span class="pc-nav__count" id="nav-count-frameworks">0</span>
+        </button>
+        <button type="button" role="tab" id="tab-history" class="pc-nav__item" aria-selected="false" aria-controls="panel-history">
+          <span data-icon="clock"></span>
+          <span>History</span>
+          <span class="pc-nav__count" id="nav-count-history">0</span>
+        </button>
+        <button type="button" role="tab" id="tab-preferences" class="pc-nav__item" aria-selected="false" aria-controls="panel-preferences">
+          <span data-icon="sliders"></span>
+          <span>Preferences</span>
+        </button>
+      </nav>
+    </aside>
+
+    <main class="pc-content">
+      <!-- Firebase Account & Sync Banner -->
+      <section class="pc-card pc-cloud-hero" aria-label="Firebase cloud sync account">
+        <div id="sync-signed-out" class="pc-cloud-row">
+          <div class="pc-cloud-copy">
+            <h1 class="pc-companion-title">Firebase Cloud Sync</h1>
+            <p class="pc-field__hint">Sign in with Google to sync your saved prompts, custom frameworks, portable preferences, and sanitized history across Chrome installs. API keys never leave your browser.</p>
+          </div>
+          <div class="pc-btnrow">
+            <button type="button" id="card-signin-btn" class="pc-btn pc-btn--primary pc-btn--md">
+              <span data-icon="cloud" data-icon-size="14"></span>
+              <span>Sign in with Google</span>
+            </button>
+          </div>
+        </div>
+
+        <div id="sync-signed-in" class="pc-cloud-signedin" hidden>
+          <div class="pc-cloud-account">
+            <img id="account-avatar" class="pc-cloud-avatar" alt="" hidden>
+            <div class="pc-cloud-identity">
+              <strong id="account-name"></strong>
+              <span id="account-email" class="pc-field__hint"></span>
+            </div>
+            <div class="pc-btnrow">
+              <button type="button" id="card-sync-btn" class="pc-btn pc-btn--primary pc-btn--sm">
+                <span data-icon="refresh" data-icon-size="13"></span>
+                <span>Sync now</span>
+              </button>
+              <button type="button" id="card-pull-btn" class="pc-btn pc-btn--secondary pc-btn--sm">Pull</button>
+              <button type="button" id="card-push-btn" class="pc-btn pc-btn--secondary pc-btn--sm">Push</button>
+              <button type="button" id="card-signout-btn" class="pc-btn pc-btn--ghost pc-btn--sm">Sign out</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="pc-cloud-meta">
+          <p id="sync-status-text" class="pc-field__hint" role="status"></p>
+        </div>
+      </section>
+
+      <!-- Tab 1: Prompt Library -->
+      <section class="pc-section" id="panel-library" role="tabpanel" aria-labelledby="tab-library">
+        <header class="pc-section__head pc-section__head--row">
+          <div>
+            <h2>Saved prompt library</h2>
+            <p id="lib-summary">Organize reusable prompts with labels. Changes persist locally and sync to Firestore when signed in.</p>
+          </div>
+          <button type="button" id="new-prompt-btn" class="pc-btn pc-btn--primary pc-btn--md">
+            <span data-icon="plus" data-icon-size="14"></span>
+            <span>New prompt</span>
+          </button>
+        </header>
+
+        <div class="pc-card">
+          <div class="pc-searchbox pc-searchbox--tight">
+            <span class="pc-searchbox__icon" data-icon="search" data-icon-size="14"></span>
+            <input type="search" id="lib-search" class="pc-input" placeholder="Search titles, prompt text, and labels" aria-label="Search saved prompts" autocomplete="off">
+          </div>
+          <div class="pc-library__labels" id="lib-labels" role="group" aria-label="Filter by label"></div>
+          <div class="pc-library" id="lib-list"></div>
+        </div>
+      </section>
+
+      <!-- Tab 2: Quick Optimizer -->
+      <section class="pc-section" id="panel-optimizer" role="tabpanel" aria-labelledby="tab-optimizer" hidden>
+        <header class="pc-section__head">
+          <h2>Quick optimizer</h2>
+          <p>Structure a rough draft using PromptOptimizer's offline framework templates, then save it straight to your synced library.</p>
+        </header>
+
+        <div class="pc-card pc-opt-card">
+          <div class="pc-grid-2">
+            <label class="pc-field" for="opt-framework">
+              <span class="pc-field__label">Framework</span>
+              <select id="opt-framework" class="pc-input"></select>
+            </label>
+            <label class="pc-field" for="opt-mode">
+              <span class="pc-field__label">Task mode</span>
+              <select id="opt-mode" class="pc-input"></select>
+            </label>
+          </div>
+
+          <label class="pc-field" for="opt-draft">
+            <span class="pc-field__label">Your draft</span>
+            <textarea id="opt-draft" class="pc-textarea" rows="4" placeholder="e.g. Review our vendor NDA for liability caps, confidentiality exclusions, and survival terms."></textarea>
+          </label>
+
+          <div class="pc-btnrow">
+            <button type="button" id="opt-run-btn" class="pc-btn pc-btn--primary pc-btn--md">
+              <span data-icon="wand" data-icon-size="14"></span>
+              <span>Optimize prompt</span>
+            </button>
+            <button type="button" id="opt-save-btn" class="pc-btn pc-btn--secondary pc-btn--md" disabled>
+              <span data-icon="bookmark" data-icon-size="14"></span>
+              <span>Save to library</span>
+            </button>
+            <button type="button" id="opt-copy-btn" class="pc-btn pc-btn--ghost pc-btn--md" disabled>
+              <span data-icon="copy" data-icon-size="14"></span>
+              <span>Copy</span>
+            </button>
+          </div>
+
+          <div class="pc-field">
+            <span class="pc-field__label">Optimized output</span>
+            <pre id="opt-output" class="pc-opt-output" aria-live="polite">Write a draft above and click Optimize prompt to preview structured output.</pre>
+          </div>
+        </div>
+      </section>
+
+      <!-- Tab 3: Frameworks -->
+      <section class="pc-section" id="panel-frameworks" role="tabpanel" aria-labelledby="tab-frameworks" hidden>
+        <header class="pc-section__head pc-section__head--row">
+          <div>
+            <h2>Frameworks</h2>
+            <p>Customize built-in prompt structures or create your own reusable optimizer personas.</p>
+          </div>
+          <button type="button" id="new-framework-btn" class="pc-btn pc-btn--primary pc-btn--md">
+            <span data-icon="plus" data-icon-size="14"></span>
+            <span>New framework</span>
+          </button>
+        </header>
+
+        <div class="pc-card">
+          <div class="pc-frameworks" id="fw-list"></div>
+        </div>
+      </section>
+
+      <!-- Tab 4: History -->
+      <section class="pc-section" id="panel-history" role="tabpanel" aria-labelledby="tab-history" hidden>
+        <header class="pc-section__head pc-section__head--row">
+          <div>
+            <h2>Sanitized history</h2>
+            <p>Recent optimizations with recognized credentials and personal details scrubbed before sync.</p>
+          </div>
+          <button type="button" id="clear-hist-btn" class="pc-btn pc-btn--secondary pc-btn--sm pc-btn--danger-text">
+            <span data-icon="trash" data-icon-size="13"></span>
+            <span>Clear history</span>
+          </button>
+        </header>
+
+        <div class="pc-card">
+          <div class="pc-library" id="hist-list"></div>
+        </div>
+      </section>
+
+      <!-- Tab 5: Portable Preferences -->
+      <section class="pc-section" id="panel-preferences" role="tabpanel" aria-labelledby="tab-preferences" hidden>
+        <header class="pc-section__head">
+          <h2>Portable preferences</h2>
+          <p>Sync layout, theme, mode, language, and reply defaults across devices. Provider API keys are never stored in Firestore.</p>
+        </header>
+
+        <div class="pc-card pc-pref-card">
+          <div class="pc-grid-2">
+            <label class="pc-field" for="pref-ui-mode">
+              <span class="pc-field__label">Optimizer layout</span>
+              <select id="pref-ui-mode" class="pc-input">
+                <option value="simple">Simple</option>
+                <option value="advanced">Advanced</option>
+              </select>
+            </label>
+            <label class="pc-field" for="pref-intensity">
+              <span class="pc-field__label">Editing intensity</span>
+              <select id="pref-intensity" class="pc-input">
+                <option value="light">Light</option>
+                <option value="balanced">Balanced</option>
+                <option value="aggressive">Aggressive</option>
+              </select>
+            </label>
+            <label class="pc-field" for="pref-language">
+              <span class="pc-field__label">Rewrite language</span>
+              <select id="pref-language" class="pc-input"></select>
+            </label>
+            <label class="pc-field" for="pref-reply-tone">
+              <span class="pc-field__label">Default reply tone</span>
+              <select id="pref-reply-tone" class="pc-input">
+                <option value="Friendly">Friendly</option>
+                <option value="Direct">Direct</option>
+                <option value="Professional">Professional</option>
+                <option value="Casual">Casual</option>
+              </select>
+            </label>
+            <label class="pc-field" for="pref-variant-count">
+              <span class="pc-field__label">Rewrites per run</span>
+              <select id="pref-variant-count" class="pc-input">
+                <option value="1">1 rewrite</option>
+                <option value="2">2 rewrites</option>
+                <option value="3">3 rewrites</option>
+              </select>
+            </label>
+            <label class="pc-field" for="pref-max-history">
+              <span class="pc-field__label">History entries kept</span>
+              <input type="number" id="pref-max-history" class="pc-input" min="5" max="100" value="20">
+            </label>
+          </div>
+
+          <div class="pc-pref-toggles">
+            <label class="pc-switch control-row">
+              <input type="checkbox" role="switch" id="pref-floating-widget">
+              <span class="pc-switch__track"><span class="pc-switch__thumb"></span></span>
+              <span><strong>Floating button</strong><small>Show the quick optimizer star beside supported chat boxes.</small></span>
+            </label>
+            <label class="pc-switch control-row">
+              <input type="checkbox" role="switch" id="pref-suggested-replies">
+              <span class="pc-switch__track"><span class="pc-switch__thumb"></span></span>
+              <span><strong>Suggested replies</strong><small>Enable contextual reply suggestions in supported chats.</small></span>
+            </label>
+            <label class="pc-switch control-row">
+              <input type="checkbox" role="switch" id="pref-record-history">
+              <span class="pc-switch__track"><span class="pc-switch__thumb"></span></span>
+              <span><strong>Save new history</strong><small>Record sanitized rewrites for reuse and cloud sync.</small></span>
+            </label>
+          </div>
+
+          <div class="pc-btnrow">
+            <button type="button" id="pref-save-btn" class="pc-btn pc-btn--primary pc-btn--md">
+              <span data-icon="save" data-icon-size="14"></span>
+              <span>Save preferences</span>
+            </button>
+          </div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <!-- Prompt Editor Modal -->
+  <div class="pc-backdrop" id="prompt-modal-backdrop" hidden>
+    <div class="pc-modal" role="dialog" aria-modal="true" aria-labelledby="prompt-modal-title">
+      <div class="pc-modal__header">
+        <h3 class="pc-modal__title" id="prompt-modal-title">New saved prompt</h3>
+        <button type="button" class="pc-icon-btn" id="prompt-modal-close" aria-label="Close prompt editor">
+          <span data-icon="close"></span>
+        </button>
+      </div>
+      <form id="prompt-form" class="pc-modal__body" novalidate>
+        <input type="hidden" id="prompt-edit-id">
+        <div class="pc-field">
+          <label class="pc-field__label" for="prompt-title-input">Title</label>
+          <input type="text" id="prompt-title-input" class="pc-input" maxlength="120" placeholder="e.g. Executive NDA Review">
+        </div>
+        <div class="pc-field">
+          <label class="pc-field__label" for="prompt-labels-input">Labels</label>
+          <input type="text" id="prompt-labels-input" class="pc-input" placeholder="e.g. legal, review, favorite">
+          <span class="pc-field__hint">Comma-separated, up to 10 labels.</span>
+        </div>
+        <div class="pc-field">
+          <label class="pc-field__label" for="prompt-text-input">Prompt text</label>
+          <textarea id="prompt-text-input" class="pc-textarea" rows="6" maxlength="20000" placeholder="Enter your reusable prompt template…" required></textarea>
+        </div>
+        <p id="prompt-form-error" class="pc-form-error" role="alert" hidden></p>
+        <div class="pc-modal__footer">
+          <button type="button" id="prompt-modal-cancel" class="pc-btn pc-btn--secondary pc-btn--md">Cancel</button>
+          <button type="submit" id="prompt-modal-save" class="pc-btn pc-btn--primary pc-btn--md">Save prompt</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Framework Editor Modal -->
+  <div class="pc-backdrop" id="fw-modal-backdrop" hidden>
+    <div class="pc-modal" role="dialog" aria-modal="true" aria-labelledby="fw-modal-title">
+      <div class="pc-modal__header">
+        <h3 class="pc-modal__title" id="fw-modal-title">New framework</h3>
+        <button type="button" class="pc-icon-btn" id="fw-modal-close" aria-label="Close framework editor">
+          <span data-icon="close"></span>
+        </button>
+      </div>
+      <form id="fw-form" class="pc-modal__body" novalidate>
+        <input type="hidden" id="fw-edit-id">
+        <div class="pc-field">
+          <label class="pc-field__label" for="fw-name-input">Framework name</label>
+          <input type="text" id="fw-name-input" class="pc-input" maxlength="80" placeholder="e.g. Architecture RFC" required>
+        </div>
+        <div class="pc-field">
+          <label class="pc-field__label" for="fw-tagline-input">Tagline</label>
+          <input type="text" id="fw-tagline-input" class="pc-input" maxlength="240" placeholder="One line describing what this optimizer enforces">
+        </div>
+        <div class="pc-field">
+          <label class="pc-field__label" for="fw-system-input">System directive</label>
+          <textarea id="fw-system-input" class="pc-textarea" rows="4" maxlength="8000" placeholder="Instructions sent to AI providers when rewriting with this framework…"></textarea>
+        </div>
+        <div class="pc-field">
+          <label class="pc-field__label" for="fw-template-input">Offline template</label>
+          <textarea id="fw-template-input" class="pc-textarea" rows="4" maxlength="8000" placeholder="Use {{prompt}} for the draft text…"></textarea>
+        </div>
+        <p id="fw-form-error" class="pc-form-error" role="alert" hidden></p>
+        <div class="pc-modal__footer">
+          <button type="button" id="fw-modal-cancel" class="pc-btn pc-btn--secondary pc-btn--md">Cancel</button>
+          <button type="submit" id="fw-modal-save" class="pc-btn pc-btn--primary pc-btn--md">Save framework</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <div class="pc-toast" id="toast" role="status" aria-live="polite"></div>
+
+</body>
+</html>

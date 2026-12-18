@@ -54,10 +54,35 @@ try {
   }
   const options = { cwd: stage, stdio: 'inherit', env: { ...process.env, TZ: 'UTC', ZIPOPT: '' } };
   // Windows bsdtar preserves the forward slashes required by Chrome.
-  const result = process.platform === 'win32'
-    ? spawnSync(join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'tar.exe'),
-      ['-a', '-c', '-f', name, ...files], options)
-    : spawnSync('zip', ['-Xq', name, ...files], options);
+  // Unix uses zip when available, falling back to Python's stdlib zipfile with
+  // fixed timestamps, permissions and ordering for reproducible builds.
+  let result;
+  if (process.platform === 'win32') {
+    result = spawnSync(join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'tar.exe'),
+      ['-a', '-c', '-f', name, ...files], options);
+  } else {
+    result = spawnSync('zip', ['-Xq', name, ...files], options);
+    if (result.error?.code === 'ENOENT') {
+      const pyScript = [
+        'import os, sys, zipfile',
+        'out_name = sys.argv[1]',
+        'entries = sys.argv[2:]',
+        'with zipfile.ZipFile(out_name, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=6) as zf:',
+        '    for rel in entries:',
+        '        info = zipfile.ZipInfo(rel, date_time=(2000, 1, 1, 0, 0, 0))',
+        '        info.create_system = 3',
+        '        info.compress_type = zipfile.ZIP_DEFLATED',
+        '        info.external_attr = (0o100644 << 16)',
+        '        with open(rel, "rb") as fh:',
+        '            zf.writestr(info, fh.read())',
+        'with zipfile.ZipFile(out_name, "r") as zf:',
+        '    bad = zf.testzip()',
+        '    if bad:',
+        '        raise SystemExit(f"Corrupt zip entry: {bad}")'
+      ].join('\n');
+      result = spawnSync('python3', ['-c', pyScript, name, ...files], options);
+    }
+  }
   if (result.error) throw result.error;
   if (result.status !== 0) throw Error('Zipping failed.');
   // Replace the previous archive only once a complete new one exists.

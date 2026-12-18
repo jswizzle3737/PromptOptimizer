@@ -411,6 +411,8 @@ async function readEventStream(response, spec, onToken, onActivity) {
   let truncated = false;
   let finished = false;
   let tokens = null;
+  let streamInputTokens = null;
+  let streamOutputTokens = null;
   let complete = false;
   let doneMarker = false;
 
@@ -436,7 +438,18 @@ async function readEventStream(response, spec, onToken, onActivity) {
     const reason = checkCompletion(spec, data, true);
     if (spec === PROVIDERS.anthropic) complete ||= data.type === 'message_stop';
     else complete ||= Boolean(reason);
-    tokens = tokenCount(data) ?? tokens;
+    const directTokens = tokenCount(data);
+    if (directTokens !== null) {
+      tokens = directTokens;
+    } else if (spec === PROVIDERS.anthropic) {
+      const inTok = data.message?.usage?.input_tokens ?? data.usage?.input_tokens;
+      const outTok = data.usage?.output_tokens ?? data.message?.usage?.output_tokens;
+      if (Number.isSafeInteger(inTok) && inTok >= 0) streamInputTokens = inTok;
+      if (Number.isSafeInteger(outTok) && outTok >= 0) streamOutputTokens = outTok;
+      if (streamInputTokens !== null && streamOutputTokens !== null) {
+        tokens = streamInputTokens + streamOutputTokens;
+      }
+    }
     const ev = spec.parseEvent(data);
     if (typeof ev.delta !== 'string') throw new Error(spec.name + ' returned invalid streamed text.');
     if (ev.delta) { text += ev.delta; onToken(ev.delta); }
@@ -707,7 +720,7 @@ async function runEngineOnce(engine, task, timeoutMs, settings, io = {}, modelOv
     beforeSend: details => io.beforeSend?.({ ...details, outboundSystem:details.systemPrompt, outboundUser:details.userMessage,
       systemPrompt: task.systemPrompt, userMessage: task.userMessage })
   });
-  return { text: cleanModelOutput(body.restore(out.text)), truncated: Boolean(out.truncated) };
+  return { text: cleanModelOutput(system.restore(body.restore(out.text))), truncated: Boolean(out.truncated) };
 }
 
 
@@ -966,7 +979,7 @@ export async function optimizePrompt(rawPrompt, options = {}) {
       degraded: false,
       techniques: offlineTechniques,
       target,
-      score: buildScore(trimmed, offlineText, frameworkId, { score: scorePrompt(offlineText, { traitIds: contractTraitIds(frameworkId) }).score, method: 'rules' }),
+      score: buildScore(trimmed, offlineText, frameworkId, { ...scorePrompt(offlineText, { traitIds: contractTraitIds(frameworkId) }), method: 'rules' }),
       variants
     };
   }
@@ -1129,7 +1142,7 @@ async function runLLMOptimization({
       techniques: offlineTechniques,
       target,
       score: buildScore(trimmed, offlineResult, frameworkId, {
-        score: scorePrompt(offlineResult, { traitIds: contractTraitIds(frameworkId) }).score,
+        ...scorePrompt(offlineResult, { traitIds: contractTraitIds(frameworkId) }),
         method: 'rules'
       }),
       variants: []

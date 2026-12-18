@@ -1,0 +1,5 @@
+{
+  "name": "PromptOptimizer",
+  "description": "Turn rough prompts into structured, high-performance ones with Firebase Cloud Sync for saved prompts, custom frameworks, portable preferences, and sanitized history.",
+  "requestFramePermissions": []
+}

@@ -2,7 +2,14 @@ import { ENGINE_LABELS } from './engines.js';
 import { validRate } from './preferences.js';
 
 // UTF-8 length is a rough proxy, not a tokenizer. The output is a planning allowance.
-const tokens=s=>Math.ceil(new TextEncoder().encode(String(s??'')).length/3);
+export const estimateTokens = s => Math.ceil(new TextEncoder().encode(String(s ?? '')).length / 3);
+const tokens = estimateTokens;
+export function compareTokenCounts(beforeText, afterText) {
+  const before = estimateTokens(beforeText);
+  const after = estimateTokens(afterText);
+  const delta = after - before;
+  return { before, after, delta, percent: before ? Math.round((delta * 100) / before) : null };
+}
 export function estimateRequest({engine,systemPrompt='',userMessage='',rates={},inputTokens,steps=1,variants=1}) {
   if (engine==='offline') return {input:0,output:0,cost:0,label:'On this device · No provider charge'};
   const perCall=inputTokens ?? tokens(systemPrompt)+tokens(userMessage)+10;

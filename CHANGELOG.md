@@ -1,5 +1,14 @@
 # PromptOptimizer changes
 
+## Unreleased
+
+- **Smarter optimization & routing**: Added legal, security, product, and research persona signals; expanded automatic framework selection for engineering workflows (RFCs, postmortems, migrations) and multilingual drafts (French, Spanish, German, Italian, Portuguese, Chinese, Japanese, Korean).
+- **Actionable quality feedback**: Added pure `suggestImprovements`, `summarizeChanges`, `computeLineDiff`, and `compareTokenCounts` helpers, and preserved `score.missed` diagnostics on offline and degraded cloud fallback results.
+- **Stronger offline cleanup & safety**: Expanded `concise()` hedge stripping and `proofread()` typo coverage while keeping literal/code safety guards; added secret detectors for Hugging Face, Perplexity, Groq, SendGrid, npm, and database URLs with embedded credentials.
+- **Bug fixes**: Fixed restoration of masked sensitive placeholders originating inside `customSystemPrompt`; accumulated split Anthropic SSE `input_tokens` and `output_tokens`; respected `recordHistory` toggle in the web workspace.
+- **Web workspace upgrades**: Added Firebase Cloud Sync, Auto framework detection, live quality meter with coaching chips and secret warnings, Clarify-first flow, 3-variant comparison, What Changed chips, Diff toggle, fillable `{{variable}}` library templates, `Ctrl/Cmd+Enter` shortcut, and portable JSON export.
+- **Reproducible packaging**: Added deterministic Python `zipfile` fallback with CRC verification in `package.mjs` for Unix environments without the `zip` CLI.
+
 ## 3.0.3
 
 - The toolbar icon and the in-page star now open PromptOptimizer in Chrome's side panel on the right, instead of a popup over the page. The panel belongs to the tab it was opened on. Adds the `sidePanel` permission.

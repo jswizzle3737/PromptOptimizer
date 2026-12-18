@@ -355,3 +355,131 @@ export function evaluateRewrite(original, result) {
     assumptions: { added: [...assumptionCues(target)].filter(cue => !prior.has(cue)).length }
   };
 }
+
+const TRAIT_TIPS = {
+  role: 'Name the perspective or expert role (e.g., "Act as a staff security engineer").',
+  format: 'Specify the deliverable format (Markdown table, JSON schema, bullets, or word limit).',
+  steps: 'Break complex work into ordered, numbered steps.',
+  constraints: 'Add boundaries, exclusions, or key edge cases to handle.',
+  verification: 'Ask for sources, quotes, or a concrete verification check.',
+  context: 'Put background facts, audience, and current state before the task.',
+  success: 'Define what a complete, usable answer looks like.'
+};
+
+/**
+ * Instant, local coaching tips for improving a draft before or after optimizing.
+ * Bounded to at most 4 prioritized suggestions.
+ */
+export function suggestImprovements(text, { frameworkId = null } = {}) {
+  const value = String(text ?? '').trim();
+  if (!value) return [];
+  const traitIds = frameworkId ? contractTraitIds(frameworkId) : null;
+  const scored = scorePrompt(value, { traitIds });
+  const tips = scored.missed
+    .slice()
+    .sort((a, b) => b.weight - a.weight)
+    .map(t => ({
+      id: t.id,
+      label: t.label,
+      tip: TRAIT_TIPS[t.id] || `Add ${t.label.toLowerCase()}.`
+    }));
+
+  const vagueMatches = value.slice(0, INTENT_LIMIT).match(VAGUE_TERMS) || [];
+  if (vagueMatches.length && tips.length < 4) {
+    const sample = [...new Set(vagueMatches.map(w => w.toLowerCase()))].slice(0, 3).join(', ');
+    tips.push({
+      id: 'ambiguity',
+      label: 'Vague wording',
+      tip: `Replace vague terms (${sample}) with specific quantities, criteria, or examples.`
+    });
+  }
+  return tips.slice(0, 4);
+}
+
+/**
+ * Concise, factual "What changed" highlights comparing original → optimized.
+ */
+export function summarizeChanges(original, optimized, { frameworkId = null } = {}) {
+  const a = String(original ?? '').trim();
+  const b = String(optimized ?? '').trim();
+  if (!a || !b) return [];
+  const traitIds = frameworkId ? contractTraitIds(frameworkId) : null;
+  const before = scorePrompt(a, { traitIds });
+  const after = scorePrompt(b, { traitIds });
+  const evalResult = evaluateRewrite(a, b);
+  const items = [];
+
+  if (a === b) {
+    items.push({ kind: 'neutral', label: 'No changes needed', detail: 'The draft was already direct and concise.' });
+    return items;
+  }
+
+  const beforeHit = new Set(before.hit.map(t => t.id));
+  const addedTraits = after.hit.filter(t => !beforeHit.has(t.id));
+  for (const t of addedTraits.slice(0, 4)) {
+    items.push({ kind: 'added', label: `Added ${t.label.toLowerCase()}`, detail: TRAIT_TIPS[t.id] || '' });
+  }
+
+  const { delta, percent } = evalResult.length;
+  if (delta !== 0) {
+    const dir = delta > 0 ? `+${delta}` : String(delta);
+    const pct = percent !== null ? ` (${percent > 0 ? '+' : ''}${percent}%)` : '';
+    items.push({
+      kind: delta < 0 ? 'tightened' : 'neutral',
+      label: `${dir} words${pct}`,
+      detail: `${evalResult.length.before} → ${evalResult.length.after} words.`
+    });
+  }
+
+  if (evalResult.intent.checked > 0) {
+    items.push({
+      kind: evalResult.intent.conflictCount || evalResult.intent.missingCount ? 'warning' : 'kept',
+      label: `Constraints ${evalResult.intent.retained}/${evalResult.intent.checked}`,
+      detail: evalResult.intent.conflictCount
+        ? `${evalResult.intent.conflictCount} potential action conflict${evalResult.intent.conflictCount === 1 ? '' : 's'} — review carefully.`
+        : 'Key numbers, paths, quotes and constraints checked lexically.'
+    });
+  }
+
+  if (evalResult.ambiguity.after < evalResult.ambiguity.before) {
+    items.push({
+      kind: 'kept',
+      label: 'Reduced vague terms',
+      detail: `${evalResult.ambiguity.before} → ${evalResult.ambiguity.after} ambiguous cue(s).`
+    });
+  }
+  return items;
+}
+
+/**
+ * Lightweight LCS-bounded line diff for comparing original vs. optimized text.
+ * Falls back to a simple replaced block when lines exceed the cap to keep UI instant.
+ * @returns {Array<{ type: 'same' | 'add' | 'del', text: string }>}
+ */
+export function computeLineDiff(original, optimized) {
+  const a = String(original ?? '').split(/\r?\n/);
+  const b = String(optimized ?? '').split(/\r?\n/);
+  if (a.length * b.length > 25000) {
+    return [
+      ...a.map(text => ({ type: 'del', text })),
+      ...b.map(text => ({ type: 'add', text }))
+    ];
+  }
+  const m = a.length, n = b.length;
+  const dp = Array.from({ length: m + 1 }, () => new Uint16Array(n + 1));
+  for (let i = m - 1; i >= 0; i--) {
+    for (let j = n - 1; j >= 0; j--) {
+      dp[i][j] = a[i] === b[j] ? dp[i + 1][j + 1] + 1 : Math.max(dp[i + 1][j], dp[i][j + 1]);
+    }
+  }
+  const diff = [];
+  let i = 0, j = 0;
+  while (i < m && j < n) {
+    if (a[i] === b[j]) { diff.push({ type: 'same', text: a[i] }); i++; j++; }
+    else if (dp[i + 1][j] >= dp[i][j + 1]) { diff.push({ type: 'del', text: a[i] }); i++; }
+    else { diff.push({ type: 'add', text: b[j] }); j++; }
+  }
+  while (i < m) diff.push({ type: 'del', text: a[i++] });
+  while (j < n) diff.push({ type: 'add', text: b[j++] });
+  return diff;
+}
