@@ -768,7 +768,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     try {
       const key = el.orApiKey.value.trim();
       const headers = key ? { Authorization: `Bearer ${key}` } : {};
-      const res = await fetch('https://openrouter.ai/api/v1/models', { headers });
+      const res = await fetch('https://openrouter.ai/api/v1/models', { headers, redirect: 'error', signal: AbortSignal.timeout(15000) });
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const data = await res.json();
       const all = (data.data || []).map(m => ({ id: m.id, name: m.name || m.id, pricing: m.pricing }));
