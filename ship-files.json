@@ -35,6 +35,7 @@
     "shared/assist.js",
     "shared/base.css",
     "shared/clarify.js",
+    "shared/draft-recovery.js",
     "shared/components.css",
     "shared/email-draft.js",
     "shared/embeddings.js",
