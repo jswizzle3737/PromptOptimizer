@@ -1579,6 +1579,7 @@ async function runTests() {
       expression: `(async () => {
         return {
           sections: document.querySelectorAll('.pc-section').length,
+          cloudSync: Boolean(document.querySelector("#sec-cloud-sync.pc-section")),
           navItems: document.querySelectorAll('.pc-nav__item[href^="#"]').length,
           allLinked: Array.from(document.querySelectorAll('.pc-section')).every(section =>
             document.querySelector('.pc-nav__item[href="#' + section.id + '"]')),
@@ -1600,8 +1601,9 @@ async function runTests() {
       throw new Error(`Options emitted uncaught errors: ${JSON.stringify(optionsHardErrors)}`);
     }
     if (
-      shellCheck.result.value.sections !== 11 ||
-      shellCheck.result.value.navItems !== 11 ||
+      shellCheck.result.value.sections !== 12 ||
+      shellCheck.result.value.navItems !== 12 ||
+      !shellCheck.result.value.cloudSync ||
       !shellCheck.result.value.allLinked ||
       shellCheck.result.value.designs !== 15 ||
       shellCheck.result.value.activeDesigns !== 1 ||
