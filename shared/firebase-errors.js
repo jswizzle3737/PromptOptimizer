@@ -76,7 +76,7 @@ export function formatFirebaseUserError(error, config = {}) {
     return 'Google sign-in is not available inside the extension. Use email and password instead.';
   }
   if (/auth\/email-not-verified/i.test(message)) {
-    return 'Confirm your email address first. Open the link we sent you, then choose "I\'ve verified".';
+    return 'Verify your email address first. Open the link we sent you, then choose "I\'ve verified".';
   }
   if (/auth\/email-already-in-use/i.test(message)) {
     return 'An account already exists for this email. Sign in instead, or reset your password.';
