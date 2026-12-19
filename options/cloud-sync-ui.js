@@ -211,9 +211,7 @@ export function initCloudSyncUI({
         renderAuthState();
         toast?.('Signed in with Google');
         if (isAutoSyncEnabled()) {
-          setBusy(false);
-          await runSync('both', { silent: true });
-          return;
+          queued = true;
         }
       }
     } catch (error) {
@@ -254,11 +252,15 @@ export function initCloudSyncUI({
   firebaseSync.subscribeAuth(user => {
     authReady = true;
     currentUser = user;
-    setBusy(false);
+    if (!busy) setBusy(false);
     renderAuthState();
     if (user && isAutoSyncEnabled() && Date.now() - lastSyncAt >= FOCUS_SYNC_COOLDOWN_MS) {
       runSync('both', { silent: true });
     }
+  }, error => {
+    authReady = true;
+    setBusy(false);
+    setStatus(formatFirebaseUserError(error, firebaseSync.firebaseConfig), true);
   });
 
   return { scheduleAutoSync, runSync };

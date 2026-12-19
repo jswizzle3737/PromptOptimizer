@@ -680,6 +680,12 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   (async () => {
     try {
       await requireStorageIsolation();
+      if (!message || typeof message.type !== 'string') {
+        throw new Error('Invalid message.');
+      }
+      if (sender?.id && sender.id !== chrome.runtime.id) {
+        throw new Error('Invalid message sender.');
+      }
       if (PAGE_ONLY.has(message.type) && !isOwnPage(sender)) {
         throw new Error('Not allowed from a web page.');
       }
@@ -826,8 +832,8 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
           sendResponse({ success: false, error: `Unknown message type: ${message.type}` });
       }
     } catch (err) {
-      console.error('Service worker error handling message:', message.type, err);
-      sendResponse({ success: false, error: err.message });
+      console.error('Service worker error handling message:', message?.type, err);
+      sendResponse({ success: false, error: err?.message || String(err) });
     }
   })();
 
