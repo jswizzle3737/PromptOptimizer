@@ -57,6 +57,7 @@
     "shared/modes.js",
     "shared/optimizer-engine.js",
     "shared/pco-controls.js",
+    "shared/repo-context.js",
     "shared/run-client.js",
     "shared/save-sheet.js",
     "shared/scorer.js",
