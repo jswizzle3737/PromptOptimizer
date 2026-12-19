@@ -1141,6 +1141,10 @@ button.pc-labelchip:focus-visible {
   transform: translateX(-50%) translateY(0);
 }
 
+.pc-toast.is-visible .pc-toast__action {
+  pointer-events: auto;
+}
+
 /* --------------------------------------------------------------------------
    Empty state
    -------------------------------------------------------------------------- */

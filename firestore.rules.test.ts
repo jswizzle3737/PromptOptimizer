@@ -65,15 +65,22 @@ function isValidUserProfile(data: Record<string, unknown>, auth: AuthContext): b
     && typeof data.updatedAt === 'symbol';
 }
 
+const VALID_TARGETS = new Set([
+  '', 'claude', 'openai', 'gemini', 'perplexity', 'deepseek', 'grok', 'copilot', 'mistral'
+]);
+
 function isValidUserPreferences(data: Record<string, unknown>, auth: AuthContext): boolean {
-  const keys = [
+  const requiredKeys = [
     'uid', 'uiMode', 'theme', 'modeId', 'optimizationIntensity', 'outputLanguage',
     'preferredFramework', 'variantCount', 'maxHistoryItems', 'recordHistory',
     'enableFloatingWidget', 'quickRepairEnabled', 'suggestedRepliesEnabled',
     'showDiffView', 'autoFramework', 'replyLocale', 'emailLocale',
     'replyTone', 'replyLength', 'favoriteActions', 'createdAt', 'updatedAt'
   ];
-  return hasExactKeys(data, keys)
+  const allowedKeys = new Set([...requiredKeys, 'preferredTarget']);
+  const actualKeys = Object.keys(data);
+  return requiredKeys.every(k => Object.hasOwn(data, k))
+    && actualKeys.every(k => allowedKeys.has(k))
     && isValidId(data.uid) && data.uid === auth.uid
     && typeof data.uiMode === 'string' && data.uiMode.length <= 16 && ['simple', 'advanced'].includes(data.uiMode)
     && typeof data.theme === 'string' && data.theme.length >= 1 && data.theme.length <= 32 && VALID_SLUG.test(data.theme)
@@ -81,6 +88,7 @@ function isValidUserPreferences(data: Record<string, unknown>, auth: AuthContext
     && typeof data.optimizationIntensity === 'string' && data.optimizationIntensity.length <= 16 && ['light', 'balanced', 'aggressive'].includes(data.optimizationIntensity)
     && typeof data.outputLanguage === 'string' && data.outputLanguage.length >= 1 && data.outputLanguage.length <= 32
     && typeof data.preferredFramework === 'string' && data.preferredFramework.length >= 1 && data.preferredFramework.length <= 64 && VALID_ID.test(data.preferredFramework)
+    && (!Object.hasOwn(data, 'preferredTarget') || (typeof data.preferredTarget === 'string' && data.preferredTarget.length <= 24 && VALID_TARGETS.has(data.preferredTarget)))
     && Number.isInteger(data.variantCount) && (data.variantCount as number) >= 1 && (data.variantCount as number) <= 3
     && Number.isInteger(data.maxHistoryItems) && (data.maxHistoryItems as number) >= 5 && (data.maxHistoryItems as number) <= 100
     && typeof data.recordHistory === 'boolean'
@@ -99,20 +107,90 @@ function isValidUserPreferences(data: Record<string, unknown>, auth: AuthContext
     && typeof data.updatedAt === 'symbol';
 }
 
+function isValidLabel(v: unknown): boolean {
+  return typeof v === 'string' && v.length >= 1 && v.length <= 32;
+}
+
+function isValidLabelsList(labels: unknown): boolean {
+  if (!Array.isArray(labels) || labels.length > 10) return false;
+  return labels.every(isValidLabel);
+}
+
 function isValidSavedPrompt(data: Record<string, unknown>, auth: AuthContext): boolean {
-  const keys = [
+  const requiredKeys = [
     'uid', 'title', 'text', 'original', 'labels', 'framework', 'engine',
     'clientCreatedAt', 'clientUpdatedAt', 'createdAt', 'updatedAt'
   ];
-  return hasExactKeys(data, keys)
+  const allowedKeys = new Set([...requiredKeys, 'pinned']);
+  const actualKeys = Object.keys(data);
+  return requiredKeys.every(k => Object.hasOwn(data, k))
+    && actualKeys.every(k => allowedKeys.has(k))
+    && (!Object.hasOwn(data, 'pinned') || typeof data.pinned === 'boolean')
     && isValidId(data.uid) && data.uid === auth.uid
     && typeof data.title === 'string' && data.title.length >= 1 && data.title.length <= 120
     && typeof data.text === 'string' && data.text.length >= 1 && data.text.length <= 20000
     && typeof data.original === 'string' && data.original.length <= 20000
-    && Array.isArray(data.labels) && data.labels.length <= 10
-    && (data.labels.length === 0 || (typeof data.labels[0] === 'string' && data.labels[0].length >= 1 && data.labels[0].length <= 32))
+    && isValidLabelsList(data.labels)
     && typeof data.framework === 'string' && data.framework.length <= 64
     && typeof data.engine === 'string' && data.engine.length <= 64
+    && Number.isInteger(data.clientCreatedAt) && (data.clientCreatedAt as number) >= 0
+    && Number.isInteger(data.clientUpdatedAt) && (data.clientUpdatedAt as number) >= 0
+    && typeof data.createdAt === 'symbol'
+    && typeof data.updatedAt === 'symbol';
+}
+
+function isValidSyncTombstone(data: Record<string, unknown>, auth: AuthContext): boolean {
+  const keys = ['uid', 'entityType', 'entityId', 'deletedAt', 'createdAt'];
+  return hasExactKeys(data, keys)
+    && isValidId(data.uid) && data.uid === auth.uid
+    && typeof data.entityType === 'string' && data.entityType.length <= 16
+    && ['prompt', 'framework', 'history', 'preset', 'chain'].includes(data.entityType)
+    && isValidId(data.entityId)
+    && Number.isInteger(data.deletedAt) && (data.deletedAt as number) >= 0
+    && typeof data.createdAt === 'symbol';
+}
+
+function isValidPromptVersion(data: Record<string, unknown>, auth: AuthContext): boolean {
+  const keys = ['uid', 'promptId', 'title', 'text', 'labels', 'note', 'savedAt', 'createdAt'];
+  return hasExactKeys(data, keys)
+    && isValidId(data.uid) && data.uid === auth.uid
+    && isValidId(data.promptId)
+    && typeof data.title === 'string' && data.title.length >= 1 && data.title.length <= 120
+    && typeof data.text === 'string' && data.text.length >= 1 && data.text.length <= 20000
+    && isValidLabelsList(data.labels)
+    && typeof data.note === 'string' && data.note.length <= 80
+    && Number.isInteger(data.savedAt) && (data.savedAt as number) >= 0
+    && typeof data.createdAt === 'symbol';
+}
+
+function isValidVariablePreset(data: Record<string, unknown>, auth: AuthContext): boolean {
+  const keys = ['uid', 'promptId', 'name', 'valuesJson', 'clientUpdatedAt', 'createdAt', 'updatedAt'];
+  return hasExactKeys(data, keys)
+    && isValidId(data.uid) && data.uid === auth.uid
+    && isValidId(data.promptId)
+    && typeof data.name === 'string' && data.name.length >= 1 && data.name.length <= 60
+    && typeof data.valuesJson === 'string' && data.valuesJson.length >= 2 && data.valuesJson.length <= 8000
+    && Number.isInteger(data.clientUpdatedAt) && (data.clientUpdatedAt as number) >= 0
+    && typeof data.createdAt === 'symbol'
+    && typeof data.updatedAt === 'symbol';
+}
+
+function isValidPromptChain(data: Record<string, unknown>, auth: AuthContext): boolean {
+  const requiredKeys = [
+    'uid', 'title', 'description', 'labels', 'stepsJson', 'stepCount',
+    'clientCreatedAt', 'clientUpdatedAt', 'createdAt', 'updatedAt'
+  ];
+  const allowedKeys = new Set([...requiredKeys, 'pinned']);
+  const actualKeys = Object.keys(data);
+  return requiredKeys.every(k => Object.hasOwn(data, k))
+    && actualKeys.every(k => allowedKeys.has(k))
+    && (!Object.hasOwn(data, 'pinned') || typeof data.pinned === 'boolean')
+    && isValidId(data.uid) && data.uid === auth.uid
+    && typeof data.title === 'string' && data.title.length >= 1 && data.title.length <= 120
+    && typeof data.description === 'string' && data.description.length <= 300
+    && isValidLabelsList(data.labels)
+    && typeof data.stepsJson === 'string' && data.stepsJson.length >= 2 && data.stepsJson.length <= 30000
+    && Number.isInteger(data.stepCount) && (data.stepCount as number) >= 1 && (data.stepCount as number) <= 10
     && Number.isInteger(data.clientCreatedAt) && (data.clientCreatedAt as number) >= 0
     && Number.isInteger(data.clientUpdatedAt) && (data.clientUpdatedAt as number) >= 0
     && typeof data.createdAt === 'symbol'
@@ -214,7 +292,7 @@ function evaluateRule(ctx: EvalContext): 'ALLOWED' | 'PERMISSION_DENIED' {
       const e = ctx.existing!;
       const allowed = new Set([
         'uiMode', 'theme', 'modeId', 'optimizationIntensity', 'outputLanguage',
-        'preferredFramework', 'variantCount', 'maxHistoryItems', 'recordHistory',
+        'preferredFramework', 'preferredTarget', 'variantCount', 'maxHistoryItems', 'recordHistory',
         'enableFloatingWidget', 'quickRepairEnabled', 'suggestedRepliesEnabled',
         'showDiffView', 'autoFramework', 'replyLocale', 'emailLocale',
         'replyTone', 'replyLength', 'favoriteActions', 'updatedAt'
@@ -232,7 +310,7 @@ function evaluateRule(ctx: EvalContext): 'ALLOWED' | 'PERMISSION_DENIED' {
           ? 'ALLOWED' : 'PERMISSION_DENIED';
       }
       const e = ctx.existing!;
-      const allowed = new Set(['title', 'text', 'original', 'labels', 'framework', 'engine', 'clientUpdatedAt', 'updatedAt']);
+      const allowed = new Set(['title', 'text', 'original', 'labels', 'framework', 'engine', 'pinned', 'clientUpdatedAt', 'updatedAt']);
       return isValidSavedPrompt(d, ctx.auth)
         && d.uid === e.uid && d.createdAt === e.createdAt && d.updatedAt === SERVER_TIME
         && affectedKeys(d, e).every(k => allowed.has(k))
@@ -257,6 +335,61 @@ function evaluateRule(ctx: EvalContext): 'ALLOWED' | 'PERMISSION_DENIED' {
       if (ctx.op === 'update') return 'PERMISSION_DENIED';
       const d = ctx.incoming!;
       return isValidHistoryEntry(d, ctx.auth) && d.createdAt === SERVER_TIME
+        ? 'ALLOWED' : 'PERMISSION_DENIED';
+    }
+
+    if (subcol === 'tombstones') {
+      const d = ctx.incoming!;
+      if (ctx.op === 'create') {
+        return isValidSyncTombstone(d, ctx.auth) && d.createdAt === SERVER_TIME
+          ? 'ALLOWED' : 'PERMISSION_DENIED';
+      }
+      const e = ctx.existing!;
+      return isValidSyncTombstone(d, ctx.auth)
+        && d.uid === e.uid
+        && d.entityType === e.entityType
+        && d.entityId === e.entityId
+        && d.createdAt === e.createdAt
+        && (d.deletedAt as number) >= (e.deletedAt as number)
+        && affectedKeys(d, e).every(k => k === 'deletedAt')
+        ? 'ALLOWED' : 'PERMISSION_DENIED';
+    }
+
+    if (subcol === 'promptVersions') {
+      if (ctx.op === 'update') return 'PERMISSION_DENIED';
+      const d = ctx.incoming!;
+      return isValidPromptVersion(d, ctx.auth) && d.createdAt === SERVER_TIME
+        ? 'ALLOWED' : 'PERMISSION_DENIED';
+    }
+
+    if (subcol === 'presets') {
+      const d = ctx.incoming!;
+      if (ctx.op === 'create') {
+        return isValidVariablePreset(d, ctx.auth) && d.createdAt === SERVER_TIME && d.updatedAt === SERVER_TIME
+          ? 'ALLOWED' : 'PERMISSION_DENIED';
+      }
+      const e = ctx.existing!;
+      const allowed = new Set(['name', 'valuesJson', 'clientUpdatedAt', 'updatedAt']);
+      return isValidVariablePreset(d, ctx.auth)
+        && d.uid === e.uid && d.promptId === e.promptId && d.createdAt === e.createdAt && d.updatedAt === SERVER_TIME
+        && affectedKeys(d, e).every(k => allowed.has(k))
+        ? 'ALLOWED' : 'PERMISSION_DENIED';
+    }
+
+    if (subcol === 'chains') {
+      const d = ctx.incoming!;
+      if (ctx.op === 'create') {
+        return isValidPromptChain(d, ctx.auth) && d.createdAt === SERVER_TIME && d.updatedAt === SERVER_TIME
+          ? 'ALLOWED' : 'PERMISSION_DENIED';
+      }
+      const e = ctx.existing!;
+      const allowed = new Set([
+        'title', 'description', 'labels', 'stepsJson', 'stepCount', 'pinned',
+        'clientUpdatedAt', 'updatedAt'
+      ]);
+      return isValidPromptChain(d, ctx.auth)
+        && d.uid === e.uid && d.createdAt === e.createdAt && d.updatedAt === SERVER_TIME
+        && affectedKeys(d, e).every(k => allowed.has(k))
         ? 'ALLOWED' : 'PERMISSION_DENIED';
     }
   }
@@ -431,6 +564,290 @@ test('Positive check: verified owner can create and update their own SavedPrompt
     op: 'update', path: '/users/user_a/prompts/prompt_ok',
     auth: verifiedA,
     existing: { ...validPrompt('user_a'), createdAt: oldTime, updatedAt: oldTime },
-    incoming: { ...validPrompt('user_a'), title: 'Refined Title', createdAt: oldTime, updatedAt: SERVER_TIME }
+    incoming: { ...validPrompt('user_a'), title: 'Refined Title', pinned: true, createdAt: oldTime, updatedAt: SERVER_TIME }
   }), 'ALLOWED');
 });
+
+test('SavedPrompt rejects non-boolean pinned field', () => {
+  assert.equal(evaluateRule({
+    op: 'create', path: '/users/user_a/prompts/prompt_bad_pin',
+    auth: verifiedA,
+    incoming: { ...validPrompt('user_a'), pinned: 'yes' }
+  }), 'PERMISSION_DENIED');
+});
+
+test('SyncTombstone allows owner create/get/list/monotonic update/delete and rejects invalid mutations', () => {
+  const oldTime = Symbol('old');
+  const tomb = (overrides: Record<string, unknown> = {}) => ({
+    uid: 'user_a',
+    entityType: 'prompt',
+    entityId: 'lib_123',
+    deletedAt: 1700000000500,
+    createdAt: SERVER_TIME,
+    ...overrides
+  });
+
+  // Positive owner flows
+  assert.equal(evaluateRule({
+    op: 'create', path: '/users/user_a/tombstones/prompt__lib_123',
+    auth: verifiedA, incoming: tomb()
+  }), 'ALLOWED');
+  assert.equal(evaluateRule({
+    op: 'get', path: '/users/user_a/tombstones/prompt__lib_123',
+    auth: verifiedA
+  }), 'ALLOWED');
+  assert.equal(evaluateRule({
+    op: 'list', path: '/users/user_a/tombstones/any',
+    auth: verifiedA, existing: tomb()
+  }), 'ALLOWED');
+  assert.equal(evaluateRule({
+    op: 'update', path: '/users/user_a/tombstones/prompt__lib_123',
+    auth: verifiedA,
+    existing: tomb({ createdAt: oldTime }),
+    incoming: tomb({ createdAt: oldTime, deletedAt: 1700000001000 })
+  }), 'ALLOWED');
+  assert.equal(evaluateRule({
+    op: 'delete', path: '/users/user_a/tombstones/prompt__lib_123',
+    auth: verifiedA
+  }), 'ALLOWED');
+
+  // Adversarial rejections
+  assert.equal(evaluateRule({
+    op: 'create', path: '/users/user_a/tombstones/prompt__lib_123',
+    auth: verifiedAttacker, incoming: tomb()
+  }), 'PERMISSION_DENIED');
+  assert.equal(evaluateRule({
+    op: 'create', path: '/users/user_a/tombstones/prompt__lib_123',
+    auth: unverified, incoming: tomb({ uid: 'user_unverified' })
+  }), 'PERMISSION_DENIED');
+  assert.equal(evaluateRule({
+    op: 'create', path: '/users/user_a/tombstones/prompt__lib_123',
+    auth: verifiedA, parentExists: false, incoming: tomb()
+  }), 'PERMISSION_DENIED');
+  assert.equal(evaluateRule({
+    op: 'create', path: '/users/user_a/tombstones/bad__id',
+    auth: verifiedA, incoming: tomb({ entityType: 'secret' })
+  }), 'PERMISSION_DENIED');
+  assert.equal(evaluateRule({
+    op: 'update', path: '/users/user_a/tombstones/prompt__lib_123',
+    auth: verifiedA,
+    existing: tomb({ createdAt: oldTime }),
+    incoming: tomb({ createdAt: oldTime, deletedAt: 1699999999999 })
+  }), 'PERMISSION_DENIED');
+  assert.equal(evaluateRule({
+    op: 'create', path: '/users/user_a/tombstones/prompt__lib_123',
+    auth: verifiedA, incoming: tomb({ extra: 'evil' })
+  }), 'PERMISSION_DENIED');
+  assert.equal(evaluateRule({
+    op: 'create', path: '/users/user_a/tombstones/preset__pre_1',
+    auth: verifiedA, incoming: tomb({ entityType: 'preset', entityId: 'pre_1' })
+  }), 'ALLOWED');
+});
+
+test('Exhaustive label validation rejects invalid labels beyond index 0', () => {
+  assert.match(rulesSource, /function isValidLabelsList\(labels\)/);
+  assert.match(rulesSource, /labels\[9\] is string/);
+
+  assert.equal(evaluateRule({
+    op: 'create', path: '/users/user_a/prompts/prompt_bad_label_idx1',
+    auth: verifiedA,
+    incoming: { ...validPrompt('user_a'), labels: ['valid', 'x'.repeat(33)] }
+  }), 'PERMISSION_DENIED');
+
+  assert.equal(evaluateRule({
+    op: 'create', path: '/users/user_a/prompts/prompt_bad_label_idx9',
+    auth: verifiedA,
+    incoming: { ...validPrompt('user_a'), labels: ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h', 'i', ''] }
+  }), 'PERMISSION_DENIED');
+
+  assert.equal(evaluateRule({
+    op: 'create', path: '/users/user_a/prompts/prompt_good_10_labels',
+    auth: verifiedA,
+    incoming: { ...validPrompt('user_a'), labels: ['l1', 'l2', 'l3', 'l4', 'l5', 'l6', 'l7', 'l8', 'l9', 'l10'] }
+  }), 'ALLOWED');
+});
+
+test('PromptVersion allows owner create/get/list/delete and rejects updates and cross-user writes', () => {
+  const ver = (overrides: Record<string, unknown> = {}) => ({
+    uid: 'user_a',
+    promptId: 'lib_123',
+    title: 'Snapshot v1',
+    text: 'Original prompt text before edits.',
+    labels: ['legal', 'review'],
+    note: 'Edited',
+    savedAt: 1700000000100,
+    createdAt: SERVER_TIME,
+    ...overrides
+  });
+
+  assert.equal(evaluateRule({
+    op: 'create', path: '/users/user_a/promptVersions/ver_1',
+    auth: verifiedA, incoming: ver()
+  }), 'ALLOWED');
+  assert.equal(evaluateRule({
+    op: 'get', path: '/users/user_a/promptVersions/ver_1',
+    auth: verifiedA
+  }), 'ALLOWED');
+  assert.equal(evaluateRule({
+    op: 'list', path: '/users/user_a/promptVersions/any',
+    auth: verifiedA, existing: ver()
+  }), 'ALLOWED');
+  assert.equal(evaluateRule({
+    op: 'delete', path: '/users/user_a/promptVersions/ver_1',
+    auth: verifiedA
+  }), 'ALLOWED');
+
+  // Immutable: updates must be rejected
+  assert.equal(evaluateRule({
+    op: 'update', path: '/users/user_a/promptVersions/ver_1',
+    auth: verifiedA, existing: ver(), incoming: ver({ note: 'tampered' })
+  }), 'PERMISSION_DENIED');
+  // Cross-user, orphan, oversized label at index 1 rejected
+  assert.equal(evaluateRule({
+    op: 'create', path: '/users/user_a/promptVersions/ver_1',
+    auth: verifiedAttacker, incoming: ver()
+  }), 'PERMISSION_DENIED');
+  assert.equal(evaluateRule({
+    op: 'create', path: '/users/user_a/promptVersions/ver_1',
+    auth: verifiedA, parentExists: false, incoming: ver()
+  }), 'PERMISSION_DENIED');
+  assert.equal(evaluateRule({
+    op: 'create', path: '/users/user_a/promptVersions/ver_bad_lbl',
+    auth: verifiedA, incoming: ver({ labels: ['ok', 'too_long_'.repeat(6)] })
+  }), 'PERMISSION_DENIED');
+});
+
+test('VariablePreset allows owner CRUD and enforces bounded valuesJson and immutable promptId', () => {
+  const oldTime = Symbol('old');
+  const preset = (overrides: Record<string, unknown> = {}) => ({
+    uid: 'user_a',
+    promptId: 'lib_123',
+    name: 'California NDA',
+    valuesJson: JSON.stringify({ jurisdiction: 'California', tone: 'Direct' }),
+    clientUpdatedAt: 1700000000500,
+    createdAt: SERVER_TIME,
+    updatedAt: SERVER_TIME,
+    ...overrides
+  });
+
+  assert.equal(evaluateRule({
+    op: 'create', path: '/users/user_a/presets/pre_1',
+    auth: verifiedA, incoming: preset()
+  }), 'ALLOWED');
+  assert.equal(evaluateRule({
+    op: 'update', path: '/users/user_a/presets/pre_1',
+    auth: verifiedA,
+    existing: preset({ createdAt: oldTime, updatedAt: oldTime }),
+    incoming: preset({ name: 'NY NDA', createdAt: oldTime, updatedAt: SERVER_TIME })
+  }), 'ALLOWED');
+  assert.equal(evaluateRule({
+    op: 'delete', path: '/users/user_a/presets/pre_1',
+    auth: verifiedA
+  }), 'ALLOWED');
+
+  // Rejects promptId mutation, oversized valuesJson, extra keys, cross-user
+  assert.equal(evaluateRule({
+    op: 'update', path: '/users/user_a/presets/pre_1',
+    auth: verifiedA,
+    existing: preset({ createdAt: oldTime, updatedAt: oldTime }),
+    incoming: preset({ promptId: 'lib_other', createdAt: oldTime, updatedAt: SERVER_TIME })
+  }), 'PERMISSION_DENIED');
+  assert.equal(evaluateRule({
+    op: 'create', path: '/users/user_a/presets/pre_huge',
+    auth: verifiedA, incoming: preset({ valuesJson: '{' + 'a'.repeat(8001) + '}' })
+  }), 'PERMISSION_DENIED');
+  assert.equal(evaluateRule({
+    op: 'create', path: '/users/user_a/presets/pre_evil',
+    auth: verifiedAttacker, incoming: preset()
+  }), 'PERMISSION_DENIED');
+});
+
+test('UserPreferences allows allowlisted preferredTarget and rejects unknown model IDs', () => {
+  const oldTime = Symbol('old');
+  assert.match(rulesSource, /preferredTarget/);
+
+  assert.equal(evaluateRule({
+    op: 'create', path: '/users/user_a/preferences/portable',
+    auth: verifiedA,
+    incoming: { ...validPreferences('user_a'), preferredTarget: 'claude' }
+  }), 'ALLOWED');
+
+  assert.equal(evaluateRule({
+    op: 'update', path: '/users/user_a/preferences/portable',
+    auth: verifiedA,
+    existing: { ...validPreferences('user_a'), createdAt: oldTime, updatedAt: oldTime },
+    incoming: { ...validPreferences('user_a'), preferredTarget: 'perplexity', createdAt: oldTime, updatedAt: SERVER_TIME }
+  }), 'ALLOWED');
+
+  assert.equal(evaluateRule({
+    op: 'create', path: '/users/user_a/preferences/portable',
+    auth: verifiedA,
+    incoming: { ...validPreferences('user_a'), preferredTarget: 'unknown-model' }
+  }), 'PERMISSION_DENIED');
+});
+
+test('PromptChain allows owner CRUD, supports chain tombstones, and rejects oversized or cross-user writes', () => {
+  const oldTime = Symbol('old');
+  const chain = (overrides: Record<string, unknown> = {}) => ({
+    uid: 'user_a',
+    title: 'Spec -> Plan -> Tests',
+    description: 'Three-stage engineering chain',
+    labels: ['engineering', 'planning'],
+    stepsJson: JSON.stringify([
+      { id: 's1', title: 'Spec', promptText: 'Write spec for {{feature}}', framework: 'smart-expand', outputVar: 'spec_doc' },
+      { id: 's2', title: 'Plan', promptText: 'Plan from {{spec_doc}}', framework: 'chain-of-thought', outputVar: 'plan_doc' }
+    ]),
+    stepCount: 2,
+    pinned: true,
+    clientCreatedAt: 1700000000100,
+    clientUpdatedAt: 1700000000500,
+    createdAt: SERVER_TIME,
+    updatedAt: SERVER_TIME,
+    ...overrides
+  });
+
+  assert.equal(evaluateRule({
+    op: 'create', path: '/users/user_a/chains/chain_1',
+    auth: verifiedA, incoming: chain()
+  }), 'ALLOWED');
+  assert.equal(evaluateRule({
+    op: 'update', path: '/users/user_a/chains/chain_1',
+    auth: verifiedA,
+    existing: chain({ createdAt: oldTime, updatedAt: oldTime }),
+    incoming: chain({ title: 'Updated Chain', pinned: false, createdAt: oldTime, updatedAt: SERVER_TIME })
+  }), 'ALLOWED');
+  assert.equal(evaluateRule({
+    op: 'delete', path: '/users/user_a/chains/chain_1',
+    auth: verifiedA
+  }), 'ALLOWED');
+  assert.equal(evaluateRule({
+    op: 'create', path: '/users/user_a/tombstones/chain__chain_1',
+    auth: verifiedA,
+    incoming: { uid: 'user_a', entityType: 'chain', entityId: 'chain_1', deletedAt: 1700000000900, createdAt: SERVER_TIME }
+  }), 'ALLOWED');
+
+  // Adversarial rejections
+  assert.equal(evaluateRule({
+    op: 'create', path: '/users/user_a/chains/chain_evil',
+    auth: verifiedAttacker, incoming: chain()
+  }), 'PERMISSION_DENIED');
+  assert.equal(evaluateRule({
+    op: 'create', path: '/users/user_a/chains/chain_orphan',
+    auth: verifiedA, parentExists: false, incoming: chain()
+  }), 'PERMISSION_DENIED');
+  assert.equal(evaluateRule({
+    op: 'create', path: '/users/user_a/chains/chain_many_steps',
+    auth: verifiedA, incoming: chain({ stepCount: 11 })
+  }), 'PERMISSION_DENIED');
+  assert.equal(evaluateRule({
+    op: 'create', path: '/users/user_a/chains/chain_huge',
+    auth: verifiedA, incoming: chain({ stepsJson: '[' + 'x'.repeat(30001) + ']' })
+  }), 'PERMISSION_DENIED');
+  assert.equal(evaluateRule({
+    op: 'update', path: '/users/user_a/chains/chain_1',
+    auth: verifiedA,
+    existing: chain({ createdAt: oldTime, updatedAt: oldTime }),
+    incoming: chain({ uid: 'user_b', createdAt: oldTime, updatedAt: SERVER_TIME })
+  }), 'PERMISSION_DENIED');
+});
+

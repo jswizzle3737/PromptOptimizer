@@ -94,6 +94,12 @@
           "maxLength": 64,
           "pattern": "^[a-zA-Z0-9_\\-]+$"
         },
+        "preferredTarget": {
+          "type": "string",
+          "enum": ["", "claude", "openai", "gemini", "perplexity", "deepseek", "grok", "copilot", "mistral"],
+          "maxLength": 24,
+          "description": "Preferred target AI model profile ID or empty string for any/auto."
+        },
         "variantCount": {
           "type": "integer",
           "description": "Number of rewrites per optimization (1 to 3)."
@@ -214,6 +220,9 @@
         "engine": {
           "type": "string",
           "maxLength": 64
+        },
+        "pinned": {
+          "type": "boolean"
         },
         "clientCreatedAt": {
           "type": "integer"
@@ -350,6 +359,213 @@
         "clientTimestamp",
         "createdAt"
       ]
+    },
+    "SyncTombstone": {
+      "title": "SyncTombstone",
+      "description": "Immutable deletion marker preventing deleted records from resurrecting during cross-device sync.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "entityType": {
+          "type": "string",
+          "enum": ["prompt", "framework", "history", "preset", "chain"],
+          "maxLength": 16
+        },
+        "entityId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "deletedAt": {
+          "type": "integer"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "uid",
+        "entityType",
+        "entityId",
+        "deletedAt",
+        "createdAt"
+      ]
+    },
+    "PromptVersion": {
+      "title": "PromptVersion",
+      "description": "Immutable historical version snapshot for a saved prompt.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "promptId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "text": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 20000
+        },
+        "labels": {
+          "type": "array",
+          "description": "Up to 10 short string labels (<= 32 chars each)."
+        },
+        "note": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "savedAt": {
+          "type": "integer"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "uid",
+        "promptId",
+        "title",
+        "text",
+        "labels",
+        "note",
+        "savedAt",
+        "createdAt"
+      ]
+    },
+    "VariablePreset": {
+      "title": "VariablePreset",
+      "description": "Saved template variable fill preset linked to a saved prompt.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "promptId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60
+        },
+        "valuesJson": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 8000,
+          "description": "Bounded JSON-serialized map of variable name to string value."
+        },
+        "clientUpdatedAt": {
+          "type": "integer"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "uid",
+        "promptId",
+        "name",
+        "valuesJson",
+        "clientUpdatedAt",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "PromptChain": {
+      "title": "PromptChain",
+      "description": "Reusable multi-step prompt workflow whose outputs feed forward across steps.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "description": {
+          "type": "string",
+          "maxLength": 300
+        },
+        "labels": {
+          "type": "array",
+          "description": "Up to 10 short string labels (<= 32 chars each)."
+        },
+        "stepsJson": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 30000,
+          "description": "Bounded JSON-serialized array of 1 to 10 prompt chain steps."
+        },
+        "stepCount": {
+          "type": "integer",
+          "description": "Number of steps in the chain (1 to 10)."
+        },
+        "pinned": {
+          "type": "boolean"
+        },
+        "clientCreatedAt": {
+          "type": "integer"
+        },
+        "clientUpdatedAt": {
+          "type": "integer"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "uid",
+        "title",
+        "description",
+        "labels",
+        "stepsJson",
+        "stepCount",
+        "clientCreatedAt",
+        "clientUpdatedAt",
+        "createdAt",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -382,6 +598,30 @@
         "$ref": "#/entities/HistoryEntry"
       },
       "description": "Owner-only sanitized optimization history entries."
+    },
+    "/users/{userId}/tombstones/{tombstoneId}": {
+      "schema": {
+        "$ref": "#/entities/SyncTombstone"
+      },
+      "description": "Owner-only deletion markers for cross-device sync convergence."
+    },
+    "/users/{userId}/promptVersions/{versionId}": {
+      "schema": {
+        "$ref": "#/entities/PromptVersion"
+      },
+      "description": "Owner-only immutable prompt version history snapshots."
+    },
+    "/users/{userId}/presets/{presetId}": {
+      "schema": {
+        "$ref": "#/entities/VariablePreset"
+      },
+      "description": "Owner-only saved template variable presets."
+    },
+    "/users/{userId}/chains/{chainId}": {
+      "schema": {
+        "$ref": "#/entities/PromptChain"
+      },
+      "description": "Owner-only multi-step prompt chains synced across devices."
     }
   }
 }

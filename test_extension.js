@@ -935,6 +935,39 @@ async function runTests() {
     console.log(optimizedText.split('\n').slice(0, 10).join('\n') + '\n...');
     console.log('---------------------------------------------------------');
 
+    const codeContext = await popupClient.send('Runtime.evaluate', {
+      awaitPromise: true, returnByValue: true,
+      expression: `(async () => {
+        const el = id => document.getElementById('repo-' + id);
+        const original = document.getElementById('result-text').textContent;
+        el('button').click();
+        const transfer = new DataTransfer();
+        transfer.items.add(new File(['import "./helper"; const token="privateFixture";'], 'entry.js'));
+        transfer.items.add(new File(['export default 1'], 'helper.js'));
+        transfer.items.add(new File(['do not read'], '.env'));
+        el('folder').files = transfer.files;
+        el('folder').dispatchEvent(new Event('change'));
+        if (el('list').children.length !== 2) return 'filter';
+        el('list').querySelector('button').click();
+        for (let i = 0; i < 100 && !el('selected').children.length; i++) await new Promise(r => setTimeout(r, 20));
+        if (!el('list').textContent.includes('+ Import')) return 'suggestions';
+        el('patch').click();
+        el('review').click();
+        const preview = el('text').textContent;
+        if (!preview.startsWith(original.trim()) || !preview.includes('unified diff') ||
+            !preview.includes('entry.js') || !preview.includes('[REDACTED]') ||
+            preview.includes('privateFixture') || preview.includes('export default 1')) return 'bundle';
+        if (document.getElementById('result-text').textContent !== original ||
+            JSON.stringify(await chrome.storage.session.get(null)).includes('privateFixture')) return 'isolation';
+        el('back').click();
+        el('clear').click();
+        el('close').click();
+        return el('result').hidden && !el('text').textContent ? 'ok' : 'clear';
+      })()`
+    });
+    if (codeContext.result.value !== 'ok') throw Error('Code context check failed: ' + JSON.stringify(codeContext));
+    console.log('✓ Reviewed a redacted prompt with selected files and cleared it without changing the rewrite');
+
     // The output box must show the whole result and run all the way down: no
     // fixed cap, no inner scrollbar, never underneath the status bar.
     console.log('→ Checking the output box runs all the way down in the popup...');
@@ -1546,6 +1579,7 @@ async function runTests() {
       expression: `(async () => {
         return {
           sections: document.querySelectorAll('.pc-section').length,
+          cloudSync: Boolean(document.querySelector("#sec-cloud-sync.pc-section")),
           navItems: document.querySelectorAll('.pc-nav__item[href^="#"]').length,
           allLinked: Array.from(document.querySelectorAll('.pc-section')).every(section =>
             document.querySelector('.pc-nav__item[href="#' + section.id + '"]')),
@@ -1567,8 +1601,9 @@ async function runTests() {
       throw new Error(`Options emitted uncaught errors: ${JSON.stringify(optionsHardErrors)}`);
     }
     if (
-      shellCheck.result.value.sections !== 12 ||
-      shellCheck.result.value.navItems !== 12 ||
+      shellCheck.result.value.sections !== 13 ||
+      shellCheck.result.value.navItems !== 13 ||
+      !shellCheck.result.value.cloudSync ||
       !shellCheck.result.value.allLinked ||
       shellCheck.result.value.designs !== 15 ||
       shellCheck.result.value.activeDesigns !== 1 ||

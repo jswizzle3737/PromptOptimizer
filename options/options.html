@@ -61,6 +61,7 @@
         <a href="#sec-frameworks" class="pc-nav__item"><span data-icon="layers"></span>Frameworks</a>
         <a href="memory.html" class="pc-nav__item pc-nav__external" target="_blank" rel="noopener"><span data-icon="brain"></span>Memory<span data-icon="external" data-icon-size="13"></span></a>
         <a href="#sec-library" class="pc-nav__item"><span data-icon="bookmark"></span>Library</a>
+        <a href="#sec-chains" class="pc-nav__item"><span data-icon="branch"></span>Prompt chains</a>
         <span class="pc-label pc-nav__heading">Your data</span>
         <a href="#sec-sites" class="pc-nav__item"><span data-icon="shield"></span>Site access</a>
         <a href="#sec-cloud-sync" class="pc-nav__item"><span data-icon="cloud"></span>Cloud sync</a>
@@ -610,6 +611,7 @@
               <p class="pc-card__desc" id="library-summary"></p>
             </div>
             <div class="pc-btnrow">
+              <button type="button" id="library-select-all" class="pc-btn pc-btn--ghost pc-btn--sm">Select all</button>
               <button type="button" id="export-library-btn" class="pc-btn pc-btn--secondary pc-btn--sm">Export</button>
               <button type="button" id="import-library-btn" class="pc-btn pc-btn--secondary pc-btn--sm">Import</button>
               <input type="file" id="import-library-file" accept=".json,application/json" hidden>
@@ -627,7 +629,47 @@
 
           <div class="pc-library__labels" id="library-labels" role="group" aria-label="Filter by label"></div>
 
+          <div class="pc-opt-bulk" id="library-bulk-bar" hidden>
+            <span class="pc-badge pc-badge--accent" id="library-bulk-count">0 selected</span>
+            <input type="text" id="library-bulk-tag-input" class="pc-input pc-opt-bulk__input" placeholder="Tag(s), comma-separated" autocomplete="off">
+            <button type="button" id="library-bulk-add-tag" class="pc-btn pc-btn--secondary pc-btn--sm">Add tag</button>
+            <button type="button" id="library-bulk-rm-tag" class="pc-btn pc-btn--ghost pc-btn--sm">Remove tag</button>
+            <button type="button" id="library-bulk-pin" class="pc-btn pc-btn--secondary pc-btn--sm">Pin</button>
+            <button type="button" id="library-bulk-delete" class="pc-btn pc-btn--ghost pc-btn--sm pc-btn--danger-text">Delete</button>
+            <button type="button" id="library-bulk-clear" class="pc-btn pc-btn--ghost pc-btn--sm">Clear</button>
+          </div>
+
           <div class="pc-library" id="library-list"></div>
+        </div>
+      </section>
+
+      <section class="pc-section" id="sec-chains">
+        <header class="pc-section__head">
+          <h2>Prompt chains</h2>
+          <p>Build reusable multi-step prompt workflows where each step passes <code>{{prev_output}}</code> into the next step. Synced with Cloud sync.</p>
+        </header>
+        <div class="pc-card">
+          <div class="pc-card__header">
+            <div>
+              <span class="pc-card__title">
+                <span data-icon="branch" data-icon-size="15"></span> Saved chains
+              </span>
+              <p class="pc-card__desc" id="opt-chains-summary"></p>
+            </div>
+            <div class="pc-btnrow">
+              <button type="button" id="opt-new-chain-btn" class="pc-btn pc-btn--primary pc-btn--sm">
+                <span data-icon="plus" data-icon-size="13"></span> New chain
+              </button>
+            </div>
+          </div>
+
+          <div class="pc-searchbox">
+            <span class="pc-searchbox__icon" data-icon="search" data-icon-size="14"></span>
+            <input type="search" id="opt-chains-search" class="pc-input"
+                   placeholder="Search chains by title, description, or step text" aria-label="Search prompt chains" autocomplete="off">
+          </div>
+
+          <div class="pc-library" id="opt-chains-list"></div>
         </div>
       </section>
 
@@ -707,6 +749,11 @@
               <button type="button" id="cloud-pull-btn" class="pc-btn pc-btn--secondary pc-btn--sm">Pull from cloud</button>
               <button type="button" id="cloud-push-btn" class="pc-btn pc-btn--secondary pc-btn--sm">Push to cloud</button>
             </div>
+            <label class="pc-switch" title="Automatically sync local edits to Firebase and refresh when returning to this tab">
+              <input type="checkbox" role="switch" id="cloud-autosync-toggle" checked>
+              <span class="pc-switch__track"><span class="pc-switch__thumb"></span></span>
+              <span class="pc-switch__label">Auto-sync edits &amp; tab focus refresh</span>
+            </label>
           </div>
 
           <div class="pc-cloud-meta">
@@ -896,6 +943,121 @@
         <button type="button" id="save-prompt-btn" class="pc-btn pc-btn--primary pc-btn--md">
           <span data-icon="check" data-icon-size="14"></span> Save prompt
         </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ── Typed template variables & presets modal ────────────────── -->
+  <div class="pc-backdrop" id="opt-var-modal-backdrop" hidden>
+    <div class="pc-modal" role="dialog" aria-modal="true" aria-labelledby="opt-var-modal-title">
+      <div class="pc-modal__header">
+        <h3 class="pc-modal__title" id="opt-var-modal-title">Fill template variables</h3>
+        <button type="button" class="pc-icon-btn" id="opt-var-modal-close" aria-label="Close">
+          <span data-icon="close"></span>
+        </button>
+      </div>
+      <div class="pc-modal__body">
+        <div class="pc-opt-presets" id="opt-var-presets-row" hidden></div>
+        <div class="pc-opt-var-fields" id="opt-var-fields"></div>
+        <div class="pc-opt-preset-save">
+          <input type="text" id="opt-var-preset-name" class="pc-input" maxlength="60" placeholder="Save current values as preset…" autocomplete="off">
+          <button type="button" id="opt-var-save-preset" class="pc-btn pc-btn--secondary pc-btn--sm">Save preset</button>
+        </div>
+        <div class="pc-field">
+          <span class="pc-field__label">Rendered preview</span>
+          <pre class="pc-opt-preview" id="opt-var-preview"></pre>
+        </div>
+      </div>
+      <div class="pc-modal__footer">
+        <button type="button" id="opt-var-cancel" class="pc-btn pc-btn--secondary pc-btn--md">Close</button>
+        <button type="button" id="opt-var-copy" class="pc-btn pc-btn--primary pc-btn--md">
+          <span data-icon="copy" data-icon-size="14"></span> Copy filled prompt
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ── Prompt version history & diff modal ─────────────────────── -->
+  <div class="pc-backdrop" id="opt-ver-modal-backdrop" hidden>
+    <div class="pc-modal" role="dialog" aria-modal="true" aria-labelledby="opt-ver-modal-title">
+      <div class="pc-modal__header">
+        <h3 class="pc-modal__title" id="opt-ver-modal-title">Version history</h3>
+        <button type="button" id="opt-ver-modal-close" aria-label="Close" class="pc-icon-btn">
+          <span data-icon="close"></span>
+        </button>
+      </div>
+      <div class="pc-modal__body">
+        <div class="pc-opt-ver-list" id="opt-ver-list"></div>
+        <div class="pc-opt-diff" id="opt-ver-diff"></div>
+      </div>
+      <div class="pc-modal__footer">
+        <button type="button" id="opt-ver-close" class="pc-btn pc-btn--secondary pc-btn--md">Close</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ── Prompt chain editor modal ───────────────────────────────── -->
+  <div class="pc-backdrop" id="opt-chain-modal-backdrop" hidden>
+    <div class="pc-modal pc-modal--wide" role="dialog" aria-modal="true" aria-labelledby="opt-chain-modal-title">
+      <div class="pc-modal__header">
+        <h3 class="pc-modal__title" id="opt-chain-modal-title">New prompt chain</h3>
+        <button type="button" class="pc-icon-btn" id="opt-chain-modal-close" aria-label="Close">
+          <span data-icon="close"></span>
+        </button>
+      </div>
+      <form id="opt-chain-form" class="pc-modal__body" novalidate>
+        <input type="hidden" id="opt-chain-edit-id">
+        <div class="pc-grid-2">
+          <div class="pc-field">
+            <label class="pc-field__label" for="opt-chain-title-input">Chain title</label>
+            <input type="text" id="opt-chain-title-input" class="pc-input" maxlength="120" placeholder="e.g. Spec -> Plan -> Tests" required>
+          </div>
+          <div class="pc-field">
+            <label class="pc-field__label" for="opt-chain-labels-input">Labels</label>
+            <input type="text" id="opt-chain-labels-input" class="pc-input" placeholder="e.g. engineering, workflow">
+          </div>
+        </div>
+        <div class="pc-field">
+          <label class="pc-field__label" for="opt-chain-desc-input">Description</label>
+          <input type="text" id="opt-chain-desc-input" class="pc-input" maxlength="300" placeholder="One-line summary of this chain">
+        </div>
+        <div class="pc-opt-chain-step__head">
+          <span class="pc-field__label">Steps</span>
+          <button type="button" id="opt-chain-add-step-btn" class="pc-btn pc-btn--secondary pc-btn--sm">
+            <span data-icon="plus" data-icon-size="13"></span> Add step
+          </button>
+        </div>
+        <div id="opt-chain-steps-editor" class="pc-opt-chain-list"></div>
+        <p id="opt-chain-form-error" class="pc-field__hint" role="alert" hidden></p>
+        <div class="pc-modal__footer">
+          <button type="button" id="opt-chain-modal-cancel" class="pc-btn pc-btn--secondary pc-btn--md">Cancel</button>
+          <button type="submit" id="opt-chain-modal-save" class="pc-btn pc-btn--primary pc-btn--md">Save chain</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- ── Prompt chain runner modal ───────────────────────────────── -->
+  <div class="pc-backdrop" id="opt-chain-run-backdrop" hidden>
+    <div class="pc-modal pc-modal--wide" role="dialog" aria-modal="true" aria-labelledby="opt-chain-run-title">
+      <div class="pc-modal__header">
+        <div>
+          <h3 class="pc-modal__title" id="opt-chain-run-title">Run prompt chain</h3>
+          <p id="opt-chain-run-desc" class="pc-field__hint"></p>
+        </div>
+        <button type="button" class="pc-icon-btn" id="opt-chain-run-close" aria-label="Close">
+          <span data-icon="close"></span>
+        </button>
+      </div>
+      <div class="pc-modal__body">
+        <div id="opt-chain-run-vars" class="pc-opt-var-fields"></div>
+        <div id="opt-chain-run-steps" class="pc-opt-chain-list"></div>
+      </div>
+      <div class="pc-modal__footer">
+        <button type="button" id="opt-chain-copy-all-btn" class="pc-btn pc-btn--secondary pc-btn--sm" disabled>Copy all</button>
+        <button type="button" id="opt-chain-export-md-btn" class="pc-btn pc-btn--secondary pc-btn--sm" disabled>Export Markdown</button>
+        <button type="button" id="opt-chain-run-cancel" class="pc-btn pc-btn--secondary pc-btn--md">Close</button>
+        <button type="button" id="opt-chain-run-all-btn" class="pc-btn pc-btn--primary pc-btn--md">Run all steps</button>
       </div>
     </div>
   </div>

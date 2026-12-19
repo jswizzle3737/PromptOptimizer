@@ -963,7 +963,12 @@ export async function optimizePrompt(rawPrompt, options = {}) {
   const offlineDraft = reference ? trimmed + '\n\n### Project references\n' + REFERENCE_RULE + '\n' + reference : trimmed;
   const meta={quickAction:plan.id,language:plan.language,modeId:effectiveMode,intensity:plan.intensity,profileName:plan.profileName};
   const local = (id=frameworkId) => {
-    const base=generateOfflineOptimization(offlineDraft, id, frameworks, {targetNote:targetProfile?.offlineNote,modeId:effectiveMode});
+    const base=generateOfflineOptimization(offlineDraft, id, frameworks, {
+      targetProfile,
+      targetNote:targetProfile?.offlineNote,
+      modeId:effectiveMode,
+      deepen: options.deepen !== false
+    });
     return plan.local(offlineDraft,base,id);
   };
   // If offline engine requested, return instant heuristic.

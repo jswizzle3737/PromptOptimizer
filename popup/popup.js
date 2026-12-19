@@ -1,16 +1,18 @@
 import { QUICK_ACTIONS,PROMPT_LANGUAGES } from '../shared/preferences.js';
+import { mountRepoContext } from './repo-context.js';
 import { mountEstimate } from '../shared/estimate.js';
 import { projectHints } from '../shared/memory-search.js';
 import { STATS, discoverModels, safeModel } from '../shared/local-tools.js';
 import {
   getSettings, getHistory, getSites, takePendingPrompt, PROVIDER_DEFAULTS, isFreeOpenRouterModel
 } from '../shared/storage.js';
-import { getFrameworks } from '../shared/frameworks.js';
+import { getFrameworks, detectPromptIntent } from '../shared/frameworks.js';
 import { createSelect, escapeHtml } from '../shared/select.js';
 import { createThemeMenu, applyTheme, watchTheme, getTheme } from '../shared/theme-picker.js';
 import { isEmoji, icon, hydrateIcons } from '../shared/icons.js';
 import { engineOptions, ENGINE_LABELS, DEFAULT_ENGINE } from '../shared/engines.js';
-import { getLibrary, collectLabels, deriveTitle } from '../shared/library.js';
+import { getLibrary, getPresets, collectLabels, deriveTitle } from '../shared/library.js';
+import { getChains, extractChainInputVariables, runOfflineChainStep, sanitizeOutputVar } from '../shared/chains.js';
 import { createSaveSheet } from '../shared/save-sheet.js';
 import { startRun, writeUserData } from '../shared/run-client.js';
 import { withAnswers } from '../shared/clarify.js';
@@ -76,6 +78,8 @@ document.addEventListener('DOMContentLoaded', async () => {
     libraryToggle: document.getElementById('library-toggle-btn'),
     librarySlot: document.getElementById('library-slot'),
     contextToggle: document.getElementById('context-toggle'),
+    deepenToggle: document.getElementById('deepen-toggle'),
+    intentBar: document.getElementById('intent-bar'),
     askFirstBtn: document.getElementById('ask-first-btn'),
     secretSlot: document.getElementById('secret-slot'),
     clarifySlot: document.getElementById('clarify-slot'),
@@ -109,7 +113,14 @@ document.addEventListener('DOMContentLoaded', async () => {
 
   const resultTabs = createResultTabs({ container: document.getElementById('result-tabs-slot'), output: el.resultText.closest('.pc-output__box'),
     onRestore(text){pushUndoSnapshot();el.resultText.textContent=text;el.resultText.dispatchEvent(new Event('input'));updateResultTabs()} });
+  const repo = mountRepoContext({
+    draft: el.rawPrompt, result: () => state.latest, optimize,
+    onCopy: () => { recordAcceptance(); toast('Copied with files', 'success'); }
+  });
   function updateResultTabs(editing=false) {
+    repo.refresh();
+    document.getElementById('repo-button').disabled = state.busy;
+    document.getElementById('repo-result').disabled = state.busy;
     resultTabs.refresh(state.latest,state.original,state.busy,state.lastData,editing);
     insert.hidden=!destination || !state.latest;
     insert.disabled=el.saveBtn.disabled=el.copyBtn.disabled=state.busy || !state.latest.trim();
@@ -538,6 +549,26 @@ document.addEventListener('DOMContentLoaded', async () => {
   });
 
   /* ------------------------------------------------------- Input feedback */
+  function updateIntentBar() {
+    if (!el.intentBar) return;
+    const text = el.rawPrompt.value.trim();
+    if (text.length < 8) {
+      el.intentBar.hidden = true;
+      el.intentBar.textContent = '';
+      return;
+    }
+    const analysis = detectPromptIntent(text, frameworks.filter(f => f.id !== 'auto'));
+    const recFw = frameworks.find(f => f.id === analysis.recommendedFramework);
+    const parts = [
+      `Intent: ${analysis.intent}`,
+      `Complexity: ${analysis.complexity}`,
+      analysis.signal ? `Domain: ${analysis.signal}` : '',
+      recFw ? `Suggested: ${recFw.name}` : ''
+    ].filter(Boolean);
+    el.intentBar.innerHTML = parts.map(p => `<span class="pc-badge pc-badge--mono">${escapeHtml(p)}</span>`).join('');
+    el.intentBar.hidden = false;
+  }
+
   let draftRevision = 0;
   el.rawPrompt.addEventListener('input', () => {
     draftRevision++;
@@ -548,6 +579,7 @@ document.addEventListener('DOMContentLoaded', async () => {
       setStatus('Draft changed. Optimize again.', 'neutral');
     }
     el.charCounter.textContent = String(el.rawPrompt.value.length);
+    updateIntentBar();
     scheduleSessionSave();
   });
 
@@ -581,11 +613,13 @@ document.addEventListener('DOMContentLoaded', async () => {
 
   async function clearWorkspace() {
     if (state.busy) return;
+    repo.reset();
     draftRevision++;
     clearTimeout(sessionSaveTimer);
     sessionSaveTimer = null;
     el.rawPrompt.value = '';
     el.charCounter.textContent = '0';
+    updateIntentBar();
     resetOutput();
     updateClearDraftVisibility();
     setStatus('Ready', 'neutral');
@@ -639,6 +673,7 @@ document.addEventListener('DOMContentLoaded', async () => {
         <div class="pc-history__preview">${escapeHtml(item.original || '')}</div>
       `;
       const restore = () => {
+        repo.reset();
         pushUndoSnapshot();
         stopWaitTimer();
         el.rawPrompt.value = item.original || '';
@@ -1230,7 +1265,8 @@ document.addEventListener('DOMContentLoaded', async () => {
     await runRequest({
       ...plan(), ...(task?{quickAction:task,variantCount:1}:{}),
       action: 'optimize',text,host,
-      context
+      context,
+      deepen: el.deepenToggle ? el.deepenToggle.checked : true
     });
   }
 
@@ -1319,15 +1355,25 @@ document.addEventListener('DOMContentLoaded', async () => {
     getEntries: async () => {
       const entries=await getLibrary();
       if (!favoritesOnly) return entries;
-      const favorites=entries.filter(e=>e.labels?.some(l=>/^favou?rites?$/i.test(l)));
-      if (!favorites.length) toast('Save a prompt with the label Favorite to find it here.');
+      const favorites=entries.filter(e=>e.pinned || e.labels?.some(l=>/^favou?rites?$/i.test(l)));
+      if (!favorites.length) toast('Pin a prompt or label it Favorite to find it here.');
       return favorites;
+    },
+    getPresets: () => getPresets(),
+    onSavePreset: async (promptId, name, values) => {
+      await writeUserData('savePreset', { promptId, name, values });
+      toast(`Saved preset "${name}"`, 'success');
+    },
+    onDeletePreset: async (promptId, presetId) => {
+      await writeUserData('deletePreset', { promptId, presetId });
+      toast('Preset removed', 'neutral');
     },
     onClose: () => {
       el.libraryToggle.setAttribute('aria-pressed', 'false');
       el.libraryToggle.classList.remove('is-active');
     },
     onUse: (text, entry) => {
+      repo.reset();
       setLibraryOpen(false);
       pushUndoSnapshot();
       stopWaitTimer();
@@ -1357,6 +1403,143 @@ document.addEventListener('DOMContentLoaded', async () => {
   document.getElementById('open-history').onclick=()=>setHistoryOpen(true);
   document.getElementById('open-favorites').onclick=()=>setLibraryOpen(true,true);
   document.getElementById('open-library').onclick=()=>setLibraryOpen(true);
+
+  /* ------------------------------------------------------ Prompt Chains */
+  const chainsDialog = document.getElementById('chains-dialog');
+  const chainsSelect = document.getElementById('chains-dialog-select');
+  const chainsEmpty = document.getElementById('chains-dialog-empty');
+  const chainsBody = document.getElementById('chains-dialog-body');
+  const chainsVars = document.getElementById('chains-dialog-vars');
+  const chainsStepsEl = document.getElementById('chains-dialog-steps');
+  const chainsRunAllBtn = document.getElementById('chains-dialog-run-all');
+  const chainsUseLastBtn = document.getElementById('chains-dialog-use-last');
+  let popupChains = [];
+  let activePopupChain = null;
+  let popupChainOutputs = [];
+
+  function loadChainOutputIntoResult(text, title) {
+    if (!text?.trim()) return;
+    state.original = text;
+    state.resultEngine = 'offline';
+    state.resultFramework = activePopupChain?.steps?.[0]?.framework || state.framework;
+    state.lastData = null;
+    state.variants = [];
+    el.techChips.hidden = true;
+    showResult(text);
+    editableCtrl.setEditable(Boolean(state.latest && !state.busy));
+    updateClearDraftVisibility();
+    resultActions.update(actionState());
+    updateResultTabs();
+    setStatus(`Loaded chain step "${title}"`, 'neutral');
+    toast('Chain output ready to insert or copy', 'success');
+    scheduleSessionSave();
+    chainsDialog?.close();
+  }
+
+  function renderPopupChainSteps() {
+    if (!activePopupChain || !chainsStepsEl) return;
+    chainsStepsEl.innerHTML = '';
+    activePopupChain.steps.forEach((step, idx) => {
+      const out = popupChainOutputs[idx] || '';
+      const box = document.createElement('div');
+      box.className = 'pc-popup-chain-step';
+      box.innerHTML = `
+        <div class="repo-row">
+          <strong>${idx + 1}. ${escapeHtml(step.title.replace(/^\s*\d+[.):-]\s+/, ''))}</strong>
+          <div class="pc-btnrow">
+            <button type="button" class="pc-btn pc-btn--secondary pc-btn--sm" data-prun="${idx}">Run</button>
+            <button type="button" class="pc-btn pc-btn--ghost pc-btn--sm" data-puse="${idx}" ${out ? '' : 'disabled'}>Use</button>
+          </div>
+        </div>
+        <textarea class="pc-textarea" data-pout="${idx}" rows="3" placeholder="Click Run or Run all steps…">${escapeHtml(out)}</textarea>
+      `;
+      const ta = box.querySelector(`[data-pout="${idx}"]`);
+      ta.addEventListener('input', () => {
+        popupChainOutputs[idx] = ta.value;
+        box.querySelector(`[data-puse="${idx}"]`).disabled = !ta.value.trim();
+        chainsUseLastBtn.disabled = !popupChainOutputs.some(v => v && v.trim());
+      });
+      box.querySelector(`[data-prun="${idx}"]`).addEventListener('click', () => void runPopupChainStep(idx));
+      box.querySelector(`[data-puse="${idx}"]`).addEventListener('click', () => loadChainOutputIntoResult(popupChainOutputs[idx], step.title));
+      chainsStepsEl.appendChild(box);
+    });
+    chainsUseLastBtn.disabled = !popupChainOutputs.some(v => v && v.trim());
+  }
+
+  async function runPopupChainStep(idx) {
+    if (!activePopupChain) return;
+    const step = activePopupChain.steps[idx];
+    if (!step) return;
+    const initialValues = {};
+    chainsVars.querySelectorAll('[data-pvar]').forEach(inp => { initialValues[inp.dataset.pvar] = inp.value; });
+    const stepOutputs = {};
+    let prevOutput = '';
+    for (let i = 0; i < idx; i++) {
+      const val = popupChainOutputs[i] || '';
+      stepOutputs[sanitizeOutputVar(activePopupChain.steps[i].outputVar, i)] = val;
+      prevOutput = val;
+    }
+    const frameworks = await getFrameworks();
+    const res = runOfflineChainStep(step, { initialValues, stepOutputs, prevOutput, frameworks });
+    popupChainOutputs[idx] = res.optimizedPrompt;
+    renderPopupChainSteps();
+  }
+
+  function selectPopupChain(chainId) {
+    activePopupChain = popupChains.find(c => c.id === chainId) || popupChains[0] || null;
+    if (!activePopupChain) {
+      chainsBody.hidden = true;
+      return;
+    }
+    popupChainOutputs = activePopupChain.steps.map(() => '');
+    chainsVars.innerHTML = '';
+    for (const v of extractChainInputVariables(activePopupChain)) {
+      const label = document.createElement('label');
+      label.className = 'pc-field';
+      label.innerHTML = `<span class="pc-label">${escapeHtml(v.name)}</span>`;
+      const inp = document.createElement('input');
+      inp.className = 'pc-input';
+      inp.dataset.pvar = v.name;
+      inp.value = v.defaultValue || '';
+      inp.placeholder = `Value for {{${v.name}}}`;
+      label.appendChild(inp);
+      chainsVars.appendChild(label);
+    }
+    chainsBody.hidden = false;
+    renderPopupChainSteps();
+  }
+
+  document.getElementById('open-chains')?.addEventListener('click', async () => {
+    if (!chainsDialog) return;
+    popupChains = await getChains();
+    if (!popupChains.length) {
+      chainsSelect.hidden = true;
+      chainsEmpty.hidden = false;
+      chainsBody.hidden = true;
+    } else {
+      chainsSelect.hidden = false;
+      chainsEmpty.hidden = true;
+      chainsSelect.innerHTML = popupChains.map(c => `<option value="${escapeHtml(c.id)}">${escapeHtml(c.title)} (${c.steps.length})</option>`).join('');
+      selectPopupChain(popupChains[0].id);
+    }
+    chainsDialog.showModal();
+  });
+  document.getElementById('chains-dialog-close')?.addEventListener('click', () => chainsDialog?.close());
+  chainsSelect?.addEventListener('change', () => selectPopupChain(chainsSelect.value));
+  chainsRunAllBtn?.addEventListener('click', async () => {
+    if (!activePopupChain) return;
+    for (let i = 0; i < activePopupChain.steps.length; i++) {
+      await runPopupChainStep(i);
+    }
+    toast(`Completed ${activePopupChain.steps.length} chain steps`, 'success');
+  });
+  chainsUseLastBtn?.addEventListener('click', () => {
+    const lastIdx = popupChainOutputs.map(v => Boolean(v && v.trim())).lastIndexOf(true);
+    if (lastIdx >= 0 && activePopupChain) {
+      loadChainOutputIntoResult(popupChainOutputs[lastIdx], activePopupChain.steps[lastIdx].title);
+    }
+  });
+
   function setLibraryOpen(open, favorites=false) {
     favoritesOnly=favorites;
     if (!open) { libraryPicker.close(); return; }
@@ -1622,12 +1805,14 @@ document.addEventListener('DOMContentLoaded', async () => {
   if (incoming!==undefined || pending?.text) {
     el.rawPrompt.value = incoming ?? pending.text;
     el.charCounter.textContent = String(el.rawPrompt.value.length);
+    updateIntentBar();
     updateClearDraftVisibility();
     scheduleSessionSave();
     el.rawPrompt.focus();
     if (!fromChat && pending?.autoRun) el.optimizeBtn.click();
   } else {
     await restoreSession();matchDraft();
+    updateIntentBar();
     el.rawPrompt.focus();
   }
   updateResultTabs();

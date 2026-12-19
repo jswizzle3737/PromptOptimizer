@@ -235,3 +235,164 @@ test('createFirebaseSync performs full bidirectional sync against mock Firestore
   assert.ok(store.has('users/user_sync/preferences/portable'));
   assert.equal(Object.hasOwn(store.get('users/user_sync/preferences/portable'), 'openaiApiKey'), false);
 });
+
+test('sync rejects stale, unverified or missing accounts before reading a profile', async () => {
+  const auth = { currentUser: { uid: 'active', emailVerified: false } };
+  const sync = createFirebaseSync({ db: {}, auth });
+  await assert.rejects(sync.ensureUserProfile(), /email-not-verified/);
+  assert.match(formatFirebaseUserError(new Error('auth/email-not-verified')), /Verify your email/);
+  auth.currentUser.emailVerified = true;
+  await assert.rejects(sync.ensureUserProfile({ uid: 'stale', emailVerified: true }), /Account changed/);
+  auth.currentUser = null;
+  await assert.rejects(sync.ensureUserProfile({ uid: 'active', emailVerified: true }), /Sign in/);
+});
+
+test('cloud reads cannot overwrite local data after an account change or capacity overflow', async () => {
+  const user = { uid: 'active', emailVerified: true };
+  const auth = { currentUser: user };
+  let writes = 0;
+  const sync = createFirebaseSync({
+    db: {}, auth, doc: (_, ...parts) => parts.join('/'),
+    getDoc: async path => ({ exists: () => path === 'users/active', data: () => ({email: '', displayName: '', photoURL: ''}) }),
+    collection: (_, uidPath, uid, name) => name,
+    query: col => col, limit() {}, where() {},
+    getDocs: async col => ({ docs: col === 'prompts'
+      ? [{ id: 'remote', data: () => ({ pinned: true, text: 'new' }) }] : [] })
+  });
+  const library = Array.from({ length: 500 }, (_, n) => ({ id: 'local' + n, text: 'saved' }));
+  const args = { direction: 'pull', localState: { library }, writeLocal: {
+    saveTombstones() { writes++; }, saveLibrary() { writes++; }
+  } };
+  await assert.rejects(sync.syncAll(args), /500-prompt limit/);
+  assert.equal(writes, 0);
+  args.localState.tombstones = [{ entityType: 'prompt', entityId: 'local0', deletedAt: 10 }];
+  const report = await sync.syncAll(args);
+  assert.equal(report.counts.prompts, 500);
+  assert.equal(report.merged.library[0].id, 'remote');
+  writes = 0;
+  args.writeLocal.saveTombstones = () => { auth.currentUser = null; };
+  await assert.rejects(sync.syncAll(args), /Sign in/);
+  assert.equal(writes, 0);
+});
+
+test('preferredTarget syncs through buildPreferencesPayload and extractPortablePatch and rejects unknown IDs', () => {
+  const valid = buildPreferencesPayload('user_t', { preferredTarget: 'claude' }, { isNew: true, serverTime: SERVER_TS });
+  assert.equal(valid.preferredTarget, 'claude');
+  assert.equal(extractPortablePatch(valid).preferredTarget, 'claude');
+
+  const invalid = buildPreferencesPayload('user_t', { preferredTarget: 'nonexistent-model' }, { isNew: false, serverTime: SERVER_TS });
+  assert.equal(invalid.preferredTarget, '');
+});
+
+test('createFirebaseSync batches syncAll mutations atomically via writeBatch and chunks over 450 ops', async () => {
+  const store = new Map();
+  const keyOf = parts => parts.join('/');
+  const mockUser = { uid: 'user_batch', email: 'batch@example.com', displayName: 'Batch Tester', photoURL: '', emailVerified: true };
+  let commitCalls = 0;
+  let singleWriteCalls = 0;
+  const batchSizes = [];
+
+  const mockSdk = {
+    db: {},
+    auth: { currentUser: mockUser },
+    firebaseConfig: { projectId: 'prompt-e0dc6', firestoreDatabaseId: 'test-db' },
+    doc: (_db, ...parts) => ({ path: keyOf(parts), id: parts.at(-1) }),
+    collection: (_db, ...parts) => ({ path: keyOf(parts) }),
+    where: (field, op, val) => ({ type: 'where', field, op, val }),
+    limit: n => ({ type: 'limit', n }),
+    query: (col, ...constraints) => ({ col, constraints }),
+    serverTimestamp: () => SERVER_TS,
+    getDoc: async ref => ({ exists: () => store.has(ref.path), data: () => store.get(ref.path) }),
+    setDoc: async (ref, data) => { singleWriteCalls++; store.set(ref.path, { ...data }); },
+    updateDoc: async (ref, patch) => { singleWriteCalls++; store.set(ref.path, { ...(store.get(ref.path) || {}), ...patch }); },
+    deleteDoc: async ref => { singleWriteCalls++; store.delete(ref.path); },
+    writeBatch: () => {
+      const queued = [];
+      return {
+        set(ref, data) { queued.push(['set', ref, data]); },
+        update(ref, patch) { queued.push(['update', ref, patch]); },
+        delete(ref) { queued.push(['delete', ref]); },
+        async commit() {
+          commitCalls++;
+          batchSizes.push(queued.length);
+          for (const [kind, ref, payload] of queued) {
+            if (kind === 'set') store.set(ref.path, { ...payload });
+            else if (kind === 'update') store.set(ref.path, { ...(store.get(ref.path) || {}), ...payload });
+            else if (kind === 'delete') store.delete(ref.path);
+          }
+        }
+      };
+    },
+    getDocs: async q => {
+      const prefix = q.col.path + '/';
+      const docs = [];
+      for (const [k, v] of store.entries()) {
+        if (!k.startsWith(prefix)) continue;
+        const rest = k.slice(prefix.length);
+        if (rest.includes('/')) continue;
+        docs.push({ id: rest, data: () => v });
+      }
+      return { docs };
+    }
+  };
+
+  store.set('users/user_batch', buildUserProfilePayload(mockUser, { isNew: true, serverTime: SERVER_TS }));
+
+  const sync = createFirebaseSync(mockSdk);
+  const report = await sync.syncAll({
+    user: mockUser,
+    direction: 'both',
+    localState: {
+      settings: { theme: 'dark', preferredTarget: 'claude' },
+      library: [
+        { id: 'bp1', title: 'P1', text: 'Body 1', labels: ['a'], createdAt: 100, updatedAt: 100 },
+        { id: 'bp2', title: 'P2', text: 'Body 2', labels: ['b'], createdAt: 200, updatedAt: 200 }
+      ],
+      frameworks: [{ id: 'bfw1', name: 'Batch FW', tagline: 'T', icon: 'wand', systemPrompt: 'Sys', template: '' }],
+      history: [{ id: 'bh1', original: 'a', optimized: 'A', engine: 'offline', framework: 'rtf', degraded: false, timestamp: 300 }]
+    },
+    writeLocal: {}
+  });
+
+  assert.equal(commitCalls, 1, 'Small multi-entity sync should commit in 1 atomic batch');
+  assert.equal(singleWriteCalls, 0, 'Batched sync should not issue individual doc writes after profile check');
+  assert.equal(batchSizes[0], 5, '1 prefs + 2 prompts + 1 framework + 1 history = 5 ops');
+  assert.equal(store.get('users/user_batch/preferences/portable').preferredTarget, 'claude');
+  assert.equal(report.counts.pushedPrompts, 2);
+
+  // Verify automatic chunking when queued operations exceed 450
+  commitCalls = 0;
+  batchSizes.length = 0;
+  const bigLibrary = Array.from({ length: 200 }, (_, i) => ({
+    id: `big_p_${i}`,
+    title: `Prompt ${i}`,
+    text: `Body ${i}`,
+    labels: [],
+    createdAt: 1000 + i,
+    updatedAt: 1000 + i,
+    versions: [{ id: `big_v_${i}`, title: `V${i}`, text: `Body ${i}`, labels: [], savedAt: 900 + i }]
+  }));
+  const bigHistory = Array.from({ length: 100 }, (_, i) => ({
+    id: `big_h_${i}`, original: `o${i}`, optimized: `opt${i}`, engine: 'offline', framework: 'rtf', degraded: false, timestamp: 2000 + i
+  }));
+  const bigTombstones = Array.from({ length: 50 }, (_, i) => ({
+    id: `prompt__dead_${i}`, entityType: 'prompt', entityId: `dead_${i}`, deletedAt: 500 + i
+  }));
+
+  await sync.syncAll({
+    user: mockUser,
+    direction: 'push',
+    localState: {
+      settings: { theme: 'dark', preferredTarget: 'perplexity', maxHistoryItems: 100 },
+      library: bigLibrary,
+      frameworks: [{ id: 'bfw1', name: 'Batch FW', tagline: 'T', icon: 'wand', systemPrompt: 'Sys', template: '' }],
+      history: bigHistory,
+      tombstones: bigTombstones
+    },
+    writeLocal: {}
+  });
+
+  // 50 tombstones + 1 prefs + 200 prompts + 150 versions (capped at SYNC_VERSIONS_LIMIT) + 1 fw + 100 history = 502 ops -> 2 chunks (450 + 52)
+  assert.equal(commitCalls, 2);
+  assert.deepEqual(batchSizes, [450, 52]);
+});

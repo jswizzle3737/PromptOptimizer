@@ -17,7 +17,7 @@
 
 import { icon } from './icons.js';
 import { escapeHtml } from './select.js';
-import { extractVariables, fillTemplate } from './templates.js';
+import { parseTemplateVariables, fillTemplate } from './templates.js';
 
 /** Keys must match REFINEMENTS in optimizer-engine.js (unit-tested). */
 export const REFINE_ACTIONS = [
@@ -360,7 +360,15 @@ export function createSendNotice({ labelForEngine } = {}) {
  * @param {() => void} [cfg.onClose]  Called whenever the picker closes, by any route.
  * @param {string} [cfg.idPrefix]
  */
-export function createLibraryPicker({ getEntries, onUse, onClose, idPrefix = 'pc-lib' } = {}) {
+export function createLibraryPicker({
+  getEntries,
+  getPresets,
+  onSavePreset,
+  onDeletePreset,
+  onUse,
+  onClose,
+  idPrefix = 'pc-lib'
+} = {}) {
   const root = document.createElement('div');
   root.className = 'pc-savesheet pc-libpick';
   root.hidden = true;
@@ -375,7 +383,12 @@ export function createLibraryPicker({ getEntries, onUse, onClose, idPrefix = 'pc
     <div class="pc-libpick__list" role="list"></div>
     <form class="pc-libpick__fill" hidden novalidate>
       <span class="pc-label pc-libpick__fill-title"></span>
+      <div class="pc-libpick__presets" hidden></div>
       <div class="pc-libpick__fields"></div>
+      <div class="pc-libpick__preset-save" hidden>
+        <input type="text" class="pc-input" data-role="preset-name" placeholder="Save values as preset…" maxlength="60" autocomplete="off">
+        <button type="button" class="pc-btn pc-btn--ghost pc-btn--sm" data-act="save-preset">Save preset</button>
+      </div>
       <div class="pc-savesheet__actions">
         <button type="button" class="pc-btn pc-btn--ghost pc-btn--sm" data-act="back">Back</button>
         <button type="submit" class="pc-btn pc-btn--primary pc-btn--sm">
@@ -388,8 +401,13 @@ export function createLibraryPicker({ getEntries, onUse, onClose, idPrefix = 'pc
   const list = root.querySelector('.pc-libpick__list');
   const fill = root.querySelector('.pc-libpick__fill');
   const fillTitle = root.querySelector('.pc-libpick__fill-title');
+  const presetsRow = root.querySelector('.pc-libpick__presets');
   const fillFields = root.querySelector('.pc-libpick__fields');
+  const presetSaveRow = root.querySelector('.pc-libpick__preset-save');
+  const presetNameInput = root.querySelector('[data-role="preset-name"]');
+  const savePresetBtn = root.querySelector('[data-act="save-preset"]');
   let entries = [];
+  let presetsMap = {};
   let picked = null;
   let vars = [];
 
@@ -406,13 +424,14 @@ export function createLibraryPicker({ getEntries, onUse, onClose, idPrefix = 'pc
     list.innerHTML = shown.length ? '' :
       `<p class="pc-libpick__empty">${entries.length ? 'No saved prompts match.' : 'No saved prompts yet. Press Save under a result to keep one.'}</p>`;
     for (const entry of shown.slice(0, 50)) {
-      const n = extractVariables(entry.text).length;
+      const n = parseTemplateVariables(entry.text).length;
       const btn = document.createElement('button');
       btn.type = 'button';
       btn.className = 'pc-libpick__item';
       btn.setAttribute('role', 'listitem');
       btn.innerHTML = `
         <span class="pc-libpick__title">${escapeHtml(entry.title || 'Untitled')}</span>
+        ${entry.pinned ? '<span class="pc-badge pc-badge--accent pc-badge--mono">Pinned</span>' : ''}
         ${n ? `<span class="pc-badge pc-badge--mono">${n} blank${n === 1 ? '' : 's'}</span>` : ''}
         <span class="pc-libpick__preview">${escapeHtml(String(entry.text || '').slice(0, 140))}</span>`;
       btn.addEventListener('click', () => choose(entry));
@@ -420,8 +439,75 @@ export function createLibraryPicker({ getEntries, onUse, onClose, idPrefix = 'pc
     }
   }
 
+  function renderPresetsForPicked() {
+    if (!picked || !presetsRow) return;
+    const listForPrompt = Array.isArray(presetsMap?.[picked.id]) ? presetsMap[picked.id] : [];
+    if (!listForPrompt.length) {
+      presetsRow.hidden = true;
+      presetsRow.innerHTML = '';
+      return;
+    }
+    presetsRow.hidden = false;
+    presetsRow.innerHTML = '';
+    for (const preset of listForPrompt) {
+      const chip = document.createElement('span');
+      chip.className = 'pc-libpick__preset-chip';
+      const applyBtn = document.createElement('button');
+      applyBtn.type = 'button';
+      applyBtn.className = 'pc-btn pc-btn--ghost pc-btn--sm';
+      applyBtn.textContent = preset.name;
+      applyBtn.addEventListener('click', () => {
+        vars.forEach((v, i) => {
+          const input = root.querySelector(`#${idPrefix}-v${i}`);
+          if (input && preset.values && Object.hasOwn(preset.values, v.name)) {
+            input.value = String(preset.values[v.name] ?? '');
+          }
+        });
+      });
+      chip.appendChild(applyBtn);
+      if (onDeletePreset) {
+        const delBtn = document.createElement('button');
+        delBtn.type = 'button';
+        delBtn.className = 'pc-icon-btn';
+        delBtn.title = `Remove preset "${preset.name}"`;
+        delBtn.setAttribute('aria-label', `Remove preset ${preset.name}`);
+        delBtn.innerHTML = icon('close', { size: 11 });
+        delBtn.addEventListener('click', async () => {
+          try {
+            await onDeletePreset(picked.id, preset.id);
+            if (getPresets) presetsMap = (await getPresets()) || {};
+            else presetsMap[picked.id] = (presetsMap[picked.id] || []).filter(p => p.id !== preset.id);
+            renderPresetsForPicked();
+          } catch { /* caller reports errors */ }
+        });
+        chip.appendChild(delBtn);
+      }
+      presetsRow.appendChild(chip);
+    }
+  }
+
+  function readFillValues() {
+    return Object.fromEntries(vars.map((v, i) => [v.name, root.querySelector(`#${idPrefix}-v${i}`)?.value || '']));
+  }
+
+  function renderFieldControl(v, i) {
+    const id = `${idPrefix}-v${i}`;
+    const defVal = escapeHtml(v.defaultValue || '');
+    if (v.type === 'select' && v.options.length) {
+      const opts = v.options.map(opt =>
+        `<option value="${escapeHtml(opt)}"${opt === v.defaultValue ? ' selected' : ''}>${escapeHtml(opt)}</option>`
+      ).join('');
+      return `<select class="pc-input" id="${id}">${opts}</select>`;
+    }
+    if (v.type === 'textarea') {
+      return `<textarea class="pc-textarea" id="${id}" rows="2">${defVal}</textarea>`;
+    }
+    const inputType = v.type === 'number' ? 'number' : v.type === 'date' ? 'date' : 'text';
+    return `<input type="${inputType}" class="pc-input" id="${id}" value="${defVal}" autocomplete="off">`;
+  }
+
   function choose(entry) {
-    vars = extractVariables(entry.text);
+    vars = parseTemplateVariables(entry.text);
     if (!vars.length) {
       close();
       onUse?.(entry.text, entry);
@@ -431,13 +517,18 @@ export function createLibraryPicker({ getEntries, onUse, onClose, idPrefix = 'pc
     fillTitle.textContent = `Fill in "${entry.title || 'Untitled'}"`;
     fillFields.innerHTML = vars.map((v, i) => `
       <div class="pc-field">
-        <label class="pc-label" for="${idPrefix}-v${i}">${escapeHtml(v)}</label>
-        <input type="text" class="pc-input" id="${idPrefix}-v${i}" autocomplete="off">
+        <label class="pc-label" for="${idPrefix}-v${i}">${escapeHtml(v.name)}${v.type !== 'text' ? ` <span class="pc-badge pc-badge--mono">${escapeHtml(v.type)}</span>` : ''}</label>
+        ${renderFieldControl(v, i)}
       </div>`).join('');
+    if (presetSaveRow) {
+      presetSaveRow.hidden = !onSavePreset;
+      if (presetNameInput) presetNameInput.value = '';
+    }
+    renderPresetsForPicked();
     list.hidden = true;
     search.hidden = true;
     fill.hidden = false;
-    fillFields.querySelector('input')?.focus();
+    fillFields.querySelector('input, select, textarea')?.focus();
   }
 
   function showList() {
@@ -447,9 +538,23 @@ export function createLibraryPicker({ getEntries, onUse, onClose, idPrefix = 'pc
     search.hidden = false;
   }
 
+  savePresetBtn?.addEventListener('click', async () => {
+    if (!picked || !onSavePreset) return;
+    const name = presetNameInput?.value.trim();
+    if (!name) { presetNameInput?.focus(); return; }
+    savePresetBtn.disabled = true;
+    try {
+      await onSavePreset(picked.id, name, readFillValues());
+      if (getPresets) presetsMap = (await getPresets()) || {};
+      if (presetNameInput) presetNameInput.value = '';
+      renderPresetsForPicked();
+    } catch { /* caller reports errors */ }
+    finally { savePresetBtn.disabled = false; }
+  });
+
   fill.addEventListener('submit', e => {
     e.preventDefault();
-    const values = Object.fromEntries(vars.map((v, i) => [v, root.querySelector(`#${idPrefix}-v${i}`)?.value || '']));
+    const values = readFillValues();
     const entry = picked;
     close();
     showList();
@@ -472,7 +577,10 @@ export function createLibraryPicker({ getEntries, onUse, onClose, idPrefix = 'pc
       root.hidden = false;
       list.innerHTML = '<p class="pc-libpick__empty">Loading…</p>';
       try {
-        entries = await getEntries();
+        [entries, presetsMap] = await Promise.all([
+          getEntries(),
+          getPresets ? getPresets().catch(() => ({})) : Promise.resolve({})
+        ]);
       } catch (err) {
         entries = [];
         list.innerHTML = `<p class="pc-libpick__empty">Could not load saved prompts: ${escapeHtml(err.message)}</p>`;

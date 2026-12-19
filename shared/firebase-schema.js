@@ -5,13 +5,15 @@
  */
 
 import { privateHistoryText } from './secrets.js';
-import { normalizeLabels, deriveTitle, LIMITS as LIBRARY_LIMITS } from './library.js';
+import { normalizeLabels, deriveTitle, VERSION_LIMIT } from './library.js';
 import { QUICK_ACTIONS, PROMPT_LANGUAGES } from './preferences.js';
 import { THEMES, DEFAULT_THEME, migrateTheme } from './theme-picker.js';
 import { MODES, DEFAULT_MODE } from './modes.js';
 import { DEFAULT_INTENSITY } from './intensity.js';
 import { clampMaxHistory, DEFAULT_SETTINGS } from './storage.js';
+import { TARGET_PROFILES } from './target-profiles.js';
 import { iconValue } from './icons.js';
+import { CHAIN_LIMITS, normalizeChainStep, sortChains } from './chains.js';
 
 /** Verbatim constraints from firebase-blueprint.json */
 export const SCHEMA_LIMITS = Object.freeze({
@@ -35,8 +37,21 @@ export const SCHEMA_LIMITS = Object.freeze({
   FAVORITE_ACTIONS_MAX: 11,
   SYNC_PROMPTS_LIMIT: 200,
   SYNC_FRAMEWORKS_LIMIT: 50,
-  SYNC_HISTORY_LIMIT: 100
+  SYNC_HISTORY_LIMIT: 100,
+  SYNC_TOMBSTONES_LIMIT: 200,
+  SYNC_VERSIONS_LIMIT: 150,
+  SYNC_PRESETS_LIMIT: 100,
+  SYNC_CHAINS_LIMIT: 60,
+  VERSION_NOTE_MAX: 80,
+  PRESET_NAME_MAX: 60,
+  PRESET_VALUES_JSON_MAX: 8000,
+  CHAIN_TITLE_MAX: CHAIN_LIMITS.TITLE_MAX,
+  CHAIN_DESCRIPTION_MAX: CHAIN_LIMITS.DESCRIPTION_MAX,
+  CHAIN_STEPS_MAX: CHAIN_LIMITS.STEPS_MAX,
+  CHAIN_STEPS_JSON_MAX: CHAIN_LIMITS.STEPS_JSON_MAX
 });
+
+export const TOMBSTONE_TYPES = new Set(['prompt', 'framework', 'history', 'preset', 'chain']);
 
 const ALLOWED_UI_MODES = new Set(['simple', 'advanced']);
 const ALLOWED_INTENSITIES = new Set(['light', 'balanced', 'aggressive']);
@@ -46,6 +61,7 @@ const ALLOWED_ACTIONS = new Set(QUICK_ACTIONS.map(a => a.id));
 const ALLOWED_THEMES = new Set(THEMES.map(t => t.id));
 const ALLOWED_MODES = new Set(MODES.map(m => m.id));
 const ALLOWED_LANGUAGES = new Set(PROMPT_LANGUAGES);
+const ALLOWED_TARGETS = new Set(['', ...TARGET_PROFILES.map(p => p.id)]);
 
 /**
  * Guarantee a valid Firestore document ID matching `^[a-zA-Z0-9_\-]+$` and <= 128 chars.
@@ -103,6 +119,7 @@ export function buildPreferencesPayload(uid, settings = {}, { isNew = true, serv
   const outputLanguage = ALLOWED_LANGUAGES.has(settings.outputLanguage) ? settings.outputLanguage : 'Auto';
   const preferredFramework = sanitizeDocId(settings.preferredFramework || DEFAULT_SETTINGS.preferredFramework, 'smart-expand')
     .slice(0, SCHEMA_LIMITS.FRAMEWORK_ID_MAX);
+  const preferredTarget = ALLOWED_TARGETS.has(settings.preferredTarget) ? settings.preferredTarget : '';
   const variantCount = [1, 2, 3].includes(Number(settings.variantCount)) ? Number(settings.variantCount) : 1;
   const maxHistoryItems = clampMaxHistory(settings.maxHistoryItems, DEFAULT_SETTINGS.maxHistoryItems);
   const replyLocale = ALLOWED_LANGUAGES.has(settings.replyLocale) ? settings.replyLocale : 'Auto';
@@ -119,6 +136,7 @@ export function buildPreferencesPayload(uid, settings = {}, { isNew = true, serv
     optimizationIntensity,
     outputLanguage,
     preferredFramework,
+    preferredTarget,
     variantCount,
     maxHistoryItems,
     recordHistory: settings.recordHistory !== false,
@@ -145,6 +163,19 @@ export function buildPreferencesPayload(uid, settings = {}, { isNew = true, serv
   return mutableFields;
 }
 
+/** Convert a numeric epoch or Firestore Timestamp ({ toMillis } or { seconds, nanoseconds }) to ms. */
+export function toMillis(value) {
+  if (typeof value === 'number' && Number.isFinite(value)) return value;
+  if (value && typeof value.toMillis === 'function') {
+    const ms = value.toMillis();
+    return Number.isFinite(ms) ? ms : 0;
+  }
+  if (value && typeof value.seconds === 'number') {
+    return Math.round(value.seconds * 1000 + (Number(value.nanoseconds) || 0) / 1e6);
+  }
+  return 0;
+}
+
 /**
  * Extract only safe portable settings from a cloud UserPreferences document for local apply.
  */
@@ -153,6 +184,12 @@ export function extractPortablePatch(cloudDoc) {
   const normalized = buildPreferencesPayload('placeholder', cloudDoc, { isNew: false, serverTime: null });
   const { updatedAt: _ignored, ...patch } = normalized;
   return patch;
+}
+
+/** Return true when two settings objects produce identical portable preference payloads. */
+export function portablePreferencesEqual(a, b) {
+  if (!a || !b) return false;
+  return JSON.stringify(extractPortablePatch(a)) === JSON.stringify(extractPortablePatch(b));
 }
 
 /**
@@ -173,6 +210,8 @@ export function buildSavedPromptPayload(uid, entry, { isNew = true, serverTime }
   const clientCreatedAt = Number.isSafeInteger(entry?.createdAt) && entry.createdAt >= 0 ? entry.createdAt : now;
   const clientUpdatedAt = Number.isSafeInteger(entry?.updatedAt) && entry.updatedAt >= 0 ? entry.updatedAt : clientCreatedAt;
 
+  const pinned = entry?.pinned === true;
+
   if (isNew) {
     return {
       uid: safeUid,
@@ -182,6 +221,7 @@ export function buildSavedPromptPayload(uid, entry, { isNew = true, serverTime }
       labels,
       framework,
       engine,
+      pinned,
       clientCreatedAt,
       clientUpdatedAt,
       createdAt: serverTime,
@@ -195,6 +235,7 @@ export function buildSavedPromptPayload(uid, entry, { isNew = true, serverTime }
     labels,
     framework,
     engine,
+    pinned,
     clientUpdatedAt,
     updatedAt: serverTime
   };
@@ -285,27 +326,28 @@ export function mergeSavedPrompts(localEntries = [], cloudEntries = []) {
       labels: normalizeLabels(cloud.labels),
       framework: cloud.framework || '',
       engine: cloud.engine || '',
-      createdAt: Number(cloud.clientCreatedAt ?? cloud.createdAt) || 0,
-      updatedAt: Number(cloud.clientUpdatedAt ?? cloud.updatedAt) || 0
+      pinned: cloud.pinned === true,
+      createdAt: toMillis(cloud.clientCreatedAt ?? cloud.createdAt),
+      updatedAt: toMillis(cloud.clientUpdatedAt ?? cloud.updatedAt)
     };
     const existing = byId.get(normalized.id);
-    if (!existing || normalized.updatedAt >= (Number(existing.updatedAt) || 0)) {
-      byId.set(normalized.id, normalized);
+    if (!existing || normalized.updatedAt > (Number(existing.updatedAt) || 0)) {
+      byId.set(normalized.id, existing?.versions ? { ...normalized, versions: existing.versions } : normalized);
     }
   }
   return [...byId.values()]
-    .sort((a, b) => (Number(b.updatedAt) || 0) - (Number(a.updatedAt) || 0))
-    .slice(0, LIBRARY_LIMITS.entries);
+    .sort((a, b) => (Number(Boolean(b.pinned)) - Number(Boolean(a.pinned))) || ((Number(b.updatedAt) || 0) - (Number(a.updatedAt) || 0)));
 }
 
 /**
- * Merge local and cloud Frameworks cleanly (preserving local order and appending cloud additions).
+ * Merge local and cloud Frameworks cleanly (preserving local order and keeping newer local edits).
  */
 export function mergeFrameworks(localFrameworks = [], cloudFrameworks = []) {
   const result = localFrameworks.map(f => ({ ...f }));
   const indexById = new Map(result.map((f, i) => [f.id, i]));
   for (const cloud of cloudFrameworks) {
     if (!cloud?.id || !cloud?.name) continue;
+    const cloudUpdated = toMillis(cloud.updatedAt);
     const mapped = {
       id: cloud.id,
       name: cloud.name,
@@ -313,10 +355,19 @@ export function mergeFrameworks(localFrameworks = [], cloudFrameworks = []) {
       icon: iconValue(cloud.icon, 'wand'),
       systemPrompt: cloud.systemPrompt || '',
       template: cloud.template || '',
-      isDefault: cloud.isDefault === true
+      isDefault: cloud.isDefault === true,
+      updatedAt: cloudUpdated
     };
     if (indexById.has(mapped.id)) {
-      result[indexById.get(mapped.id)] = { ...result[indexById.get(mapped.id)], ...mapped };
+      const idx = indexById.get(mapped.id);
+      const local = result[idx];
+      const localUpdated = toMillis(local.updatedAt);
+      // Preserve newer local edits instead of clobbering them with an older cloud doc.
+      if (localUpdated > cloudUpdated) {
+        result[idx] = { ...local, updatedAt: localUpdated };
+      } else {
+        result[idx] = { ...local, ...mapped, updatedAt: Math.max(localUpdated, cloudUpdated) };
+      }
     } else {
       indexById.set(mapped.id, result.length);
       result.push(mapped);
@@ -351,3 +402,391 @@ export function mergeHistory(localHistory = [], cloudHistory = [], maxItems = 20
     .sort((a, b) => b.timestamp - a.timestamp)
     .slice(0, cap);
 }
+
+/** Deterministic Firestore doc ID for a deletion tombstone. */
+export function buildTombstoneId(entityType, entityId) {
+  const safeType = TOMBSTONE_TYPES.has(entityType) ? entityType : 'prompt';
+  const safeEntity = sanitizeDocId(entityId, 'item').slice(0, 110);
+  return sanitizeDocId(`${safeType}__${safeEntity}`, 'tomb');
+}
+
+/** Build a SyncTombstone payload conforming to firebase-blueprint.json. */
+export function buildTombstonePayload(uid, tombstone, { isNew = true, serverTime } = {}) {
+  const safeUid = sanitizeDocId(uid, 'user');
+  const entityType = TOMBSTONE_TYPES.has(tombstone?.entityType) ? tombstone.entityType : null;
+  if (!entityType) throw new Error('Invalid tombstone entityType.');
+  const entityId = sanitizeDocId(tombstone?.entityId, 'item');
+  const deletedAt = Number.isSafeInteger(tombstone?.deletedAt) && tombstone.deletedAt >= 0
+    ? tombstone.deletedAt
+    : Date.now();
+  if (isNew) {
+    return { uid: safeUid, entityType, entityId, deletedAt, createdAt: serverTime };
+  }
+  return { deletedAt };
+}
+
+/** Merge local and cloud tombstones keeping the latest deletedAt per (entityType, entityId). */
+export function mergeTombstones(localList = [], cloudList = []) {
+  const byKey = new Map();
+  for (const item of [...localList, ...cloudList]) {
+    if (!item || !TOMBSTONE_TYPES.has(item.entityType) || !item.entityId) continue;
+    const entityId = sanitizeDocId(item.entityId, 'item');
+    const id = item.id ? sanitizeDocId(item.id, 'tomb') : buildTombstoneId(item.entityType, entityId);
+    const deletedAt = Number(item.deletedAt) || 0;
+    const key = `${item.entityType}:${entityId}`;
+    const prev = byKey.get(key);
+    if (!prev || deletedAt > prev.deletedAt) {
+      byKey.set(key, { id, entityType: item.entityType, entityId, deletedAt });
+    }
+  }
+  return [...byKey.values()]
+    .sort((a, b) => b.deletedAt - a.deletedAt)
+    .slice(0, SCHEMA_LIMITS.SYNC_TOMBSTONES_LIMIT);
+}
+
+/**
+ * Filter out records shadowed by a deletion tombstone (deletedAt >= record timestamp).
+ * Frameworks never drop the final remaining item so the optimizer always stays usable.
+ */
+export function applyTombstones({ prompts = [], frameworks = [], history = [], presets = {}, chains = [], tombstones = [] }) {
+  const map = new Map();
+  for (const t of tombstones) {
+    if (!t || !TOMBSTONE_TYPES.has(t.entityType) || !t.entityId) continue;
+    const key = `${t.entityType}:${sanitizeDocId(t.entityId, 'item')}`;
+    const ts = Number(t.deletedAt) || 0;
+    if (!map.has(key) || ts > map.get(key)) map.set(key, ts);
+  }
+
+  const keepPrompts = prompts.filter(p => {
+    const key = `prompt:${sanitizeDocId(p?.id, 'lib')}`;
+    if (!map.has(key)) return true;
+    return (Number(p?.updatedAt) || 0) > map.get(key);
+  });
+
+  const filteredFw = frameworks.filter(f => {
+    const key = `framework:${sanitizeDocId(f?.id, 'fw')}`;
+    if (!map.has(key)) return true;
+    const editedAt = Number(f?.updatedAt) || 0;
+    return editedAt > map.get(key);
+  });
+  const keepFrameworks = filteredFw.length ? filteredFw : frameworks.slice(0, 1);
+
+  const keepHistory = history.filter(h => {
+    const key = `history:${sanitizeDocId(h?.id, 'hist')}`;
+    if (!map.has(key)) return true;
+    return (Number(h?.timestamp ?? h?.clientTimestamp) || 0) > map.get(key);
+  });
+
+  const keepPresets = {};
+  if (presets && typeof presets === 'object') {
+    for (const [promptId, list] of Object.entries(presets)) {
+      if (!Array.isArray(list)) continue;
+      const kept = list.filter(pre => {
+        if (!pre?.id) return false;
+        const key = `preset:${sanitizeDocId(pre.id, 'pre')}`;
+        if (!map.has(key)) return true;
+        return (Number(pre.updatedAt ?? pre.clientUpdatedAt) || 0) > map.get(key);
+      });
+      if (kept.length) keepPresets[promptId] = kept;
+    }
+  }
+
+  const keepChains = (Array.isArray(chains) ? chains : []).filter(c => {
+    if (!c?.id) return false;
+    const key = `chain:${sanitizeDocId(c.id, 'chain')}`;
+    if (!map.has(key)) return true;
+    return (Number(c.updatedAt ?? c.clientUpdatedAt) || 0) > map.get(key);
+  });
+
+  return {
+    prompts: keepPrompts,
+    frameworks: keepFrameworks,
+    history: keepHistory,
+    presets: keepPresets,
+    chains: keepChains,
+    shadowedMap: map
+  };
+}
+
+/**
+ * Build an immutable PromptVersion payload conforming to firebase-blueprint.json.
+ */
+export function buildPromptVersionPayload(uid, promptId, version, { serverTime } = {}) {
+  const safeUid = sanitizeDocId(uid, 'user');
+  const safePromptId = sanitizeDocId(promptId, 'lib');
+  const text = String(version?.text ?? '').trim().slice(0, SCHEMA_LIMITS.PROMPT_TEXT_MAX);
+  if (!text) throw new Error('Prompt version text cannot be empty.');
+  const title = (String(version?.title ?? '').trim() || deriveTitle(text)).slice(0, SCHEMA_LIMITS.PROMPT_TITLE_MAX);
+  const labels = normalizeLabels(version?.labels)
+    .slice(0, SCHEMA_LIMITS.PROMPT_LABELS_MAX)
+    .map(l => l.slice(0, SCHEMA_LIMITS.PROMPT_LABEL_MAX));
+  const note = String(version?.note ?? '').trim().slice(0, SCHEMA_LIMITS.VERSION_NOTE_MAX);
+  const savedAt = Number.isSafeInteger(version?.savedAt) && version.savedAt >= 0 ? version.savedAt : Date.now();
+
+  return {
+    uid: safeUid,
+    promptId: safePromptId,
+    title,
+    text,
+    labels,
+    note,
+    savedAt,
+    createdAt: serverTime
+  };
+}
+
+/**
+ * Build a VariablePreset payload conforming to firebase-blueprint.json.
+ */
+export function buildVariablePresetPayload(uid, promptId, preset, { isNew = true, serverTime } = {}) {
+  const safeUid = sanitizeDocId(uid, 'user');
+  const safePromptId = sanitizeDocId(promptId, 'lib');
+  const name = String(preset?.name ?? '').trim().slice(0, SCHEMA_LIMITS.PRESET_NAME_MAX);
+  if (!name) throw new Error('Preset name cannot be empty.');
+  const rawValues = preset?.values && typeof preset.values === 'object' ? preset.values : {};
+  const cleanValues = {};
+  for (const [k, v] of Object.entries(rawValues)) {
+    const key = String(k).trim().slice(0, 80);
+    if (!key) continue;
+    cleanValues[key] = String(v ?? '').slice(0, 2000);
+  }
+  let valuesJson = JSON.stringify(cleanValues);
+  if (valuesJson.length > SCHEMA_LIMITS.PRESET_VALUES_JSON_MAX) {
+    // Trim entries deterministically until within the 8000-byte rules cap
+    const trimmed = {};
+    for (const [k, v] of Object.entries(cleanValues)) {
+      const candidate = JSON.stringify({ ...trimmed, [k]: v });
+      if (candidate.length <= SCHEMA_LIMITS.PRESET_VALUES_JSON_MAX) trimmed[k] = v;
+    }
+    valuesJson = JSON.stringify(trimmed);
+  }
+  const clientUpdatedAt = Number.isSafeInteger(preset?.updatedAt ?? preset?.clientUpdatedAt) && (preset.updatedAt ?? preset.clientUpdatedAt) >= 0
+    ? (preset.updatedAt ?? preset.clientUpdatedAt)
+    : Date.now();
+
+  if (isNew) {
+    return {
+      uid: safeUid,
+      promptId: safePromptId,
+      name,
+      valuesJson,
+      clientUpdatedAt,
+      createdAt: serverTime,
+      updatedAt: serverTime
+    };
+  }
+  return {
+    name,
+    valuesJson,
+    clientUpdatedAt,
+    updatedAt: serverTime
+  };
+}
+
+/**
+ * Merge cloud PromptVersion snapshots onto merged prompts (deduped by id, newest savedAt first, capped at VERSION_LIMIT).
+ */
+export function mergePromptVersions(prompts = [], cloudVersions = []) {
+  const byPrompt = new Map();
+  for (const ver of cloudVersions) {
+    if (!ver?.id || !ver?.promptId || !ver?.text) continue;
+    const pid = sanitizeDocId(ver.promptId, 'lib');
+    if (!byPrompt.has(pid)) byPrompt.set(pid, []);
+    byPrompt.get(pid).push({
+      id: sanitizeDocId(ver.id, 'ver'),
+      title: String(ver.title || deriveTitle(ver.text)).slice(0, SCHEMA_LIMITS.PROMPT_TITLE_MAX),
+      text: String(ver.text).slice(0, SCHEMA_LIMITS.PROMPT_TEXT_MAX),
+      labels: normalizeLabels(ver.labels),
+      note: String(ver.note ?? '').slice(0, SCHEMA_LIMITS.VERSION_NOTE_MAX),
+      savedAt: Number(ver.savedAt) || 0
+    });
+  }
+
+  return prompts.map(prompt => {
+    const pid = sanitizeDocId(prompt?.id, 'lib');
+    const incoming = byPrompt.get(pid) || [];
+    const existing = Array.isArray(prompt?.versions) ? prompt.versions : [];
+    if (!incoming.length && !existing.length) return prompt;
+    const map = new Map();
+    for (const v of [...existing, ...incoming]) {
+      if (!v?.id || !v?.text) continue;
+      const vid = sanitizeDocId(v.id, 'ver');
+      if (!map.has(vid)) {
+        map.set(vid, {
+          id: vid,
+          title: String(v.title || deriveTitle(v.text)).slice(0, SCHEMA_LIMITS.PROMPT_TITLE_MAX),
+          text: String(v.text).slice(0, SCHEMA_LIMITS.PROMPT_TEXT_MAX),
+          labels: normalizeLabels(v.labels),
+          note: String(v.note ?? '').slice(0, SCHEMA_LIMITS.VERSION_NOTE_MAX),
+          savedAt: Number(v.savedAt) || 0
+        });
+      }
+    }
+    const merged = [...map.values()]
+      .sort((a, b) => (Number(b.savedAt) || 0) - (Number(a.savedAt) || 0))
+      .slice(0, VERSION_LIMIT);
+    return { ...prompt, versions: merged };
+  });
+}
+
+/**
+ * Merge local Record<promptId, VariablePreset[]> with cloud VariablePreset docs (latest updatedAt wins).
+ */
+export function mergeVariablePresets(localPresetsMap = {}, cloudPresets = []) {
+  const byPrompt = new Map();
+  const put = (promptId, preset) => {
+    if (!promptId || !preset?.id || !preset?.name) return;
+    const pid = sanitizeDocId(promptId, 'lib');
+    const preId = sanitizeDocId(preset.id, 'pre');
+    if (!byPrompt.has(pid)) byPrompt.set(pid, new Map());
+    const pMap = byPrompt.get(pid);
+    const prev = pMap.get(preId);
+    const updatedAt = Number(preset.updatedAt ?? preset.clientUpdatedAt) || 0;
+    if (!prev || updatedAt > (Number(prev.updatedAt) || 0)) {
+      pMap.set(preId, {
+        id: preId,
+        name: String(preset.name).trim().slice(0, SCHEMA_LIMITS.PRESET_NAME_MAX),
+        values: preset.values && typeof preset.values === 'object' ? { ...preset.values } : {},
+        updatedAt
+      });
+    }
+  };
+
+  if (localPresetsMap && typeof localPresetsMap === 'object') {
+    for (const [pid, list] of Object.entries(localPresetsMap)) {
+      if (!Array.isArray(list)) continue;
+      for (const pre of list) put(pid, pre);
+    }
+  }
+
+  for (const cloud of cloudPresets) {
+    if (!cloud?.id || !cloud?.promptId || !cloud?.name) continue;
+    let values = {};
+    if (typeof cloud.valuesJson === 'string') {
+      try {
+        const parsed = JSON.parse(cloud.valuesJson);
+        if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) values = parsed;
+      } catch {
+        values = {};
+      }
+    } else if (cloud.values && typeof cloud.values === 'object') {
+      values = cloud.values;
+    }
+    put(cloud.promptId, {
+      id: cloud.id,
+      name: cloud.name,
+      values,
+      updatedAt: Number(cloud.clientUpdatedAt ?? cloud.updatedAt) || 0
+    });
+  }
+
+  const out = {};
+  for (const [pid, pMap] of byPrompt.entries()) {
+    out[pid] = [...pMap.values()]
+      .sort((a, b) => (Number(b.updatedAt) || 0) - (Number(a.updatedAt) || 0))
+      .slice(0, 20);
+  }
+  return out;
+}
+
+/**
+ * Build a PromptChain payload conforming to firebase-blueprint.json.
+ */
+export function buildChainPayload(uid, chain, { isNew = true, serverTime } = {}) {
+  const safeUid = sanitizeDocId(uid, 'user');
+  const title = String(chain?.title ?? '').trim().slice(0, SCHEMA_LIMITS.CHAIN_TITLE_MAX);
+  if (!title) throw new Error('Chain title cannot be empty.');
+  const description = String(chain?.description ?? '').trim().slice(0, SCHEMA_LIMITS.CHAIN_DESCRIPTION_MAX);
+  const labels = normalizeLabels(chain?.labels)
+    .slice(0, SCHEMA_LIMITS.PROMPT_LABELS_MAX)
+    .map(l => l.slice(0, SCHEMA_LIMITS.PROMPT_LABEL_MAX));
+
+  const rawSteps = Array.isArray(chain?.steps) ? chain.steps : [];
+  const cleanSteps = rawSteps
+    .slice(0, SCHEMA_LIMITS.CHAIN_STEPS_MAX)
+    .map((s, idx) => normalizeChainStep(s, idx))
+    .filter(s => s.promptText);
+  if (!cleanSteps.length) throw new Error('Chain requires at least one step with prompt text.');
+
+  let stepsJson = JSON.stringify(cleanSteps);
+  if (stepsJson.length > SCHEMA_LIMITS.CHAIN_STEPS_JSON_MAX) {
+    throw new Error('Chain steps exceed Firestore size limit.');
+  }
+
+  const now = Date.now();
+  const clientCreatedAt = Number.isSafeInteger(chain?.createdAt) && chain.createdAt >= 0 ? chain.createdAt : now;
+  const clientUpdatedAt = Number.isSafeInteger(chain?.updatedAt) && chain.updatedAt >= 0 ? chain.updatedAt : clientCreatedAt;
+  const pinned = chain?.pinned === true;
+
+  if (isNew) {
+    return {
+      uid: safeUid,
+      title,
+      description,
+      labels,
+      stepsJson,
+      stepCount: cleanSteps.length,
+      pinned,
+      clientCreatedAt,
+      clientUpdatedAt,
+      createdAt: serverTime,
+      updatedAt: serverTime
+    };
+  }
+  return {
+    title,
+    description,
+    labels,
+    stepsJson,
+    stepCount: cleanSteps.length,
+    pinned,
+    clientUpdatedAt,
+    updatedAt: serverTime
+  };
+}
+
+/**
+ * Merge local and cloud PromptChain records deterministically (latest updatedAt wins).
+ */
+export function mergeChains(localChains = [], cloudChains = []) {
+  const byId = new Map();
+  for (const item of localChains) {
+    if (!item?.id || !item?.title || !Array.isArray(item.steps) || !item.steps.length) continue;
+    byId.set(sanitizeDocId(item.id, 'chain'), { ...item, id: sanitizeDocId(item.id, 'chain') });
+  }
+  for (const cloud of cloudChains) {
+    if (!cloud?.id || !cloud?.title) continue;
+    let steps = [];
+    if (typeof cloud.stepsJson === 'string') {
+      try {
+        const parsed = JSON.parse(cloud.stepsJson);
+        if (Array.isArray(parsed)) {
+          steps = parsed.slice(0, SCHEMA_LIMITS.CHAIN_STEPS_MAX).map((s, idx) => normalizeChainStep(s, idx)).filter(s => s.promptText);
+        }
+      } catch {
+        steps = [];
+      }
+    } else if (Array.isArray(cloud.steps)) {
+      steps = cloud.steps.slice(0, SCHEMA_LIMITS.CHAIN_STEPS_MAX).map((s, idx) => normalizeChainStep(s, idx)).filter(s => s.promptText);
+    }
+    if (!steps.length) continue;
+
+    const id = sanitizeDocId(cloud.id, 'chain');
+    const normalized = {
+      id,
+      title: String(cloud.title).trim().slice(0, SCHEMA_LIMITS.CHAIN_TITLE_MAX),
+      description: String(cloud.description ?? '').trim().slice(0, SCHEMA_LIMITS.CHAIN_DESCRIPTION_MAX),
+      labels: normalizeLabels(cloud.labels),
+      steps,
+      pinned: cloud.pinned === true,
+      createdAt: toMillis(cloud.clientCreatedAt ?? cloud.createdAt),
+      updatedAt: toMillis(cloud.clientUpdatedAt ?? cloud.updatedAt)
+    };
+    const existing = byId.get(id);
+    if (!existing || normalized.updatedAt > (Number(existing.updatedAt) || 0)) {
+      byId.set(id, normalized);
+    }
+  }
+  return sortChains([...byId.values()]).slice(0, SCHEMA_LIMITS.SYNC_CHAINS_LIMIT);
+}
+

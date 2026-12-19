@@ -1,12 +1,12 @@
 {
   "projectId": "prompt-e0dc6",
-  "appId": "",
-  "apiKey": "",
+  "appId": "1:450956306300:web:afc47ecde087cc576666f9",
+  "apiKey": "AIzaSyBvFfQd7lS57kIr4oZNn3JHnZ1Shl3Z358",
   "authDomain": "prompt-e0dc6.firebaseapp.com",
-  "firestoreDatabaseId": "(default)",
+  "firestoreDatabaseId": "ai-studio-promptoptimizer-7b5ca39e-dae5-4d56-857a-49ceb1c3df47",
   "storageBucket": "prompt-e0dc6.firebasestorage.app",
-  "messagingSenderId": "",
+  "messagingSenderId": "450956306300",
   "measurementId": "",
-  "oAuthClientId": "",
+  "oAuthClientId": "450956306300-d2rhtarehbikpn0bgae1qt0471u7qa6o.apps.googleusercontent.com",
   "recaptchaSiteKey": ""
 }

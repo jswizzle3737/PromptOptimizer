@@ -130,7 +130,7 @@ export function formatFirebaseUserError(error, config = {}) {
     return 'Unable to reach Firebase right now. Check your network connection and try again.';
   }
   if (/Missing or insufficient permissions/i.test(message)) {
-    return 'Permission denied by Firestore security rules. Make sure you are signed in and your email address is verified.';
+    return 'Permission denied by Firestore security rules. Make sure you are signed in with a verified Google account.';
   }
   return message || 'Cloud sync operation failed.';
 }

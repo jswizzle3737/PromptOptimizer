@@ -19,6 +19,7 @@ import {
   query,
   where,
   limit,
+  writeBatch,
   serverTimestamp
 } from 'firebase/firestore';
 import firebaseConfig from '../firebase-applet-config.json';
@@ -71,8 +72,13 @@ export async function testConnection(): Promise<boolean> {
       return false;
     }
     // Permission denied on /test/connection confirms live reachability to Firestore rules.
-    setConnectionState('connected');
-    return true;
+    const code = (error as { code?: string })?.code;
+    if (code === 'permission-denied' || (error instanceof Error && /permission[-_ ]denied/i.test(error.message))) {
+      setConnectionState('connected');
+      return true;
+    }
+    setConnectionState('offline');
+    return false;
   }
 }
 
@@ -94,5 +100,6 @@ export {
   query,
   where,
   limit,
+  writeBatch,
   serverTimestamp
 };

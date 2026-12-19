@@ -15,6 +15,9 @@ export function initCloudSyncUI({
   getLibrary,
   getFrameworks,
   getHistory,
+  getTombstones,
+  getPresets,
+  getChains,
   writeUserData,
   onSynced,
   toast
@@ -146,17 +149,20 @@ export function initCloudSyncUI({
     const label = direction === 'pull' ? 'Pulling from cloud…' : direction === 'push' ? 'Pushing to cloud…' : 'Syncing with Firebase…';
     setStatus(label);
     try {
-      const [settings, library, frameworks, history] = await Promise.all([
+      const [settings, library, frameworks, history, tombstones, presets, chains] = await Promise.all([
         getSettings(),
         getLibrary(),
         getFrameworks(),
-        getHistory()
+        getHistory(),
+        getTombstones ? getTombstones() : Promise.resolve([]),
+        getPresets ? getPresets() : Promise.resolve([]),
+        getChains ? getChains() : Promise.resolve([])
       ]);
 
       const report = await firebaseSync.syncAll({
         user: currentUser,
         direction,
-        localState: { settings, library, frameworks, history },
+        localState: { settings, library, frameworks, history, tombstones, presets, chains },
         writeLocal: {
           saveSettings: patch => writeUserData('saveSettings', patch),
           saveLibrary: items => writeUserData('replaceLibrary', items),
@@ -237,7 +243,7 @@ export function initCloudSyncUI({
     try {
       const verified = await firebaseSync.refreshEmailVerification();
       if (verified) {
-        await afterSignIn(currentUser, 'Email confirmed');
+        await afterSignIn(firebaseSync.auth?.currentUser || currentUser, 'Email confirmed');
       } else {
         setStatus('Your email is not confirmed yet. Open the link in the email we sent, then try again.', true);
       }

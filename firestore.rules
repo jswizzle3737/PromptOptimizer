@@ -61,7 +61,7 @@ service cloud.firestore {
         ])
         && data.keys().hasOnly([
           'uid', 'uiMode', 'theme', 'modeId', 'optimizationIntensity', 'outputLanguage',
-          'preferredFramework', 'variantCount', 'maxHistoryItems', 'recordHistory',
+          'preferredFramework', 'preferredTarget', 'variantCount', 'maxHistoryItems', 'recordHistory',
           'enableFloatingWidget', 'quickRepairEnabled', 'suggestedRepliesEnabled',
           'showDiffView', 'autoFramework', 'replyLocale', 'emailLocale',
           'replyTone', 'replyLength', 'favoriteActions', 'createdAt', 'updatedAt'
@@ -74,6 +74,7 @@ service cloud.firestore {
         && data.optimizationIntensity is string && data.optimizationIntensity.size() <= 16 && data.optimizationIntensity in ['light', 'balanced', 'aggressive']
         && data.outputLanguage is string && data.outputLanguage.size() >= 1 && data.outputLanguage.size() <= 32
         && data.preferredFramework is string && data.preferredFramework.size() >= 1 && data.preferredFramework.size() <= 64 && data.preferredFramework.matches('^[a-zA-Z0-9_\\-]+$')
+        && (!('preferredTarget' in data) || (data.preferredTarget is string && data.preferredTarget.size() <= 24 && data.preferredTarget in ['', 'claude', 'openai', 'gemini', 'perplexity', 'deepseek', 'grok', 'copilot', 'mistral']))
         && data.variantCount is int && data.variantCount >= 1 && data.variantCount <= 3
         && data.maxHistoryItems is int && data.maxHistoryItems >= 5 && data.maxHistoryItems <= 100
         && data.recordHistory is bool
@@ -92,6 +93,21 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
+    function isValidLabelsList(labels) {
+      return labels is list
+        && labels.size() <= 10
+        && (labels.size() <= 0 || (labels[0] is string && labels[0].size() >= 1 && labels[0].size() <= 32))
+        && (labels.size() <= 1 || (labels[1] is string && labels[1].size() >= 1 && labels[1].size() <= 32))
+        && (labels.size() <= 2 || (labels[2] is string && labels[2].size() >= 1 && labels[2].size() <= 32))
+        && (labels.size() <= 3 || (labels[3] is string && labels[3].size() >= 1 && labels[3].size() <= 32))
+        && (labels.size() <= 4 || (labels[4] is string && labels[4].size() >= 1 && labels[4].size() <= 32))
+        && (labels.size() <= 5 || (labels[5] is string && labels[5].size() >= 1 && labels[5].size() <= 32))
+        && (labels.size() <= 6 || (labels[6] is string && labels[6].size() >= 1 && labels[6].size() <= 32))
+        && (labels.size() <= 7 || (labels[7] is string && labels[7].size() >= 1 && labels[7].size() <= 32))
+        && (labels.size() <= 8 || (labels[8] is string && labels[8].size() >= 1 && labels[8].size() <= 32))
+        && (labels.size() <= 9 || (labels[9] is string && labels[9].size() >= 1 && labels[9].size() <= 32));
+    }
+
     function isValidSavedPrompt(data) {
       return data.keys().hasAll([
           'uid', 'title', 'text', 'original', 'labels', 'framework', 'engine',
@@ -99,15 +115,15 @@ service cloud.firestore {
         ])
         && data.keys().hasOnly([
           'uid', 'title', 'text', 'original', 'labels', 'framework', 'engine',
-          'clientCreatedAt', 'clientUpdatedAt', 'createdAt', 'updatedAt'
+          'pinned', 'clientCreatedAt', 'clientUpdatedAt', 'createdAt', 'updatedAt'
         ])
+        && (!('pinned' in data) || data.pinned is bool)
         && isValidId(data.uid)
         && data.uid == request.auth.uid
         && data.title is string && data.title.size() >= 1 && data.title.size() <= 120
         && data.text is string && data.text.size() >= 1 && data.text.size() <= 20000
         && data.original is string && data.original.size() <= 20000
-        && data.labels is list && data.labels.size() <= 10
-        && (data.labels.size() == 0 || (data.labels[0] is string && data.labels[0].size() >= 1 && data.labels[0].size() <= 32))
+        && isValidLabelsList(data.labels)
         && data.framework is string && data.framework.size() <= 64
         && data.engine is string && data.engine.size() <= 64
         && data.clientCreatedAt is int && data.clientCreatedAt >= 0
@@ -158,6 +174,67 @@ service cloud.firestore {
         && data.createdAt is timestamp;
     }
 
+    function isValidSyncTombstone(data) {
+      return data.keys().hasAll(['uid', 'entityType', 'entityId', 'deletedAt', 'createdAt'])
+        && data.keys().hasOnly(['uid', 'entityType', 'entityId', 'deletedAt', 'createdAt'])
+        && isValidId(data.uid)
+        && data.uid == request.auth.uid
+        && data.entityType is string && data.entityType.size() <= 16 && data.entityType in ['prompt', 'framework', 'history', 'preset', 'chain']
+        && isValidId(data.entityId)
+        && data.deletedAt is int && data.deletedAt >= 0
+        && data.createdAt is timestamp;
+    }
+
+    function isValidPromptVersion(data) {
+      return data.keys().hasAll(['uid', 'promptId', 'title', 'text', 'labels', 'note', 'savedAt', 'createdAt'])
+        && data.keys().hasOnly(['uid', 'promptId', 'title', 'text', 'labels', 'note', 'savedAt', 'createdAt'])
+        && isValidId(data.uid)
+        && data.uid == request.auth.uid
+        && isValidId(data.promptId)
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 120
+        && data.text is string && data.text.size() >= 1 && data.text.size() <= 20000
+        && isValidLabelsList(data.labels)
+        && data.note is string && data.note.size() <= 80
+        && data.savedAt is int && data.savedAt >= 0
+        && data.createdAt is timestamp;
+    }
+
+    function isValidVariablePreset(data) {
+      return data.keys().hasAll(['uid', 'promptId', 'name', 'valuesJson', 'clientUpdatedAt', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'promptId', 'name', 'valuesJson', 'clientUpdatedAt', 'createdAt', 'updatedAt'])
+        && isValidId(data.uid)
+        && data.uid == request.auth.uid
+        && isValidId(data.promptId)
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 60
+        && data.valuesJson is string && data.valuesJson.size() >= 2 && data.valuesJson.size() <= 8000
+        && data.clientUpdatedAt is int && data.clientUpdatedAt >= 0
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidPromptChain(data) {
+      return data.keys().hasAll([
+          'uid', 'title', 'description', 'labels', 'stepsJson', 'stepCount',
+          'clientCreatedAt', 'clientUpdatedAt', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'uid', 'title', 'description', 'labels', 'stepsJson', 'stepCount',
+          'pinned', 'clientCreatedAt', 'clientUpdatedAt', 'createdAt', 'updatedAt'
+        ])
+        && (!('pinned' in data) || data.pinned is bool)
+        && isValidId(data.uid)
+        && data.uid == request.auth.uid
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 120
+        && data.description is string && data.description.size() <= 300
+        && isValidLabelsList(data.labels)
+        && data.stepsJson is string && data.stepsJson.size() >= 2 && data.stepsJson.size() <= 30000
+        && data.stepCount is int && data.stepCount >= 1 && data.stepCount <= 10
+        && data.clientCreatedAt is int && data.clientCreatedAt >= 0
+        && data.clientUpdatedAt is int && data.clientUpdatedAt >= 0
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
     // ── /users/{userId} (PII Isolated, Owner-Only) ─────────────────────────
     match /users/{userId} {
       allow get: if isOwner(userId) && isValidId(userId);
@@ -204,7 +281,7 @@ service cloud.firestore {
           && incoming().updatedAt == request.time
           && incoming().diff(existing()).affectedKeys().hasOnly([
             'uiMode', 'theme', 'modeId', 'optimizationIntensity', 'outputLanguage',
-            'preferredFramework', 'variantCount', 'maxHistoryItems', 'recordHistory',
+            'preferredFramework', 'preferredTarget', 'variantCount', 'maxHistoryItems', 'recordHistory',
             'enableFloatingWidget', 'quickRepairEnabled', 'suggestedRepliesEnabled',
             'showDiffView', 'autoFramework', 'replyLocale', 'emailLocale',
             'replyTone', 'replyLength', 'favoriteActions', 'updatedAt'
@@ -235,7 +312,7 @@ service cloud.firestore {
           && incoming().createdAt == existing().createdAt
           && incoming().updatedAt == request.time
           && incoming().diff(existing()).affectedKeys().hasOnly([
-            'title', 'text', 'original', 'labels', 'framework', 'engine',
+            'title', 'text', 'original', 'labels', 'framework', 'engine', 'pinned',
             'clientUpdatedAt', 'updatedAt'
           ])
           && hasUserProfile(userId);
@@ -286,6 +363,108 @@ service cloud.firestore {
         allow update: if false;
 
         allow delete: if isOwner(userId) && isValidId(userId) && isValidId(entryId) && hasUserProfile(userId);
+      }
+
+      // ── /users/{userId}/tombstones/{tombstoneId} ───────────────────────
+      match /tombstones/{tombstoneId} {
+        allow get: if isOwner(userId) && isValidId(userId) && isValidId(tombstoneId) && hasUserProfile(userId);
+        allow list: if isOwner(userId) && resource.data.uid == request.auth.uid && hasUserProfile(userId);
+
+        allow create: if isOwner(userId)
+          && isValidId(userId)
+          && isValidId(tombstoneId)
+          && isValidSyncTombstone(incoming())
+          && incoming().createdAt == request.time
+          && hasUserProfile(userId);
+
+        allow update: if isOwner(userId)
+          && isValidId(userId)
+          && isValidId(tombstoneId)
+          && isValidSyncTombstone(incoming())
+          && incoming().uid == existing().uid
+          && incoming().entityType == existing().entityType
+          && incoming().entityId == existing().entityId
+          && incoming().createdAt == existing().createdAt
+          && incoming().deletedAt >= existing().deletedAt
+          && incoming().diff(existing()).affectedKeys().hasOnly(['deletedAt'])
+          && hasUserProfile(userId);
+
+        allow delete: if isOwner(userId) && isValidId(userId) && isValidId(tombstoneId) && hasUserProfile(userId);
+      }
+
+      // ── /users/{userId}/promptVersions/{versionId} ─────────────────────
+      match /promptVersions/{versionId} {
+        allow get: if isOwner(userId) && isValidId(userId) && isValidId(versionId) && hasUserProfile(userId);
+        allow list: if isOwner(userId) && resource.data.uid == request.auth.uid && hasUserProfile(userId);
+
+        allow create: if isOwner(userId)
+          && isValidId(userId)
+          && isValidId(versionId)
+          && isValidPromptVersion(incoming())
+          && incoming().createdAt == request.time
+          && hasUserProfile(userId);
+
+        allow update: if false;
+
+        allow delete: if isOwner(userId) && isValidId(userId) && isValidId(versionId) && hasUserProfile(userId);
+      }
+
+      // ── /users/{userId}/presets/{presetId} ─────────────────────────────
+      match /presets/{presetId} {
+        allow get: if isOwner(userId) && isValidId(userId) && isValidId(presetId) && hasUserProfile(userId);
+        allow list: if isOwner(userId) && resource.data.uid == request.auth.uid && hasUserProfile(userId);
+
+        allow create: if isOwner(userId)
+          && isValidId(userId)
+          && isValidId(presetId)
+          && isValidVariablePreset(incoming())
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && hasUserProfile(userId);
+
+        allow update: if isOwner(userId)
+          && isValidId(userId)
+          && isValidId(presetId)
+          && isValidVariablePreset(incoming())
+          && incoming().uid == existing().uid
+          && incoming().promptId == existing().promptId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'name', 'valuesJson', 'clientUpdatedAt', 'updatedAt'
+          ])
+          && hasUserProfile(userId);
+
+        allow delete: if isOwner(userId) && isValidId(userId) && isValidId(presetId) && hasUserProfile(userId);
+      }
+
+      // ── /users/{userId}/chains/{chainId} ───────────────────────────────
+      match /chains/{chainId} {
+        allow get: if isOwner(userId) && isValidId(userId) && isValidId(chainId) && hasUserProfile(userId);
+        allow list: if isOwner(userId) && resource.data.uid == request.auth.uid && hasUserProfile(userId);
+
+        allow create: if isOwner(userId)
+          && isValidId(userId)
+          && isValidId(chainId)
+          && isValidPromptChain(incoming())
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && hasUserProfile(userId);
+
+        allow update: if isOwner(userId)
+          && isValidId(userId)
+          && isValidId(chainId)
+          && isValidPromptChain(incoming())
+          && incoming().uid == existing().uid
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'title', 'description', 'labels', 'stepsJson', 'stepCount', 'pinned',
+            'clientUpdatedAt', 'updatedAt'
+          ])
+          && hasUserProfile(userId);
+
+        allow delete: if isOwner(userId) && isValidId(userId) && isValidId(chainId) && hasUserProfile(userId);
       }
     }
   }

@@ -558,3 +558,109 @@ body[data-view="simple"] #raw-prompt { height: 106px; }
   .pc-main { padding-inline: var(--space-3); }
   .pc-controls .pc-btn--primary { flex-grow: 1; }
 }
+
+.pc-intent-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1);
+  margin-top: var(--space-1);
+}
+.pc-intent-bar[hidden] { display: none; }
+
+.pc-libpick__presets {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1);
+  margin-bottom: var(--space-2);
+}
+.pc-libpick__presets[hidden],
+.pc-libpick__preset-save[hidden] { display: none; }
+.pc-libpick__preset-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding-right: 2px;
+  background: var(--bg-sunken);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-sm);
+}
+.pc-libpick__preset-save {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  margin-top: var(--space-2);
+}
+.pc-libpick__preset-save .pc-input {
+  flex: 1;
+  min-width: 0;
+  height: 30px;
+}
+
+
+/* Code context lives in the panel only, outside the draft and result editors. */
+#repo-dialog {
+  width: min(95vw, 540px);
+  max-width: 95vw;
+  max-height: 94vh;
+  padding: var(--space-4);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-lg);
+  color: var(--text-primary);
+  background: var(--bg-surface);
+  font-size: var(--text-sm);
+  overflow-wrap: anywhere;
+}
+#repo-dialog::backdrop { background: color-mix(in srgb, var(--text-primary) 30%, transparent); }
+#repo-dialog h3 { font-size: var(--text-md); }
+#repo-dialog > .repo-stack { margin-top: var(--space-3); }
+#repo-dialog p, #repo-count { color: var(--text-secondary); }
+#repo-dialog .pc-input { width: 100%; min-width: 0; }
+.repo-stack { display: grid; gap: var(--space-2); grid-template-columns: minmax(0, 1fr); }
+.repo-row { display: flex; gap: var(--space-2); align-items: center; flex-wrap: wrap; justify-content: space-between; }
+.repo-row > :is(.pc-input, strong) { flex: 1 1 100px; }
+#repo-dialog #repo-budget { flex: 0 1 86px; }
+#repo-github { padding-top: var(--space-3); border-top: 1px solid var(--border-subtle); }
+#repo-list, #repo-selected { max-height: 23vh; overflow-y: auto; }
+#repo-list { background: var(--bg-sunken); border-radius: var(--radius-sm); }
+#repo-selected:empty, #repo-status:empty { display: none; }
+.repo-path { display: flex; gap: var(--space-2); width: 100%; align-items: center; text-align: left; padding: 6px; cursor: pointer; }
+.repo-path:hover { background: var(--bg-hover); }
+.repo-path span { flex: 1; font-family: var(--font-mono); overflow-wrap: anywhere; }
+.repo-path small, #repo-summary { color: var(--accent-fg); }
+#repo-dialog #repo-status { margin-top: var(--space-2); color: var(--text-primary); }
+#repo-text {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  max-height: 54vh;
+  overflow: auto;
+  padding: var(--space-3);
+  background: var(--bg-sunken);
+  border-radius: var(--radius-sm);
+  user-select: text;
+}
+
+#chains-dialog {
+  width: min(95vw, 500px);
+  max-width: 95vw;
+  max-height: 92vh;
+  padding: var(--space-4);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-lg);
+  color: var(--text-primary);
+  background: var(--bg-surface);
+  font-size: var(--text-sm);
+  overflow-wrap: anywhere;
+}
+#chains-dialog::backdrop { background: color-mix(in srgb, var(--text-primary) 30%, transparent); }
+#chains-dialog h3 { font-size: var(--text-md); }
+#chains-dialog > .repo-stack { margin-top: var(--space-3); }
+#chains-dialog .pc-input { width: 100%; min-width: 0; }
+.pc-popup-chain-step {
+  display: grid;
+  gap: 6px;
+  padding: var(--space-2);
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-sunken);
+}
+

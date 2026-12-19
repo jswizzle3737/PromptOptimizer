@@ -1,0 +1,382 @@
+/**
+ * Shared DOM helpers, toast notifications, Gemini AI proxy client, and
+ * OpenAI-compatible Custom LLM (FreeLLMAPI / Ollama / LM Studio / server env) client
+ * for the PromptOptimizer web workspace.
+ */
+
+import { icon } from '../shared/icons.js';
+import { escapeHtml } from '../shared/select.js';
+import {
+  buildOpenAiChatRequestBody,
+  buildOptimizePromptMessages,
+  extractOpenAiChatText,
+  normalizeCustomLlmBaseUrl
+} from '../shared/llm-prompt.js';
+import type { CustomLlmConfig } from './local-store';
+
+export type ToastTone = 'success' | 'danger' | 'neutral';
+
+export interface ToastOptions {
+  actionLabel?: string;
+  onAction?: () => void;
+  durationMs?: number;
+}
+
+export type ToastFn = (message: string, tone?: ToastTone, opts?: ToastOptions) => void;
+
+export const $ = <T extends HTMLElement = HTMLElement>(id: string): T =>
+  document.getElementById(id) as T;
+
+let toastTimer: ReturnType<typeof setTimeout> | undefined;
+
+export function toast(
+  message: string,
+  tone: ToastTone = 'success',
+  opts: ToastOptions = {}
+): void {
+  const el = $('toast');
+  if (!el) return;
+  const iconName = ({ success: 'check', danger: 'alert', neutral: 'info' } as const)[tone];
+  el.innerHTML = `${icon(iconName, { size: 13 })}<span>${escapeHtml(message)}</span>`;
+  if (opts.actionLabel && opts.onAction) {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'pc-toast__action';
+    btn.textContent = opts.actionLabel;
+    btn.addEventListener('click', () => {
+      clearTimeout(toastTimer);
+      el.classList.remove('is-visible');
+      try {
+        opts.onAction?.();
+      } catch (error) {
+        toast((error as Error).message, 'danger');
+      }
+    });
+    el.appendChild(btn);
+  }
+  el.classList.add('is-visible');
+  clearTimeout(toastTimer);
+  const timeout = opts.durationMs ?? (opts.actionLabel ? 6000 : 2800);
+  toastTimer = setTimeout(() => el.classList.remove('is-visible'), timeout);
+}
+
+export interface ApiHealthStatus {
+  ok: boolean;
+  geminiConfigured: boolean;
+  model?: string;
+  customLlmConfigured: boolean;
+  customLlmName?: string;
+  customLlmModel?: string;
+}
+
+export async function fetchApiHealth(): Promise<ApiHealthStatus> {
+  try {
+    const res = await fetch('/api/health', { headers: { Accept: 'application/json' } });
+    if (!res.ok) return { ok: false, geminiConfigured: false, customLlmConfigured: false };
+    const data = await res.json() as Partial<ApiHealthStatus>;
+    return {
+      ok: Boolean(data.ok),
+      geminiConfigured: Boolean(data.geminiConfigured),
+      model: data.model,
+      customLlmConfigured: Boolean(data.customLlmConfigured),
+      customLlmName: data.customLlmName,
+      customLlmModel: data.customLlmModel
+    };
+  } catch {
+    return { ok: false, geminiConfigured: false, customLlmConfigured: false };
+  }
+}
+
+export interface OptimizeAiParams {
+  draft: string;
+  frameworkId: string;
+  frameworkName: string;
+  systemPrompt?: string;
+  modeId?: string;
+  targetId?: string;
+  intensity?: string;
+  outputLanguage?: string;
+  deepen?: boolean;
+  codeContext?: string;
+}
+
+export type GeminiOptimizeParams = OptimizeAiParams;
+
+export interface OptimizeAiResponse {
+  optimized: string;
+  engine: 'gemini' | 'custom';
+  model: string;
+  providerName?: string;
+  frameworkId: string;
+}
+
+export type GeminiOptimizeResponse = OptimizeAiResponse;
+
+/**
+ * Call server-side POST /api/optimize for Gemini AI. Never masks upstream or config errors.
+ */
+export async function requestGeminiOptimization(
+  params: OptimizeAiParams,
+  signal?: AbortSignal
+): Promise<OptimizeAiResponse> {
+  const res = await fetch('/api/optimize', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+    body: JSON.stringify({ ...params, engine: 'gemini' }),
+    signal
+  });
+  let payload: Record<string, unknown> = {};
+  try {
+    payload = await res.json() as Record<string, unknown>;
+  } catch {
+    payload = {};
+  }
+  if (!res.ok) {
+    const message = typeof payload.error === 'string' && payload.error.trim()
+      ? payload.error
+      : `Gemini AI request failed (${res.status}).`;
+    throw new Error(message);
+  }
+  const optimized = typeof payload.optimized === 'string' ? payload.optimized.trim() : '';
+  if (!optimized) {
+    throw new Error('Gemini returned an empty optimization result.');
+  }
+  return {
+    optimized,
+    engine: 'gemini',
+    model: typeof payload.model === 'string' ? payload.model : 'gemini-helium',
+    providerName: 'Gemini AI',
+    frameworkId: typeof payload.frameworkId === 'string' ? payload.frameworkId : params.frameworkId
+  };
+}
+
+/**
+ * Call server-side POST /api/optimize with engine='custom' (uses CUSTOM_LLM_* env secrets).
+ */
+export async function requestServerCustomLlmOptimization(
+  params: OptimizeAiParams,
+  signal?: AbortSignal,
+  modelOverride?: string
+): Promise<OptimizeAiResponse> {
+  const res = await fetch('/api/optimize', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+    body: JSON.stringify({
+      ...params,
+      engine: 'custom',
+      ...(modelOverride && modelOverride.trim() ? { model: modelOverride.trim() } : {})
+    }),
+    signal
+  });
+  let payload: Record<string, unknown> = {};
+  try {
+    payload = await res.json() as Record<string, unknown>;
+  } catch {
+    payload = {};
+  }
+  if (!res.ok) {
+    const message = typeof payload.error === 'string' && payload.error.trim()
+      ? payload.error
+      : `Server Custom LLM request failed (${res.status}).`;
+    throw new Error(message);
+  }
+  const optimized = typeof payload.optimized === 'string' ? payload.optimized.trim() : '';
+  if (!optimized) {
+    throw new Error('Custom LLM returned an empty optimization result.');
+  }
+  return {
+    optimized,
+    engine: 'custom',
+    model: typeof payload.model === 'string' ? payload.model : 'auto',
+    providerName: typeof payload.providerName === 'string' ? payload.providerName : 'Custom LLM',
+    frameworkId: typeof payload.frameworkId === 'string' ? payload.frameworkId : params.frameworkId
+  };
+}
+
+/**
+ * Call a user's local/keyless OpenAI-compatible gateway directly from the browser
+ * (e.g. FreeLLMAPI at http://127.0.0.1:31415/v1, Ollama, or LM Studio).
+ * Uses the exact same instruction builder and output cleaner as Gemini AI.
+ */
+export async function requestDirectCustomLlmOptimization(
+  params: OptimizeAiParams,
+  cfg: CustomLlmConfig,
+  signal?: AbortSignal
+): Promise<OptimizeAiResponse> {
+  const baseUrl = normalizeCustomLlmBaseUrl(cfg.baseUrl);
+  if (!baseUrl) {
+    throw new Error('Configure a valid http(s) Base URL for your Custom LLM in Preferences.');
+  }
+  const providerName = (cfg.name || '').trim() || 'FreeLLMAPI';
+  const model = (cfg.model || '').trim() || 'auto';
+  const { systemInstruction, userInput } = buildOptimizePromptMessages(params);
+
+  let res: Response;
+  try {
+    const timeoutSignal = AbortSignal.timeout(45_000);
+    const combinedSignal = signal ? AbortSignal.any([signal, timeoutSignal]) : timeoutSignal;
+    res = await fetch(`${baseUrl}/chat/completions`, {
+      method: 'POST',
+      credentials: 'omit',
+      headers: {
+        'Content-Type': 'application/json',
+        Accept: 'application/json'
+      },
+      body: JSON.stringify(buildOpenAiChatRequestBody({
+        model,
+        systemInstruction,
+        userInput
+      })),
+      signal: combinedSignal
+    });
+  } catch (err) {
+    if (err instanceof Error && err.name === 'TimeoutError') {
+      throw new Error(`${providerName} timed out after 45s. Retry or switch to Offline (instant) mode.`);
+    }
+    throw new Error(`Could not reach ${providerName} at ${baseUrl}. Make sure the gateway is running and allows browser CORS requests.`);
+  }
+
+  let payload: Record<string, unknown> = {};
+  try {
+    payload = await res.json() as Record<string, unknown>;
+  } catch {
+    payload = {};
+  }
+
+  if (!res.ok) {
+    if (res.status === 401 || res.status === 403) {
+      throw new Error(
+        `${providerName} requires an API key (HTTP ${res.status}). To keep keys off the browser, set CUSTOM_LLM_BASE_URL and CUSTOM_LLM_API_KEY in Settings > Secrets (or .env locally) and choose Server-configured endpoint—or connect directly via the PromptOptimizer Chrome extension.`
+      );
+    }
+    const errObj = payload.error as Record<string, unknown> | undefined;
+    const detail = typeof errObj?.message === 'string'
+      ? errObj.message
+      : typeof payload.message === 'string'
+        ? payload.message
+        : `HTTP ${res.status}`;
+    throw new Error(`${providerName} error (${res.status}): ${detail}`);
+  }
+
+  const optimized = extractOpenAiChatText(payload);
+  if (!optimized) {
+    throw new Error(`${providerName} returned an empty response. Check the selected model in Preferences.`);
+  }
+
+  return {
+    optimized,
+    engine: 'custom',
+    model: typeof payload.model === 'string' && payload.model.trim() ? payload.model.trim() : model,
+    providerName,
+    frameworkId: params.frameworkId
+  };
+}
+
+/**
+ * Route Custom LLM optimization either through the server proxy (when mode === 'server')
+ * or directly to the user's local/keyless OpenAI-compatible gateway (mode === 'local').
+ */
+export async function requestCustomLlmOptimization(
+  params: OptimizeAiParams,
+  cfg: CustomLlmConfig,
+  serverConfigured: boolean,
+  signal?: AbortSignal
+): Promise<OptimizeAiResponse> {
+  if (cfg.mode === 'server') {
+    if (!serverConfigured) {
+      throw new Error('Server Custom LLM is not configured. Set CUSTOM_LLM_BASE_URL in Settings > Secrets or switch Custom LLM mode to Local gateway in Preferences.');
+    }
+    return requestServerCustomLlmOptimization(params, signal, cfg.model);
+  }
+  return requestDirectCustomLlmOptimization(params, cfg, signal);
+}
+
+/**
+ * Discover models from the server-configured Custom LLM endpoint (uses server-side CUSTOM_LLM_API_KEY).
+ */
+export async function fetchServerCustomLlmModels(): Promise<{ models: string[]; providerName: string; activeModel: string }> {
+  const res = await fetch('/api/custom-llm/models', {
+    method: 'GET',
+    headers: { Accept: 'application/json' },
+    signal: AbortSignal.timeout(12_000)
+  });
+  let payload: Record<string, unknown> = {};
+  try {
+    payload = await res.json() as Record<string, unknown>;
+  } catch {
+    payload = {};
+  }
+  if (!res.ok) {
+    const msg = typeof payload.error === 'string' && payload.error.trim()
+      ? payload.error
+      : `Server model discovery failed (HTTP ${res.status}).`;
+    throw new Error(msg);
+  }
+  const models = Array.isArray(payload.models)
+    ? payload.models.map(id => String(id || '').trim()).filter(Boolean)
+    : [];
+  return {
+    models,
+    providerName: typeof payload.providerName === 'string' ? payload.providerName : 'Custom LLM',
+    activeModel: typeof payload.activeModel === 'string' ? payload.activeModel : 'auto'
+  };
+}
+
+/**
+ * Discover models from an OpenAI-compatible `/models` endpoint (FreeLLMAPI, Ollama, LM Studio).
+ */
+export async function fetchCustomLlmModels(rawBaseUrl: string): Promise<string[]> {
+  const baseUrl = normalizeCustomLlmBaseUrl(rawBaseUrl);
+  if (!baseUrl) {
+    throw new Error('Enter a valid http(s) Base URL first (e.g. http://127.0.0.1:31415/v1).');
+  }
+  let res: Response;
+  try {
+    res = await fetch(`${baseUrl}/models`, {
+      method: 'GET',
+      credentials: 'omit',
+      headers: { Accept: 'application/json' },
+      signal: AbortSignal.timeout(10_000)
+    });
+  } catch {
+    throw new Error(`Could not reach ${baseUrl}/models. Verify the gateway is running and permits CORS.`);
+  }
+  if (!res.ok) {
+    if (res.status === 401 || res.status === 403) {
+      throw new Error(`This endpoint requires an API key (HTTP ${res.status}). Configure CUSTOM_LLM_BASE_URL and CUSTOM_LLM_API_KEY in Settings > Secrets and switch to Server-configured endpoint.`);
+    }
+    throw new Error(`Model list request failed (HTTP ${res.status}).`);
+  }
+  const data = await res.json() as { data?: Array<{ id?: string }>; models?: Array<{ id?: string; name?: string }> };
+  const rawList = Array.isArray(data?.data) ? data.data : Array.isArray(data?.models) ? data.models : [];
+  const ids = rawList
+    .map(item => String(item?.id || (item as { name?: string })?.name || '').trim())
+    .filter(Boolean);
+  return [...new Set(ids)];
+}
+
+/**
+ * Run a lightweight connection probe against the configured Custom LLM (local or server).
+ */
+export async function testCustomLlmConnection(
+  cfg: CustomLlmConfig,
+  serverConfigured: boolean
+): Promise<{ ok: true; detail: string; model: string }> {
+  const started = Date.now();
+  const res = await requestCustomLlmOptimization(
+    {
+      draft: 'Summarize a 1-paragraph meeting recap into 3 action items.',
+      frameworkId: 'concise',
+      frameworkName: 'Concise',
+      intensity: 'light'
+    },
+    cfg,
+    serverConfigured
+  );
+  const ms = Date.now() - started;
+  return {
+    ok: true,
+    model: res.model,
+    detail: `Connected to ${res.providerName || cfg.name || 'Custom LLM'} (${res.model}) in ${ms}ms`
+  };
+}

@@ -9,16 +9,20 @@ import {
 import { verifyProvider } from '../shared/optimizer-engine.js';
 import { engineOptions, DEFAULT_ENGINE, ENGINE_LABELS } from '../shared/engines.js';
 import { writeUserData } from '../shared/run-client.js';
-import { createAdvancedControls } from '../shared/pco-controls.js';
+import { createAdvancedControls, diffLines } from '../shared/pco-controls.js';
 import {
-  LIBRARY_KEY, LIMITS, getLibrary,
-  collectLabels, filterLibrary, normalizeLabels, deriveTitle
+  LIBRARY_KEY, PRESETS_KEY, getLibrary, getPresets, getTombstones,
+  collectLabels, filterLibrary, normalizeLabels, deriveTitle,
+  validateBackupPayload, mergeImportedLibrary, mergeImportedPresets
 } from '../shared/library.js';
+import { parseTemplateVariables, fillTemplate } from '../shared/templates.js';
 import { getFrameworks } from '../shared/frameworks.js';
+import { getChains } from '../shared/chains.js';
 import { createSelect, escapeHtml } from '../shared/select.js';
 import { THEMES, createThemePicker, applyTheme, watchTheme, getTheme } from '../shared/theme-picker.js';
 import { icon, hydrateIcons, ICON_NAMES, isEmoji, iconValue } from '../shared/icons.js';
 import { initCloudSyncUI } from './cloud-sync-ui.js';
+import { initChainsUI } from './chains-ui.js';
 
 const CUSTOM_MODEL = '__custom__';
 const DEFAULT_FALLBACK_MODEL = '__default__';
@@ -175,12 +179,28 @@ document.addEventListener('DOMContentLoaded', async () => {
 
   /* ---------------------------------------------------------------- Toast */
   let toastTimer;
-  function toast(msg, tone = 'success') {
+  let cloudSyncApi = null;
+  let chainsApi = null;
+  function toast(msg, tone = 'success', opts = null) {
     const toneIcon = { success: 'check', danger: 'alert', neutral: 'info' }[tone] || 'info';
     el.toast.innerHTML = `${icon(toneIcon, { size: 13 })}<span>${escapeHtml(msg)}</span>`;
+    if (opts?.actionLabel && typeof opts.onAction === 'function') {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'pc-toast__action';
+      btn.textContent = opts.actionLabel;
+      btn.addEventListener('click', async () => {
+        clearTimeout(toastTimer);
+        el.toast.classList.remove('is-visible');
+        try { await opts.onAction(); }
+        catch (error) { toast(error.message, 'danger'); }
+      });
+      el.toast.appendChild(btn);
+    }
     el.toast.classList.add('is-visible');
     clearTimeout(toastTimer);
-    toastTimer = setTimeout(() => el.toast.classList.remove('is-visible'), 2600);
+    const ms = opts?.actionLabel ? 6500 : 2600;
+    toastTimer = setTimeout(() => el.toast.classList.remove('is-visible'), ms);
   }
 
   /* ----------------------------------------------------------- Dirty state */
@@ -751,7 +771,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     try {
       const key = el.orApiKey.value.trim();
       const headers = key ? { Authorization: `Bearer ${key}` } : {};
-      const res = await fetch('https://openrouter.ai/api/v1/models', { headers });
+      const res = await fetch('https://openrouter.ai/api/v1/models', { headers, redirect: 'error', signal: AbortSignal.timeout(15000) });
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const data = await res.json();
       const all = (data.data || []).map(m => ({ id: m.id, name: m.name || m.id, pricing: m.pricing }));
@@ -964,6 +984,7 @@ document.addEventListener('DOMContentLoaded', async () => {
           toast(`Deleted "${fw.name}"`);
           await refreshFrameworks();
           syncDirtyState();
+          cloudSyncApi?.scheduleAutoSync();
         });
       }
 
@@ -1113,22 +1134,39 @@ document.addEventListener('DOMContentLoaded', async () => {
     toast(`Saved "${name}"`);
     await refreshFrameworks();
     syncDirtyState();
+    cloudSyncApi?.scheduleAutoSync();
   });
 
   await refreshFrameworks();
   markClean();
 
   /* -------------------------------------------------------------- Library */
-  /* Saved prompts: named, labelled, searchable. Changes apply immediately and
-     are not part of the "Save changes" form above. Prompts arrive here from the
-     Save button in the popup and the in-page optimizer. */
-  const lib = { entries: [], query: '', label: '', frameworkNames: new Map() };
+  /* Saved prompts: named, labelled, pinned, versioned, searchable, with bulk actions
+     and typed variable presets. Changes apply immediately and trigger cloud auto-sync. */
+  const lib = {
+    entries: [],
+    presets: {},
+    query: '',
+    label: '',
+    pinnedOnly: false,
+    selectedIds: new Set(),
+    frameworkNames: new Map()
+  };
 
   const libEl = {
     summary: $('library-summary'),
     search: $('library-search'),
     labels: $('library-labels'),
     list: $('library-list'),
+    selectAllBtn: $('library-select-all'),
+    bulkBar: $('library-bulk-bar'),
+    bulkCount: $('library-bulk-count'),
+    bulkTagInput: $('library-bulk-tag-input'),
+    bulkAddTag: $('library-bulk-add-tag'),
+    bulkRmTag: $('library-bulk-rm-tag'),
+    bulkPin: $('library-bulk-pin'),
+    bulkDelete: $('library-bulk-delete'),
+    bulkClear: $('library-bulk-clear'),
     addBtn: $('add-prompt-btn'),
     backdrop: $('prompt-modal-backdrop'),
     modalTitle: $('prompt-modal-title'),
@@ -1140,7 +1178,23 @@ document.addEventListener('DOMContentLoaded', async () => {
     labelsInput: $('pm-labels'),
     chips: $('pm-label-chips'),
     text: $('pm-text'),
-    originalHint: $('pm-original-hint')
+    originalHint: $('pm-original-hint'),
+    varBackdrop: $('opt-var-modal-backdrop'),
+    varTitle: $('opt-var-modal-title'),
+    varClose: $('opt-var-modal-close'),
+    varPresetsRow: $('opt-var-presets-row'),
+    varFields: $('opt-var-fields'),
+    varPresetName: $('opt-var-preset-name'),
+    varSavePreset: $('opt-var-save-preset'),
+    varPreview: $('opt-var-preview'),
+    varCancel: $('opt-var-cancel'),
+    varCopy: $('opt-var-copy'),
+    verBackdrop: $('opt-ver-modal-backdrop'),
+    verTitle: $('opt-ver-modal-title'),
+    verCloseTop: $('opt-ver-modal-close'),
+    verList: $('opt-ver-list'),
+    verDiff: $('opt-ver-diff'),
+    verClose: $('opt-ver-close')
   };
 
   const formatDate = ts =>
@@ -1157,27 +1211,47 @@ document.addEventListener('DOMContentLoaded', async () => {
     return chip;
   }
 
+  function updateBulkBar(shownEntries) {
+    const existingIds = new Set(lib.entries.map(e => e.id));
+    for (const id of [...lib.selectedIds]) {
+      if (!existingIds.has(id)) lib.selectedIds.delete(id);
+    }
+    const n = lib.selectedIds.size;
+    libEl.bulkBar.hidden = n === 0;
+    libEl.bulkCount.textContent = `${n} selected`;
+    const allShownSelected = shownEntries.length > 0 && shownEntries.every(e => lib.selectedIds.has(e.id));
+    libEl.selectAllBtn.textContent = allShownSelected ? 'Deselect all' : 'Select all';
+    libEl.selectAllBtn.disabled = shownEntries.length === 0;
+  }
+
   function renderLibrary() {
     const total = lib.entries.length;
+    const pinnedCount = lib.entries.filter(e => e.pinned).length;
     const labels = collectLabels(lib.entries);
-    // A filter on a label that no longer exists would show an empty list with no way out.
     if (lib.label && !labels.some(l => l.label.toLowerCase() === lib.label.toLowerCase())) lib.label = '';
-    const shown = filterLibrary(lib.entries, { query: lib.query, label: lib.label });
+    if (lib.pinnedOnly && pinnedCount === 0) lib.pinnedOnly = false;
+    const baseShown = filterLibrary(lib.entries, { query: lib.query, label: lib.label });
+    const shown = lib.pinnedOnly ? baseShown.filter(e => e.pinned) : baseShown;
 
     const count = shown.length === total ? String(total) : `${shown.length} of ${total}`;
     libEl.summary.textContent = total === 0
       ? 'Nothing saved yet.'
-      : `${count} saved prompt${total === 1 ? '' : 's'}`;
+      : `${count} saved prompt${total === 1 ? '' : 's'}${pinnedCount ? ` · ${pinnedCount} pinned` : ''}`;
 
     libEl.labels.innerHTML = '';
-    if (labels.length) {
-      libEl.labels.appendChild(labelChip({ label: 'All', count: total, pressed: !lib.label, filter: '' }));
+    if (labels.length || pinnedCount > 0) {
+      libEl.labels.appendChild(labelChip({ label: 'All', count: total, pressed: !lib.label && !lib.pinnedOnly, filter: '' }));
+      if (pinnedCount > 0) {
+        libEl.labels.appendChild(labelChip({ label: 'Pinned', count: pinnedCount, pressed: lib.pinnedOnly, filter: '__pinned__' }));
+      }
       for (const { label, count: n } of labels) {
         libEl.labels.appendChild(labelChip({
-          label, count: n, filter: label, pressed: lib.label.toLowerCase() === label.toLowerCase()
+          label, count: n, filter: label, pressed: !lib.pinnedOnly && lib.label.toLowerCase() === label.toLowerCase()
         }));
       }
     }
+
+    updateBulkBar(shown);
 
     libEl.list.innerHTML = '';
     if (shown.length === 0) {
@@ -1188,21 +1262,36 @@ document.addEventListener('DOMContentLoaded', async () => {
     }
 
     for (const entry of shown) {
+      const vars = parseTemplateVariables(entry.text);
+      const versions = Array.isArray(entry.versions) ? entry.versions : [];
       const meta = [
         formatDate(entry.updatedAt),
         lib.frameworkNames.get(entry.framework) || entry.framework,
-        ENGINE_LABELS[entry.engine] || entry.engine
+        ENGINE_LABELS[entry.engine] || entry.engine,
+        vars.length ? `${vars.length} variable${vars.length === 1 ? '' : 's'}` : '',
+        versions.length ? `${versions.length} version${versions.length === 1 ? '' : 's'}` : ''
       ].filter(Boolean).join(' · ');
 
       const card = document.createElement('article');
-      card.className = 'pc-saved';
+      card.className = 'pc-saved' + (entry.pinned ? ' pc-saved--pinned' : '');
       card.innerHTML = `
         <div class="pc-saved__head">
-          <div>
-            <h3 class="pc-saved__title">${escapeHtml(entry.title)}</h3>
-            <span class="pc-saved__meta">${escapeHtml(meta)}</span>
+          <div class="pc-saved__head-left">
+            <input type="checkbox" class="pc-saved__select" ${lib.selectedIds.has(entry.id) ? 'checked' : ''}
+                   aria-label="Select ${escapeHtml(entry.title)}">
+            <div>
+              <h3 class="pc-saved__title">${escapeHtml(entry.title)}</h3>
+              <span class="pc-saved__meta">${escapeHtml(meta)}</span>
+            </div>
           </div>
           <div class="pc-saved__actions">
+            <button type="button" class="pc-icon-btn${entry.pinned ? ' is-pinned' : ''}" data-action="pin"
+                    title="${entry.pinned ? 'Unpin' : 'Pin favorite'}"
+                    aria-label="${entry.pinned ? 'Unpin' : 'Pin'} ${escapeHtml(entry.title)}">${icon('pin', { size: 14 })}</button>
+            ${vars.length ? `<button type="button" class="pc-icon-btn" data-action="fill" title="Fill variables & presets"
+                    aria-label="Fill variables for ${escapeHtml(entry.title)}">${icon('sliders', { size: 14 })}</button>` : ''}
+            ${versions.length ? `<button type="button" class="pc-icon-btn" data-action="versions" title="Version history (${versions.length})"
+                    aria-label="Version history for ${escapeHtml(entry.title)}">${icon('clock', { size: 14 })}</button>` : ''}
             <button type="button" class="pc-icon-btn" data-action="copy" title="Copy"
                     aria-label="Copy ${escapeHtml(entry.title)}">${icon('copy', { size: 14 })}</button>
             <button type="button" class="pc-icon-btn" data-action="edit" title="Edit"
@@ -1212,11 +1301,25 @@ document.addEventListener('DOMContentLoaded', async () => {
           </div>
         </div>
         <div class="pc-saved__labels">
+          ${entry.pinned ? '<span class="pc-badge pc-badge--accent">Pinned</span>' : ''}
           ${entry.labels.map(l => `<span class="pc-labelchip">${escapeHtml(l)}</span>`).join('')}
         </div>
         <p class="pc-saved__text">${escapeHtml(entry.text)}</p>
       `;
 
+      card.querySelector('.pc-saved__select').addEventListener('change', e => {
+        if (e.target.checked) lib.selectedIds.add(entry.id);
+        else lib.selectedIds.delete(entry.id);
+        updateBulkBar(shown);
+      });
+      card.querySelector('[data-action="pin"]').addEventListener('click', async () => {
+        await writeUserData('updateLibraryEntry', { id: entry.id, patch: { pinned: !entry.pinned } });
+        await refreshLibrary();
+        cloudSyncApi?.scheduleAutoSync();
+        toast(entry.pinned ? 'Unpinned prompt' : 'Pinned prompt');
+      });
+      card.querySelector('[data-action="fill"]')?.addEventListener('click', () => openVarModal(entry));
+      card.querySelector('[data-action="versions"]')?.addEventListener('click', () => openVersionModal(entry));
       card.querySelector('[data-action="copy"]').addEventListener('click', async () => {
         try {
           await navigator.clipboard.writeText(entry.text);
@@ -1227,10 +1330,20 @@ document.addEventListener('DOMContentLoaded', async () => {
       });
       card.querySelector('[data-action="edit"]').addEventListener('click', () => openPromptModal(entry));
       card.querySelector('[data-action="delete"]').addEventListener('click', async () => {
-        if (!confirm(`Delete "${entry.title}" from your library?`)) return;
+        const snapshot = { ...entry };
         await writeUserData('deleteLibraryEntry', entry.id);
-        toast(`Deleted "${entry.title}"`);
+        lib.selectedIds.delete(entry.id);
         await refreshLibrary();
+        cloudSyncApi?.scheduleAutoSync();
+        toast(`Deleted "${entry.title}"`, 'neutral', {
+          actionLabel: 'Undo',
+          onAction: async () => {
+            await writeUserData('restoreDeletedLibraryEntries', [snapshot]);
+            await refreshLibrary();
+            cloudSyncApi?.scheduleAutoSync();
+            toast(`Restored "${snapshot.title}"`);
+          }
+        });
       });
 
       libEl.list.appendChild(card);
@@ -1238,17 +1351,290 @@ document.addEventListener('DOMContentLoaded', async () => {
   }
 
   async function refreshLibrary() {
-    const [entries, frameworks] = await Promise.all([getLibrary(), getFrameworks()]);
+    const [entries, frameworks, presets] = await Promise.all([getLibrary(), getFrameworks(), getPresets()]);
     lib.entries = entries;
+    lib.presets = presets || {};
     lib.frameworkNames = new Map(frameworks.map(f => [f.id, f.name]));
     frameworkNames = lib.frameworkNames;
     renderLibrary();
   }
 
+  /* Bulk actions ----------------------------------------------------------- */
+  libEl.selectAllBtn.addEventListener('click', () => {
+    const baseShown = filterLibrary(lib.entries, { query: lib.query, label: lib.label });
+    const shown = lib.pinnedOnly ? baseShown.filter(e => e.pinned) : baseShown;
+    const allSelected = shown.length > 0 && shown.every(e => lib.selectedIds.has(e.id));
+    if (allSelected) {
+      shown.forEach(e => lib.selectedIds.delete(e.id));
+    } else {
+      shown.forEach(e => lib.selectedIds.add(e.id));
+    }
+    renderLibrary();
+  });
+
+  libEl.bulkClear.addEventListener('click', () => {
+    lib.selectedIds.clear();
+    renderLibrary();
+  });
+
+  libEl.bulkAddTag.addEventListener('click', async () => {
+    const tags = normalizeLabels(libEl.bulkTagInput.value);
+    if (!tags.length) { libEl.bulkTagInput.focus(); return; }
+    const changed = await writeUserData('bulkUpdateLibraryLabels', { ids: [...lib.selectedIds], add: tags });
+    libEl.bulkTagInput.value = '';
+    await refreshLibrary();
+    cloudSyncApi?.scheduleAutoSync();
+    toast(`Updated tags on ${changed} prompt${changed === 1 ? '' : 's'}`);
+  });
+
+  libEl.bulkRmTag.addEventListener('click', async () => {
+    const tags = normalizeLabels(libEl.bulkTagInput.value);
+    if (!tags.length) { libEl.bulkTagInput.focus(); return; }
+    const changed = await writeUserData('bulkUpdateLibraryLabels', { ids: [...lib.selectedIds], remove: tags });
+    libEl.bulkTagInput.value = '';
+    await refreshLibrary();
+    cloudSyncApi?.scheduleAutoSync();
+    toast(`Removed tags from ${changed} prompt${changed === 1 ? '' : 's'}`);
+  });
+
+  libEl.bulkPin.addEventListener('click', async () => {
+    const ids = [...lib.selectedIds];
+    const selectedEntries = lib.entries.filter(e => lib.selectedIds.has(e.id));
+    const shouldPin = selectedEntries.some(e => !e.pinned);
+    const changed = await writeUserData('bulkPinLibrary', { ids, pinned: shouldPin });
+    await refreshLibrary();
+    cloudSyncApi?.scheduleAutoSync();
+    toast(`${shouldPin ? 'Pinned' : 'Unpinned'} ${changed} prompt${changed === 1 ? '' : 's'}`);
+  });
+
+  libEl.bulkDelete.addEventListener('click', async () => {
+    const ids = [...lib.selectedIds];
+    const deletedSnapshots = lib.entries.filter(e => lib.selectedIds.has(e.id)).map(e => ({ ...e }));
+    if (!deletedSnapshots.length) return;
+    for (const id of ids) {
+      await writeUserData('deleteLibraryEntry', id);
+    }
+    lib.selectedIds.clear();
+    await refreshLibrary();
+    cloudSyncApi?.scheduleAutoSync();
+    toast(`Deleted ${deletedSnapshots.length} prompt${deletedSnapshots.length === 1 ? '' : 's'}`, 'neutral', {
+      actionLabel: 'Undo',
+      onAction: async () => {
+        await writeUserData('restoreDeletedLibraryEntries', deletedSnapshots);
+        await refreshLibrary();
+        cloudSyncApi?.scheduleAutoSync();
+        toast(`Restored ${deletedSnapshots.length} prompt${deletedSnapshots.length === 1 ? '' : 's'}`);
+      }
+    });
+  });
+
+  /* Typed variables & presets modal ---------------------------------------- */
+  let activeVarEntry = null;
+  let activeVarDefs = [];
+
+  function readVarModalValues() {
+    return Object.fromEntries(activeVarDefs.map((v, i) => [v.name, $(`opt-var-in-${i}`)?.value || '']));
+  }
+
+  function updateVarModalPreview() {
+    if (!activeVarEntry) return;
+    libEl.varPreview.textContent = fillTemplate(activeVarEntry.text, readVarModalValues());
+  }
+
+  function renderVarPresets() {
+    if (!activeVarEntry) return;
+    const list = Array.isArray(lib.presets?.[activeVarEntry.id]) ? lib.presets[activeVarEntry.id] : [];
+    libEl.varPresetsRow.innerHTML = '';
+    libEl.varPresetsRow.hidden = list.length === 0;
+    for (const preset of list) {
+      const chip = document.createElement('span');
+      chip.className = 'pc-opt-preset-chip';
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'pc-btn pc-btn--ghost pc-btn--sm';
+      btn.textContent = preset.name;
+      btn.addEventListener('click', () => {
+        activeVarDefs.forEach((v, i) => {
+          const input = $(`opt-var-in-${i}`);
+          if (input && preset.values && Object.hasOwn(preset.values, v.name)) {
+            input.value = String(preset.values[v.name] ?? '');
+          }
+        });
+        updateVarModalPreview();
+      });
+      const del = document.createElement('button');
+      del.type = 'button';
+      del.className = 'pc-icon-btn';
+      del.title = `Delete preset "${preset.name}"`;
+      del.setAttribute('aria-label', `Delete preset ${preset.name}`);
+      del.innerHTML = icon('close', { size: 12 });
+      del.addEventListener('click', async () => {
+        await writeUserData('deletePreset', { promptId: activeVarEntry.id, presetId: preset.id });
+        lib.presets = await getPresets();
+        renderVarPresets();
+        cloudSyncApi?.scheduleAutoSync();
+        toast('Preset removed', 'neutral');
+      });
+      chip.append(btn, del);
+      libEl.varPresetsRow.appendChild(chip);
+    }
+  }
+
+  function openVarModal(entry) {
+    activeVarEntry = entry;
+    activeVarDefs = parseTemplateVariables(entry.text);
+    libEl.varTitle.textContent = `Fill variables · ${entry.title}`;
+    libEl.varPresetName.value = '';
+    libEl.varFields.innerHTML = activeVarDefs.map((v, i) => {
+      const id = `opt-var-in-${i}`;
+      const def = escapeHtml(v.defaultValue || '');
+      let control = `<input type="${v.type === 'number' ? 'number' : v.type === 'date' ? 'date' : 'text'}" class="pc-input" id="${id}" value="${def}" autocomplete="off">`;
+      if (v.type === 'select' && v.options.length) {
+        control = `<select class="pc-input" id="${id}">${v.options.map(o => `<option value="${escapeHtml(o)}"${o === v.defaultValue ? ' selected' : ''}>${escapeHtml(o)}</option>`).join('')}</select>`;
+      } else if (v.type === 'textarea') {
+        control = `<textarea class="pc-textarea" id="${id}" rows="3">${def}</textarea>`;
+      }
+      return `
+        <div class="pc-field">
+          <label class="pc-field__label" for="${id}">${escapeHtml(v.name)}${v.type !== 'text' ? ` <span class="pc-badge pc-badge--mono">${escapeHtml(v.type)}</span>` : ''}</label>
+          ${control}
+        </div>`;
+    }).join('');
+    libEl.varFields.querySelectorAll('input, select, textarea').forEach(node => {
+      node.addEventListener('input', updateVarModalPreview);
+      node.addEventListener('change', updateVarModalPreview);
+    });
+    renderVarPresets();
+    updateVarModalPreview();
+    libEl.varBackdrop.hidden = false;
+    libEl.varFields.querySelector('input, select, textarea')?.focus();
+  }
+
+  function closeVarModal() {
+    libEl.varBackdrop.hidden = true;
+    activeVarEntry = null;
+    activeVarDefs = [];
+  }
+
+  libEl.varClose.addEventListener('click', closeVarModal);
+  libEl.varCancel.addEventListener('click', closeVarModal);
+  libEl.varBackdrop.addEventListener('click', e => { if (e.target === libEl.varBackdrop) closeVarModal(); });
+  libEl.varSavePreset.addEventListener('click', async () => {
+    if (!activeVarEntry) return;
+    const name = libEl.varPresetName.value.trim();
+    if (!name) { libEl.varPresetName.focus(); return; }
+    try {
+      await writeUserData('savePreset', { promptId: activeVarEntry.id, name, values: readVarModalValues() });
+      lib.presets = await getPresets();
+      libEl.varPresetName.value = '';
+      renderVarPresets();
+      cloudSyncApi?.scheduleAutoSync();
+      toast(`Saved preset "${name}"`);
+    } catch (err) {
+      toast(err.message, 'danger');
+    }
+  });
+  libEl.varCopy.addEventListener('click', async () => {
+    if (!activeVarEntry) return;
+    const text = fillTemplate(activeVarEntry.text, readVarModalValues());
+    try {
+      await navigator.clipboard.writeText(text);
+      closeVarModal();
+      toast('Copied filled prompt to clipboard');
+    } catch {
+      toast('Could not copy', 'danger');
+    }
+  });
+
+  /* Version history & diff modal ------------------------------------------- */
+  let activeVerEntry = null;
+
+  function renderVersionDiff(version) {
+    if (!activeVerEntry || !version) {
+      libEl.verDiff.innerHTML = '';
+      return;
+    }
+    const hunks = diffLines(version.text || '', activeVerEntry.text || '');
+    libEl.verDiff.innerHTML = hunks.map(h => {
+      const cls = h.type === 'add' ? 'pc-opt-diff__line--add' : h.type === 'del' ? 'pc-opt-diff__line--del' : '';
+      const prefix = h.type === 'add' ? '+ ' : h.type === 'del' ? '- ' : '  ';
+      return String(h.text || '').split('\n').map(line =>
+        `<div class="pc-opt-diff__line ${cls}">${escapeHtml(prefix + line)}</div>`
+      ).join('');
+    }).join('');
+  }
+
+  function openVersionModal(entry) {
+    activeVerEntry = entry;
+    const versions = Array.isArray(entry.versions) ? entry.versions : [];
+    libEl.verTitle.textContent = `Versions · ${entry.title}`;
+    libEl.verList.innerHTML = '';
+    if (!versions.length) {
+      libEl.verList.innerHTML = '<p class="pc-field__hint">No previous versions recorded yet.</p>';
+      libEl.verDiff.innerHTML = '';
+      libEl.verBackdrop.hidden = false;
+      return;
+    }
+    versions.forEach((ver, idx) => {
+      const row = document.createElement('div');
+      row.className = 'pc-opt-ver-item' + (idx === 0 ? ' is-selected' : '');
+      const when = ver.savedAt ? new Date(ver.savedAt).toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }) : '';
+      row.innerHTML = `
+        <div class="pc-opt-ver-meta">
+          <strong>${escapeHtml(ver.title || entry.title)}</strong>
+          <span>${escapeHtml([when, ver.note || 'Snapshot'].filter(Boolean).join(' · '))}</span>
+        </div>
+        <div class="pc-btnrow">
+          <button type="button" class="pc-btn pc-btn--ghost pc-btn--sm" data-act="compare">Compare</button>
+          <button type="button" class="pc-btn pc-btn--secondary pc-btn--sm" data-act="restore">Restore</button>
+        </div>
+      `;
+      row.querySelector('[data-act="compare"]').addEventListener('click', () => {
+        libEl.verList.querySelectorAll('.pc-opt-ver-item').forEach(n => n.classList.remove('is-selected'));
+        row.classList.add('is-selected');
+        renderVersionDiff(ver);
+      });
+      row.querySelector('[data-act="restore"]').addEventListener('click', async () => {
+        try {
+          await writeUserData('restoreLibraryVersion', { promptId: entry.id, versionId: ver.id });
+          closeVersionModal();
+          await refreshLibrary();
+          cloudSyncApi?.scheduleAutoSync();
+          toast('Restored previous version');
+        } catch (err) {
+          toast(err.message, 'danger');
+        }
+      });
+      libEl.verList.appendChild(row);
+    });
+    renderVersionDiff(versions[0]);
+    libEl.verBackdrop.hidden = false;
+  }
+
+  function closeVersionModal() {
+    libEl.verBackdrop.hidden = true;
+    activeVerEntry = null;
+  }
+
+  libEl.verCloseTop.addEventListener('click', closeVersionModal);
+  libEl.verClose.addEventListener('click', closeVersionModal);
+  libEl.verBackdrop.addEventListener('click', e => { if (e.target === libEl.verBackdrop) closeVersionModal(); });
+
+  /* Export / Import (supports full v2 backup JSON & legacy { entries } JSON) */
   el.exportLibraryBtn.addEventListener('click', async () => {
-    const entries = await getLibrary();
-    downloadJson('promptoptimizer-library.json', { version: 1, entries });
-    toast(`Exported ${entries.length} saved prompt${entries.length === 1 ? '' : 's'}`);
+    const [library, frameworks, presets, currentSettings] = await Promise.all([
+      getLibrary(), getFrameworks(), getPresets(), getSettings()
+    ]);
+    downloadJson('promptoptimizer-backup.json', {
+      version: 2,
+      exportedAt: new Date().toISOString(),
+      library,
+      entries: library,
+      frameworks,
+      presets,
+      preferences: portableSettings(currentSettings)
+    });
+    toast(`Exported ${library.length} saved prompt${library.length === 1 ? '' : 's'} (full backup)`);
   });
 
   el.importLibraryBtn.addEventListener('click', () => {
@@ -1260,56 +1646,60 @@ document.addEventListener('DOMContentLoaded', async () => {
     const file = el.importLibraryFile.files?.[0];
     if (!file) return;
     try {
-      const parsed = JSON.parse(await file.text());
-      const rawList = Array.isArray(parsed) ? parsed : parsed?.entries;
-      if (!Array.isArray(rawList)) throw new Error('Expected a JSON array or { entries: [...] }.');
-
+      const validated = validateBackupPayload(await file.text());
       const existing = await getLibrary();
-      const seen = new Set(existing.map(e => `${e.title}\0${e.text}`));
-      let added = 0;
-      let skipped = 0;
-      let stoppedBy = '';
-
-      for (const item of rawList) {
-        if (!item || typeof item !== 'object') { skipped++; continue; }
-        const text = String(item.text || '').trim();
-        if (!text || text.length > LIMITS.text) {
-          skipped++;
-          continue;
+      const merged = mergeImportedLibrary(existing, validated.library, 'merge');
+      const revived = new Set();
+      if (validated.library.length) {
+        await writeUserData('replaceLibrary', merged.entries);
+        for (const item of validated.library) {
+          if (!merged.skipped.has(item.id)) revived.add(`prompt__${item.id}`);
         }
-        const title = (String(item.title || '').trim() || deriveTitle(text)).slice(0, LIMITS.title);
-        const key = `${title}\0${text}`;
-        if (seen.has(key)) {
-          skipped++;
-          continue;
+        for (const id of merged.skipped) {
+          if (validated.presets) delete validated.presets[id];
         }
-        if (existing.length + added >= LIMITS.entries) {
-          stoppedBy = `The library is full (${LIMITS.entries} prompts).`;
-          break;
-        }
-        try {
-          await writeUserData('saveToLibrary', {
-          title,
-          text,
-          original: String(item.original || '').trim(),
-          labels: item.labels,
-          framework: String(item.framework || ''),
-          engine: String(item.engine || '')
-          });
-        } catch (error) {
-          stoppedBy = error.message;
-          break;
-        }
-        seen.add(key);
-        added++;
       }
-
+      if (validated.frameworks.length) {
+        const currentFrameworks = await getFrameworks();
+        const fwMap = new Map(currentFrameworks.map(f => [f.id, f]));
+        for (const fw of validated.frameworks) {
+          fwMap.set(fw.id, fw);
+          revived.add(`framework__${fw.id}`);
+        }
+        await writeUserData('saveFrameworks', [...fwMap.values()]);
+        await refreshFrameworks();
+      }
+      if (validated.presets) {
+        const curPresets = await getPresets();
+        const mergedPresets = mergeImportedPresets(curPresets, validated.presets, 'merge');
+        await writeUserData('replaceAllPresets', mergedPresets);
+        for (const list of Object.values(validated.presets)) {
+          if (!Array.isArray(list)) continue;
+          for (const pre of list) {
+            if (pre?.id) revived.add(`preset__${pre.id}`);
+          }
+        }
+      }
+      if (revived.size) {
+        const currentTombs = await getTombstones();
+        const kept = currentTombs.filter(t => !revived.has(`${t.entityType}__${t.entityId}`));
+        if (kept.length !== currentTombs.length) {
+          await writeUserData('replaceTombstones', kept);
+        }
+      }
       await refreshLibrary();
-      if (!added && !skipped && !stoppedBy) throw new Error('No valid prompts found in file.');
-      const summary = added
-        ? `Imported ${added} prompt${added === 1 ? '' : 's'}${skipped ? ` (${skipped} skipped)` : ''}`
-        : `No new prompts imported (${skipped} duplicate or invalid)`;
-      toast(stoppedBy ? `${summary}. Stopped: ${stoppedBy}` : summary, stoppedBy ? 'danger' : added ? 'success' : 'neutral');
+      cloudSyncApi?.scheduleAutoSync();
+      if (merged.skipped.size) {
+        const count = merged.added + merged.updated;
+        toast(`Imported ${count} prompt${count === 1 ? '' : 's'}. Stopped: library full at ${merged.entries.length}. Skipped ${merged.skipped.size}.`, 'neutral');
+        return;
+      }
+      const parts = [];
+      if (merged.added) parts.push(`${merged.added} added`);
+      if (merged.updated) parts.push(`${merged.updated} updated`);
+      if (validated.frameworks.length) parts.push(`${validated.frameworks.length} frameworks`);
+      if (validated.presets) parts.push('presets merged');
+      toast(parts.length ? `Imported backup (${parts.join(', ')})` : 'Backup already up to date', parts.length ? 'success' : 'neutral');
     } catch (err) {
       toast(`Import failed: ${err.message}`, 'danger');
     }
@@ -1323,7 +1713,13 @@ document.addEventListener('DOMContentLoaded', async () => {
   libEl.labels.addEventListener('click', e => {
     const chip = e.target.closest('.pc-labelchip');
     if (!chip) return;
-    lib.label = chip.dataset.label;
+    if (chip.dataset.label === '__pinned__') {
+      lib.pinnedOnly = !lib.pinnedOnly;
+      if (lib.pinnedOnly) lib.label = '';
+    } else {
+      lib.pinnedOnly = false;
+      lib.label = chip.dataset.label;
+    }
     renderLibrary();
   });
 
@@ -1387,7 +1783,11 @@ document.addEventListener('DOMContentLoaded', async () => {
     if (e.target === libEl.backdrop) closePromptModal();
   });
   document.addEventListener('keydown', e => {
-    if (e.key === 'Escape' && !libEl.backdrop.hidden) closePromptModal();
+    if (e.key === 'Escape') {
+      if (!libEl.backdrop.hidden) closePromptModal();
+      else if (!libEl.varBackdrop.hidden) closeVarModal();
+      else if (!libEl.verBackdrop.hidden) closeVersionModal();
+    }
   });
 
   libEl.saveBtn.addEventListener('click', async () => {
@@ -1405,6 +1805,7 @@ document.addEventListener('DOMContentLoaded', async () => {
       closePromptModal();
       toast(id ? 'Prompt updated' : 'Prompt saved');
       await refreshLibrary();
+      cloudSyncApi?.scheduleAutoSync();
     } catch (err) {
       toast(err.message, 'danger');
       if (/empty|too long/i.test(err.message)) libEl.text.focus();
@@ -1521,6 +1922,7 @@ document.addEventListener('DOMContentLoaded', async () => {
         await writeUserData('removeHistoryEntry', entry.id);
         toast('History entry deleted');
         await refreshHistory();
+        cloudSyncApi?.scheduleAutoSync();
       });
 
       el.historyList.appendChild(card);
@@ -1542,6 +1944,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     if (!confirm('Clear all recorded optimization history from this device?')) return;
     await writeUserData('clearHistory');
     await refreshHistory();
+    cloudSyncApi?.scheduleAutoSync();
     toast('History cleared');
   });
 
@@ -1563,7 +1966,7 @@ document.addEventListener('DOMContentLoaded', async () => {
       syncDirtyState();
     }
     if (changes[STATS]) showUsage(changes[STATS].newValue);
-    if (changes[LIBRARY_KEY]) refreshLibrary();
+    if (changes[LIBRARY_KEY] || changes[PRESETS_KEY]) refreshLibrary();
     if (changes[HISTORY_KEY]) refreshHistory();
     if (changes[FRAMEWORKS_KEY]) {
       refreshFrameworks().then(() => {
@@ -1679,7 +2082,8 @@ document.addEventListener('DOMContentLoaded', async () => {
   });
   document.addEventListener('keydown', e => {
     if (e.key === '/' && !e.ctrlKey && !e.metaKey && !e.altKey && el.modalBackdrop.hidden &&
-        libEl.backdrop.hidden && !e.target.closest('input,textarea,select,[contenteditable]')) {
+        libEl.backdrop.hidden && libEl.varBackdrop.hidden && libEl.verBackdrop.hidden &&
+        !e.target.closest('input,textarea,select,[contenteditable]')) {
       e.preventDefault();
       search.focus();
     }
@@ -1777,6 +2181,7 @@ document.addEventListener('DOMContentLoaded', async () => {
       refreshFallbackSlots();
       syncDirtyState();
       if (Object.keys(patch).some(k=>k.startsWith('freellmapi'))) resetGateway();
+      cloudSyncApi?.scheduleAutoSync('settings');
       toast(isDirty ? 'Newer changes still need saving' : 'Settings saved');
     } catch (err) {
       toast(`Save failed: ${err.message}`, 'danger');
@@ -1788,7 +2193,9 @@ document.addEventListener('DOMContentLoaded', async () => {
   });
 
   document.addEventListener('keydown', e => {
-    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's' && el.modalBackdrop.hidden && libEl.backdrop.hidden) {
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's' &&
+        el.modalBackdrop.hidden && libEl.backdrop.hidden && libEl.varBackdrop.hidden && libEl.verBackdrop.hidden &&
+        !chainsApi?.isModalOpen()) {
       e.preventDefault();
       if (!el.saveBtn.disabled) el.saveBtn.click();
     }
@@ -1952,14 +2359,27 @@ document.addEventListener('DOMContentLoaded', async () => {
     });
   });
 
-  initCloudSyncUI({
+  chainsApi = initChainsUI({
+    getFrameworks,
+    getLibrary,
+    writeUserData,
+    onLibraryChanged: refreshLibrary,
+    onChanged: () => cloudSyncApi?.scheduleAutoSync('chains'),
+    toast
+  });
+  await chainsApi.refresh();
+
+  cloudSyncApi = initCloudSyncUI({
     getSettings,
     getLibrary,
     getFrameworks,
     getHistory,
+    getTombstones,
+    getPresets,
+    getChains,
     writeUserData,
     onSynced: async () => {
-      await Promise.all([refreshFrameworks(), refreshLibrary(), refreshHistory()]);
+      await Promise.all([refreshFrameworks(), refreshLibrary(), refreshHistory(), chainsApi.refresh()]);
     },
     toast
   });
