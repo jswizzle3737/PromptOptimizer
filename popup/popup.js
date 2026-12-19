@@ -1,4 +1,5 @@
 import { QUICK_ACTIONS,PROMPT_LANGUAGES } from '../shared/preferences.js';
+import { mountRepoContext } from './repo-context.js';
 import { mountEstimate } from '../shared/estimate.js';
 import { projectHints } from '../shared/memory-search.js';
 import { STATS, discoverModels, safeModel } from '../shared/local-tools.js';
@@ -111,7 +112,14 @@ document.addEventListener('DOMContentLoaded', async () => {
 
   const resultTabs = createResultTabs({ container: document.getElementById('result-tabs-slot'), output: el.resultText.closest('.pc-output__box'),
     onRestore(text){pushUndoSnapshot();el.resultText.textContent=text;el.resultText.dispatchEvent(new Event('input'));updateResultTabs()} });
+  const repo = mountRepoContext({
+    draft: el.rawPrompt, result: () => state.latest, optimize,
+    onCopy: () => { recordAcceptance(); toast('Copied with files', 'success'); }
+  });
   function updateResultTabs(editing=false) {
+    repo.refresh();
+    document.getElementById('repo-button').disabled = state.busy;
+    document.getElementById('repo-result').disabled = state.busy;
     resultTabs.refresh(state.latest,state.original,state.busy,state.lastData,editing);
     insert.hidden=!destination || !state.latest;
     insert.disabled=el.saveBtn.disabled=el.copyBtn.disabled=state.busy || !state.latest.trim();
@@ -604,6 +612,7 @@ document.addEventListener('DOMContentLoaded', async () => {
 
   async function clearWorkspace() {
     if (state.busy) return;
+    repo.reset();
     draftRevision++;
     clearTimeout(sessionSaveTimer);
     sessionSaveTimer = null;
@@ -663,6 +672,7 @@ document.addEventListener('DOMContentLoaded', async () => {
         <div class="pc-history__preview">${escapeHtml(item.original || '')}</div>
       `;
       const restore = () => {
+        repo.reset();
         pushUndoSnapshot();
         stopWaitTimer();
         el.rawPrompt.value = item.original || '';
@@ -1362,6 +1372,7 @@ document.addEventListener('DOMContentLoaded', async () => {
       el.libraryToggle.classList.remove('is-active');
     },
     onUse: (text, entry) => {
+      repo.reset();
       setLibraryOpen(false);
       pushUndoSnapshot();
       stopWaitTimer();

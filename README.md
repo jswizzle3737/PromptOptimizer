@@ -33,6 +33,15 @@ The toolbar icon and the star beside a draft open the Chrome side panel. **Alt+O
 
 <img src="assets/popup-live.png" width="440" alt="Side panel with GC Review selected and a sample NDA request">
 
+### Code context
+
+1. Open **Code context** beside **Your draft**. Choose a local folder or load a public GitHub repository by URL or `owner/repo`. GitHub access requests permission for `api.github.com` and reads one commit from the default branch or the branch or commit you enter. For private repositories, choose a local folder.
+2. Select up to 12 files. **Match** highlights paths related to the draft. **Import** suggests relative JavaScript and TypeScript dependencies. Only selected files are read. The picker skips hidden files, common credential and build files, and files over 96 KiB. It does not interpret `.gitignore`.
+3. Write your task or add a starter for review, debugging, tests or explanation. **Optimize for code** uses the Technical action on the draft. The file contents stay separate from optimizer requests, history and sync.
+4. Choose **Review with files** under the result, or **Preview** inside Code context to use the current result or draft. **Request a diff** asks for proposed edits. Check the full text for secrets and adjust the estimated token limit or remove files if needed. **Copy with files** copies the preview. The usual Copy, Save and Insert actions use the rewrite alone.
+
+**Remove all**, clearing the draft, or closing the panel drops the selection. The extension never writes to a repository.
+
 ### Project memory
 
 Open **Memory** or press **Alt+Shift+M**. Choose a project to find related notes, decisions and earlier work. New entries start private. Check individual excerpts before a rewrite or a suggested reply in ChatGPT, Claude or Gemini. Temporary mode skips workspace history and draft recovery. Enable **Suggest projects on this device** to match a draft or capture against project names and eligible notes locally. A match offers a project to open. Only references you select are attached. Check possible conflicts, dates and expiration reminders before using a note.

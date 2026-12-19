@@ -61,7 +61,8 @@ export async function githubSnapshot(repository, ref, signal) {
     const body = new Blob(chunks);
     return raw ? body.arrayBuffer() : JSON.parse(await body.text());
   }
-  const [head] = await get('/commits?per_page=1&sha=' + encodeURIComponent(ref.trim() || 'HEAD'), 256 * 1024);
+  const query = ref.trim() ? '&sha=' + encodeURIComponent(ref.trim()) : '';
+  const [head] = await get('/commits?per_page=1' + query, 256 * 1024);
   if (!sha.test(head?.sha) || !sha.test(head?.commit?.tree?.sha)) throw Error('No commit found.');
   const tree = await get('/git/trees/' + head.commit.tree.sha + '?recursive=1', 8 * 1024 * 1024);
   if (tree.truncated) throw Error('GitHub returned an incomplete tree. Choose a local subfolder.');
@@ -92,8 +93,10 @@ export async function readSource(snapshot, path) {
 function scrub(text) {
   // Cover quoted config keys, multiline values and embedded URL credentials too.
   return redactCredentials(text
-    .replace(/(\b[\w-]{0,80}(?:password|passwd|secret|token|api[_-]?key|access[_-]?key|auth[_-]?key|private[_-]?key|pwd)["']?\s*[:=]\s*)(["'`])(?:\\[\s\S]|(?!\2)[^\\])*\2/gi, '$1$2[REDACTED]$2')
-    .replace(/(\b[\w-]{0,80}(?:password|passwd|secret|token|api[_-]?key|access[_-]?key|auth[_-]?key|private[_-]?key|pwd)["']?\s*[:=]\s*)[^\s"'`,;]+/gi, '$1[REDACTED]')
+    .replace(/-----BEGIN (?:[A-Z]+ )*PRIVATE KEY(?: BLOCK)?-----[\s\S]*?(?:-----END (?:[A-Z]+ )*PRIVATE KEY(?: BLOCK)?-----|$)/g, '[REDACTED]')
+    .replace(/\b(?:gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{22,}|[rs]k_(?:live|test)_[A-Za-z0-9]{16,})\b/g, '[REDACTED]')
+    .replace(/(\b[\w-]{0,80}(?:password|passwd|secret|token|api[_-]?key|access[_-]?key|auth[_-]?key|private[_-]?key|pwd)["']?\s*[:=](?![=>])\s*)(["'`])(?:\\[\s\S]|(?!\2)[^\\])*\2/gi, '$1$2[REDACTED]$2')
+    .replace(/(\b[\w-]{0,80}(?:password|passwd|secret|token|api[_-]?key|access[_-]?key|auth[_-]?key|private[_-]?key|pwd)["']?\s*[:=](?![=>])\s*)[^\s"'`,;]+/gi, '$1[REDACTED]')
     .replace(/(\b[a-z][\w+.-]*:\/\/)[^\s/]+@/gi, '$1[REDACTED]@')
     .replace(/\bBearer\s+[\w.~+\/-]+=*/gi, 'Bearer [REDACTED]'));
 }

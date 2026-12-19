@@ -34,7 +34,7 @@ test('redact common configuration values and credentials before retaining conten
   const input = [
     'const value = "' + secret + '"', '{"api_key": "abc def", "password": "ab\\"cd"}',
     'let clientSecret = `line1\nline2`', 'AWS_SECRET_ACCESS_KEY=plaintext', 'Bearer opaque.value',
-    'https://login:pass@example.org/path', '-----BEGIN PRIVATE KEY-----\nmultiline\n-----END PRIVATE KEY-----'
+    'https://login:pass@example.org/path', 'private_key=-----BEGIN PRIVATE KEY-----\nmultiline\n-----END PRIVATE KEY-----'
   ].join('\n');
   const result = await read(input);
   assert.ok(result.redacted);

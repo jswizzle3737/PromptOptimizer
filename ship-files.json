@@ -31,6 +31,7 @@
     "popup/popup.css",
     "popup/popup.html",
     "popup/popup.js",
+    "popup/repo-context.js",
     "shared/assist.js",
     "shared/base.css",
     "shared/clarify.js",
