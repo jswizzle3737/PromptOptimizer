@@ -68,6 +68,9 @@ export function formatFirebaseUserError(error, config = {}) {
   if (/Quota exceeded/i.test(message)) {
     return 'Firestore daily quota exceeded. Quotas reset at midnight Pacific time.';
   }
+  if (message === 'auth/email-not-verified') {
+    return 'Verify your email address before syncing, then sign in again.';
+  }
   if (/auth\/popup-closed-by-user/i.test(message)) {
     return 'Sign-in popup was closed before completing authentication.';
   }

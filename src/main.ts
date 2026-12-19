@@ -125,7 +125,7 @@ function toast(
   opts: { actionLabel?: string; onAction?: () => void; durationMs?: number } = {}
 ) {
   const el = $('toast');
-  const iconName = { success: 'check', danger: 'alert', neutral: 'info' }[tone];
+  const iconName = ({ success: 'check', danger: 'alert', neutral: 'info' } as const)[tone];
   el.innerHTML = `${icon(iconName, { size: 13 })}<span>${escapeHtml(message)}</span>`;
   if (opts.actionLabel && opts.onAction) {
     const btn = document.createElement('button');
@@ -135,7 +135,8 @@ function toast(
     btn.addEventListener('click', () => {
       clearTimeout(toastTimer);
       el.classList.remove('is-visible');
-      opts.onAction?.();
+      try { opts.onAction?.(); }
+      catch (error) { toast((error as Error).message, 'danger'); }
     });
     el.appendChild(btn);
   }
@@ -536,7 +537,9 @@ function renderLibrary() {
     });
     card.querySelector('[data-act="versions"]')!.addEventListener('click', () => openVersionModal(item));
     card.querySelector('[data-act="duplicate"]')!.addEventListener('click', () => {
-      const copy = duplicateLocalPrompt(item.id);
+      let copy;
+      try { copy = duplicateLocalPrompt(item.id); }
+      catch (error) { toast((error as Error).message, 'danger'); return; }
       renderLibrary();
       toast(`Duplicated as "${copy.title}"`);
       scheduleAutoSync('duplicate');
@@ -1391,7 +1394,8 @@ function boot() {
     closeImportModal();
     applyThemeId(loadSettings().theme);
     renderAllViews();
-    toast(`Imported: ${summary.addedPrompts} added, ${summary.updatedPrompts} updated`);
+    const skipped = summary.skippedPrompts ? `, ${summary.skippedPrompts} skipped at capacity` : '';
+    toast(`Imported ${summary.addedPrompts} new prompts, ${summary.updatedPrompts} updated${skipped}`);
     scheduleAutoSync('backup import');
   };
   $('import-merge-btn').addEventListener('click', () => finishImport('merge'));
@@ -1642,13 +1646,15 @@ function boot() {
 
   $('opt-save-btn').addEventListener('click', () => {
     if (!lastOptimized) return;
-    createLocalPrompt({
-      text: lastOptimized.optimized,
-      original: lastOptimized.original,
-      framework: lastOptimized.framework,
-      engine: 'offline',
-      labels: [lastOptimized.framework]
-    });
+    try {
+      createLocalPrompt({
+        text: lastOptimized.optimized,
+        original: lastOptimized.original,
+        framework: lastOptimized.framework,
+        engine: 'offline',
+        labels: [lastOptimized.framework]
+      });
+    } catch (error) { toast((error as Error).message, 'danger'); return; }
     renderLibrary();
     toast('Saved to prompt library');
     scheduleAutoSync('saved prompt');

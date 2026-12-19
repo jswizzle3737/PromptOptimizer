@@ -552,6 +552,8 @@ export function analyzePromptSignals(trimmed) {
  * @param {string} [frameworkId]
  * @param {Array|null} [customFrameworks]
  * @param {object} [options]
+ * @param {string} [options.modeId]
+ * @param {boolean} [options.deepen]
  * @param {string} [options.targetNote] - Target-model formatting note (from
  *   target-profiles.js) appended as a final section when present.
  */

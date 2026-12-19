@@ -15,6 +15,7 @@ export const DEFAULT_CLARIFY_QUESTIONS = [
 export function getOfflineClarifyQuestions(text) {
   const draft = String(text ?? '');
   if (/\b(?:trip|vacation|itinerary|holiday)\b/i.test(draft)) {
+    /** @type {Array<[RegExp, string]>} */
     const details = [
       [/\b(?:destination|(?:trip|travel|vacation|holiday|itinerary)\s+(?:to|in|for)\s+(?!me\b|us\b)[a-z])/i,
         'Where are you going?'],

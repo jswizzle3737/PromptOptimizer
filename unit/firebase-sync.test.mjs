@@ -235,3 +235,42 @@ test('createFirebaseSync performs full bidirectional sync against mock Firestore
   assert.ok(store.has('users/user_sync/preferences/portable'));
   assert.equal(Object.hasOwn(store.get('users/user_sync/preferences/portable'), 'openaiApiKey'), false);
 });
+
+test('sync rejects stale, unverified or missing accounts before reading a profile', async () => {
+  const auth = { currentUser: { uid: 'active', emailVerified: false } };
+  const sync = createFirebaseSync({ db: {}, auth });
+  await assert.rejects(sync.ensureUserProfile(), /email-not-verified/);
+  assert.match(formatFirebaseUserError(new Error('auth/email-not-verified')), /Verify your email/);
+  auth.currentUser.emailVerified = true;
+  await assert.rejects(sync.ensureUserProfile({ uid: 'stale', emailVerified: true }), /Account changed/);
+  auth.currentUser = null;
+  await assert.rejects(sync.ensureUserProfile({ uid: 'active', emailVerified: true }), /Sign in/);
+});
+
+test('cloud reads cannot overwrite local data after an account change or capacity overflow', async () => {
+  const user = { uid: 'active', emailVerified: true };
+  const auth = { currentUser: user };
+  let writes = 0;
+  const sync = createFirebaseSync({
+    db: {}, auth, doc: (_, ...parts) => parts.join('/'),
+    getDoc: async path => ({ exists: () => path === 'users/active', data: () => ({email: '', displayName: '', photoURL: ''}) }),
+    collection: (_, uidPath, uid, name) => name,
+    query: col => col, limit() {}, where() {},
+    getDocs: async col => ({ docs: col === 'prompts'
+      ? [{ id: 'remote', data: () => ({ pinned: true, text: 'new' }) }] : [] })
+  });
+  const library = Array.from({ length: 500 }, (_, n) => ({ id: 'local' + n, text: 'saved' }));
+  const args = { direction: 'pull', localState: { library }, writeLocal: {
+    saveTombstones() { writes++; }, saveLibrary() { writes++; }
+  } };
+  await assert.rejects(sync.syncAll(args), /500-prompt limit/);
+  assert.equal(writes, 0);
+  args.localState.tombstones = [{ entityType: 'prompt', entityId: 'local0', deletedAt: 10 }];
+  const report = await sync.syncAll(args);
+  assert.equal(report.counts.prompts, 500);
+  assert.equal(report.merged.library[0].id, 'remote');
+  writes = 0;
+  args.writeLocal.saveTombstones = () => { auth.currentUser = null; };
+  await assert.rejects(sync.syncAll(args), /Sign in/);
+  assert.equal(writes, 0);
+});

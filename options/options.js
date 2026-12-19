@@ -189,7 +189,8 @@ document.addEventListener('DOMContentLoaded', async () => {
       btn.addEventListener('click', async () => {
         clearTimeout(toastTimer);
         el.toast.classList.remove('is-visible');
-        await opts.onAction();
+        try { await opts.onAction(); }
+        catch (error) { toast(error.message, 'danger'); }
       });
       el.toast.appendChild(btn);
     }
