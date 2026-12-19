@@ -6,10 +6,14 @@ Rewrite a draft in your browser, compare alternatives and insert the one you wan
 
 ## Install in Chrome 140 or later
 
-1. [Download the PromptOptimizer 3.0.3 ZIP](https://raw.githubusercontent.com/jswizzle3737/PromptOptimizer/c69b0f77e920bc3b8c93b57233ab56054bca6a25/promptoptimizer-3.0.3.zip) and extract it into a permanent folder. This is a GitHub download, not a Chrome Web Store installation.
+1. [Download the PromptOptimizer 3.1.0 ZIP](https://raw.githubusercontent.com/jswizzle3737/PromptOptimizer/9f5f730825e7a9f198edb03b92353dbc313887b0/promptoptimizer-3.1.0.zip) and extract it into a permanent folder. GitHub hosts this unpacked extension.
 2. Open `chrome://extensions` and enable **Developer mode**.
 3. Choose **Load unpacked** and select the extracted folder containing `manifest.json`. Pin PromptOptimizer to the toolbar.
 4. To update an unpacked installation, replace the files in the same folder and click **Reload**. Refresh open chat tabs. Removing the extension erases local settings.
+
+[View the 3.1.0 build checks](https://github.com/jswizzle3737/PromptOptimizer/actions/runs/50450689955) · [Release notes](CHANGELOG.md#310)
+
+ZIP SHA-256 checksum `2c008efefba941e2db2cf3fdca5eb761d6cb431a03e4356f693e705e6d21771a`
 
 ### Connect FreeLLMAPI
 
