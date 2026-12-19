@@ -1648,7 +1648,12 @@ document.addEventListener('DOMContentLoaded', async () => {
       const revived = new Set();
       if (validated.library.length) {
         await writeUserData('replaceLibrary', merged.entries);
-        for (const item of validated.library) revived.add(`prompt__${item.id}`);
+        for (const item of validated.library) {
+          if (!merged.skipped.has(item.id)) revived.add(`prompt__${item.id}`);
+        }
+        for (const id of merged.skipped) {
+          if (validated.presets) delete validated.presets[id];
+        }
       }
       if (validated.frameworks.length) {
         const currentFrameworks = await getFrameworks();
@@ -1680,6 +1685,11 @@ document.addEventListener('DOMContentLoaded', async () => {
       }
       await refreshLibrary();
       cloudSyncApi?.scheduleAutoSync();
+      if (merged.skipped.size) {
+        const count = merged.added + merged.updated;
+        toast(`Imported ${count} prompt${count === 1 ? '' : 's'}. Stopped: library full at ${merged.entries.length}. Skipped ${merged.skipped.size}.`, 'neutral');
+        return;
+      }
       const parts = [];
       if (merged.added) parts.push(`${merged.added} added`);
       if (merged.updated) parts.push(`${merged.updated} updated`);

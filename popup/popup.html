@@ -85,6 +85,7 @@
       <div class="pc-field__row">
         <label class="pc-label" for="raw-prompt">Your draft</label>
         <div class="pc-field__meta">
+          <button type="button" id="repo-button" class="pc-linkbtn" aria-haspopup="dialog">Code context</button>
           <span class="pc-badge pc-badge--accent pc-badge--mono" id="target-badge" hidden></span>
           <button type="button" class="pc-icon-btn pc-clear-btn" id="clear-draft-btn"
                   title="Clear draft and result" aria-label="Clear draft and result" hidden>
@@ -179,6 +180,7 @@
         <pre class="pc-output__text" id="result-text" aria-label="Editable result" role="textbox" aria-multiline="true" hidden></pre>
       </div>
 
+      <button type="button" id="repo-result" class="pc-btn pc-btn--secondary pc-btn--sm" hidden>Review with files</button>
       <div class="pc-variants" id="variant-chips" hidden></div>
       <div id="result-actions-slot"></div>
       <div class="pc-chips" id="tech-chips" hidden></div>
@@ -246,6 +248,73 @@
   </section>
 
   <div class="pc-toast" id="toast" role="status" aria-live="polite"></div>
+
+  <dialog id="repo-dialog" aria-labelledby="repo-title">
+    <div class="pc-field__row">
+      <h3 id="repo-title">Code context</h3>
+      <button type="button" id="repo-close" class="pc-linkbtn">Close</button>
+    </div>
+    <div id="repo-picker" class="repo-stack">
+      <p>Optimize the task first, then copy it with selected files. File contents stay in this panel until you copy.</p>
+      <div id="repo-sources" class="repo-stack">
+        <input type="file" id="repo-folder" webkitdirectory multiple hidden>
+        <button type="button" id="repo-open" class="pc-btn pc-btn--secondary pc-btn--md">Choose a local folder</button>
+        <form id="repo-github" class="repo-stack">
+          <label class="pc-label" for="repo-name">Public GitHub repository</label>
+          <input id="repo-name" class="pc-input" required placeholder="owner/repository" autocomplete="off" spellcheck="false" maxlength="170">
+          <div class="repo-row">
+            <input id="repo-ref" class="pc-input" aria-label="Branch or commit" placeholder="Default branch" autocomplete="off" spellcheck="false" maxlength="255">
+            <button type="submit" id="repo-load" class="pc-btn pc-btn--secondary pc-btn--sm">Load files</button>
+          </div>
+        </form>
+      </div>
+      <div id="repo-workspace" class="repo-stack" hidden>
+        <div class="repo-row">
+          <strong id="repo-source"></strong>
+          <button type="button" id="repo-clear" class="pc-linkbtn">Remove all</button>
+        </div>
+        <div id="repo-selected" class="repo-stack"></div>
+        <input type="search" id="repo-search" aria-label="Filter paths" class="pc-input" placeholder="Filter files by path" autocomplete="off" spellcheck="false">
+        <span id="repo-count"></span>
+        <div id="repo-list"></div>
+        <div class="repo-row">
+          <label for="repo-budget">Token limit</label>
+          <select id="repo-budget" class="pc-input">
+            <option value="4000">4,000</option>
+            <option value="8000" selected>8,000</option>
+            <option value="16000">16,000</option>
+            <option value="32000">32,000</option>
+            <option value="64000">64,000</option>
+          </select>
+          <label><input type="checkbox" id="repo-patch"> Request a diff</label>
+        </div>
+        <div class="repo-row">
+          <select id="repo-task" aria-label="Coding task" class="pc-input">
+            <option value="review">Review code</option>
+            <option value="debug">Debug</option>
+            <option value="tests">Write tests</option>
+            <option value="explain">Explain code</option>
+          </select>
+          <button type="button" id="repo-add" class="pc-linkbtn">Add to draft</button>
+        </div>
+        <span id="repo-summary" role="status"></span>
+        <div class="repo-row">
+          <button type="button" id="repo-optimize" class="pc-btn pc-btn--secondary pc-btn--sm">Optimize for code</button>
+          <button type="button" id="repo-review" class="pc-btn pc-btn--primary pc-btn--sm">Preview</button>
+        </div>
+      </div>
+    </div>
+    <div id="repo-preview" class="repo-stack" hidden>
+      <p id="repo-description"></p>
+      <p>Check for sensitive information. Automatic redaction can miss secrets.</p>
+      <pre tabindex="0" id="repo-text" aria-label="Prompt with files"></pre>
+      <div class="repo-row">
+        <button type="button" id="repo-back" class="pc-linkbtn">Edit selection</button>
+        <button type="button" id="repo-copy" class="pc-btn pc-btn--primary pc-btn--sm">Copy with files</button>
+      </div>
+    </div>
+    <p id="repo-status" role="status"></p>
+  </dialog>
 
   <script type="module" src="popup.js"></script>
 </body>

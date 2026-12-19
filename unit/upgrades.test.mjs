@@ -490,3 +490,18 @@ test('backup normalization, preset merging, framework timestamp merge, and syncA
 });
 
 
+
+test('a full backup merge preserves saved prompts and accepts updates after overflow', () => {
+  const before = Array.from({length: 499}, (_, i) => ({id: String(i), updatedAt: 1}));
+  const merged = mergeImportedLibrary(before, [
+    {id: 'last', updatedAt: 2},
+    {id: 'overflow', updatedAt: 3, pinned: true},
+    {id: '0', updatedAt: 4, text: 'edited'}
+  ]);
+  assert.equal(merged.entries.length, 500);
+  assert.equal(merged.added, 1);
+  assert.equal(merged.updated, 1);
+  assert.deepEqual([...merged.skipped], ['overflow']);
+  assert.equal(merged.entries.find(p => p.id === '0').text, 'edited');
+  assert.deepEqual(new Set(merged.entries.map(p => p.id)), new Set([...before.map(p => p.id), 'last']));
+});
