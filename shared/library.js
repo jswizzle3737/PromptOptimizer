@@ -283,10 +283,47 @@ export function validateBackupPayload(raw) {
     if (Object.keys(cleanPresets).length) presets = cleanPresets;
   }
 
-  if (!library.length && !frameworks.length && !preferences && !presets) {
-    throw new Error('No valid prompts, frameworks, or preferences found in backup.');
+  const chains = Array.isArray(data.chains)
+    ? data.chains
+        .filter(ch => ch && typeof ch === 'object' && typeof ch.title === 'string' && ch.title.trim() && Array.isArray(ch.steps) && ch.steps.length)
+        .slice(0, 100)
+        .map((ch, cIdx) => {
+          const createdAt = Number(ch.createdAt) || Date.now();
+          const updatedAt = Number(ch.updatedAt) || createdAt;
+          const id = typeof ch.id === 'string' && ch.id.trim()
+            ? ch.id.trim().slice(0, 128)
+            : `chain_${createdAt.toString(36)}_${cIdx}`;
+          const steps = ch.steps
+            .filter(st => st && typeof st === 'object' && typeof st.promptText === 'string' && st.promptText.trim())
+            .slice(0, 10)
+            .map((st, sIdx) => ({
+              id: typeof st.id === 'string' && st.id.trim() ? st.id.trim().slice(0, 64) : `step_${sIdx + 1}`,
+              title: (String(st.title ?? '').trim() || `Step ${sIdx + 1}`).slice(0, 80),
+              promptText: st.promptText.trim().slice(0, 12000),
+              framework: (String(st.framework ?? 'smart-expand').trim() || 'smart-expand').slice(0, 64),
+              outputVar: (String(st.outputVar ?? `step${sIdx + 1}_output`).trim()
+                .toLowerCase()
+                .replace(/[^a-z0-9_]+/g, '_')
+                .replace(/^_+|_+$/g, '') || `step${sIdx + 1}_output`).slice(0, 40)
+            }));
+          return {
+            id,
+            title: ch.title.trim().slice(0, 120),
+            description: String(ch.description ?? '').trim().slice(0, 400),
+            labels: normalizeLabels(ch.labels),
+            pinned: ch.pinned === true,
+            steps,
+            createdAt,
+            updatedAt
+          };
+        })
+        .filter(ch => ch.steps.length > 0)
+    : [];
+
+  if (!library.length && !frameworks.length && !preferences && !presets && !chains.length) {
+    throw new Error('No valid prompts, chains, frameworks, or preferences found in backup.');
   }
-  return { library, frameworks, preferences, presets };
+  return { library, frameworks, preferences, presets, chains };
 }
 
 /** Merge or replace variable presets per prompt without clobbering existing presets on the same promptId. */

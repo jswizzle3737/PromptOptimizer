@@ -8,8 +8,8 @@
   <meta property="og:title" content="PromptOptimizer">
   <meta property="og:description" content="Turn rough prompts into structured, high-performance ones with Firebase Cloud Sync for saved prompts, custom frameworks, portable preferences, and sanitized history.">
   <link rel="icon" type="image/png" href="/assets/icon-48-DVYLt6Ni.png">
-  <script type="module" crossorigin src="/assets/index-DKrE22dB.js"></script>
-  <link rel="stylesheet" crossorigin href="/assets/index-B1qLdmaS.css">
+  <script type="module" crossorigin src="/assets/index-B5VMTyY6.js"></script>
+  <link rel="stylesheet" crossorigin href="/assets/index-a1FDExLg.css">
 </head>
 <body>
   <header class="pc-appbar">
@@ -46,6 +46,11 @@
           <span data-icon="bookmark"></span>
           <span>Prompt library</span>
           <span class="pc-nav__count" id="nav-count-library">0</span>
+        </button>
+        <button type="button" role="tab" id="tab-chains" class="pc-nav__item" aria-selected="false" aria-controls="panel-chains">
+          <span data-icon="branch"></span>
+          <span>Prompt chains</span>
+          <span class="pc-nav__count" id="nav-count-chains">0</span>
         </button>
         <button type="button" role="tab" id="tab-frameworks" class="pc-nav__item" aria-selected="false" aria-controls="panel-frameworks">
           <span data-icon="layers"></span>
@@ -103,7 +108,19 @@
         <header class="pc-section__head pc-section__head--row">
           <div>
             <h1 class="pc-page-title">Quick optimizer</h1>
-            <p>Turn a rough prompt into a sharp, structured instruction with live intent detection, domain checks, and editable output.</p>
+            <p>Turn a rough prompt into a sharp, structured instruction with live intent detection, optional Gemini AI or FreeLLMAPI rewriting, and code context.</p>
+          </div>
+          <div class="pc-opt-head-controls">
+            <div class="pc-seg" role="group" aria-label="Optimization engine">
+              <button type="button" id="opt-engine-offline" class="pc-seg__btn is-active" aria-pressed="true" title="Deterministic instant rewrite in your browser">Offline (instant)</button>
+              <button type="button" id="opt-engine-gemini" class="pc-seg__btn" aria-pressed="false" title="Live AI rewrite powered by server-side Gemini">Gemini AI</button>
+              <button type="button" id="opt-engine-custom" class="pc-seg__btn" aria-pressed="false" title="Live AI rewrite powered by your connected FreeLLMAPI or custom OpenAI-compatible endpoint">FreeLLMAPI</button>
+            </div>
+            <button type="button" id="opt-repo-btn" class="pc-btn pc-btn--secondary pc-btn--sm" title="Attach files from a local folder or public GitHub repo (stays in memory only)">
+              <span data-icon="terminal" data-icon-size="13"></span>
+              <span>Code context</span>
+              <span id="opt-repo-badge" class="pc-nav__count" hidden>0</span>
+            </button>
           </div>
         </header>
 
@@ -141,7 +158,16 @@
                 <input type="checkbox" id="opt-deepen-toggle" checked>
                 <span>Add domain-specific checks</span>
               </label>
+              <span id="opt-engine-hint" class="pc-field__hint" hidden></span>
               <button type="button" id="opt-apply-mode-btn" class="pc-link-btn" hidden></button>
+            </div>
+            <div id="opt-repo-bar" class="pc-repo-bar" hidden>
+              <span id="opt-repo-summary" class="pc-repo-bar__text"></span>
+              <div class="pc-btnrow">
+                <button type="button" id="opt-repo-copy-bundle" class="pc-btn pc-btn--ghost pc-btn--sm">Copy + code</button>
+                <button type="button" id="opt-repo-manage" class="pc-btn pc-btn--ghost pc-btn--sm">Edit</button>
+                <button type="button" id="opt-repo-clear" class="pc-btn pc-btn--ghost pc-btn--sm">Clear</button>
+              </div>
             </div>
 
             <div class="pc-btnrow">
@@ -197,6 +223,10 @@
               <button type="button" id="opt-save-btn" class="pc-btn pc-btn--primary pc-btn--sm" disabled>
                 <span data-icon="bookmark" data-icon-size="13"></span>
                 <span>Save to library</span>
+              </button>
+              <button type="button" id="opt-to-chain-btn" class="pc-btn pc-btn--secondary pc-btn--sm" disabled>
+                <span data-icon="branch" data-icon-size="13"></span>
+                <span>Use in chain</span>
               </button>
               <button type="button" id="opt-copy-btn" class="pc-btn pc-btn--secondary pc-btn--sm" disabled>
                 <span data-icon="copy" data-icon-size="13"></span>
@@ -256,7 +286,31 @@
         </div>
       </section>
 
-      <!-- Tab 3: Frameworks -->
+      <!-- Tab 3: Prompt Chains -->
+      <section class="pc-section" id="panel-chains" role="tabpanel" aria-labelledby="tab-chains" hidden>
+        <header class="pc-section__head pc-section__head--row">
+          <div>
+            <h2>Prompt chains</h2>
+            <p id="chains-summary">Build reusable multi-step prompt workflows where each step feeds <code>{{prev_output}}</code> or its named output variable into the next step.</p>
+          </div>
+          <button type="button" id="new-chain-btn" class="pc-btn pc-btn--primary pc-btn--sm">
+            <span data-icon="plus" data-icon-size="14"></span>
+            <span>New chain</span>
+          </button>
+        </header>
+
+        <div class="pc-card pc-lib-card">
+          <div class="pc-lib-toolbar">
+            <div class="pc-searchbox pc-searchbox--tight pc-lib-search-wrap">
+              <span class="pc-searchbox__icon" data-icon="search" data-icon-size="14"></span>
+              <input type="search" id="chains-search" class="pc-input" placeholder="Search chains by title, description, or step text" aria-label="Search prompt chains" autocomplete="off">
+            </div>
+          </div>
+          <div class="pc-library" id="chains-list"></div>
+        </div>
+      </section>
+
+      <!-- Tab 4: Frameworks -->
       <section class="pc-section" id="panel-frameworks" role="tabpanel" aria-labelledby="tab-frameworks" hidden>
         <header class="pc-section__head pc-section__head--row">
           <div>
@@ -365,6 +419,74 @@
             <button type="button" id="pref-save-btn" class="pc-btn pc-btn--primary pc-btn--md">
               <span data-icon="save" data-icon-size="14"></span>
               <span>Save preferences</span>
+            </button>
+          </div>
+        </div>
+
+        <div class="pc-card pc-pref-card pc-llm-card" id="custom-llm-card">
+          <div class="pc-llm-card__head">
+            <div>
+              <h3 class="pc-llm-card__title">Connect your own LLM (FreeLLMAPI / OpenAI-compatible)</h3>
+              <p class="pc-field__hint">Use your local FreeLLMAPI gateway, Ollama, LM Studio, or a server-configured OpenAI-compatible provider with the exact same prompt-engineering instructions as Gemini AI. Stored locally on this browser only—never synced to Firestore.</p>
+            </div>
+          </div>
+
+          <div class="pc-llm-presets" role="group" aria-label="Quick local gateway presets">
+            <span class="pc-field__hint">Quick preset:</span>
+            <button type="button" class="pc-label-chip" data-llm-preset="freellmapi">FreeLLMAPI (127.0.0.1:31415)</button>
+            <button type="button" class="pc-label-chip" data-llm-preset="ollama">Ollama (localhost:11434)</button>
+            <button type="button" class="pc-label-chip" data-llm-preset="lmstudio">LM Studio (localhost:1234)</button>
+          </div>
+
+          <label class="pc-field" for="llm-mode">
+            <span class="pc-field__label">Connection mode</span>
+            <select id="llm-mode" class="pc-input">
+              <option value="local">Local / keyless gateway (FreeLLMAPI, Ollama, LM Studio — direct from browser)</option>
+              <option value="server">Server-configured endpoint (hosted providers with CUSTOM_LLM_API_KEY in Settings &gt; Secrets)</option>
+            </select>
+          </label>
+
+          <div id="llm-local-fields" class="pc-grid-3">
+            <label class="pc-field" for="llm-name">
+              <span class="pc-field__label">Provider label</span>
+              <input type="text" id="llm-name" class="pc-input" maxlength="48" placeholder="FreeLLMAPI">
+            </label>
+            <label class="pc-field" for="llm-base-url">
+              <span class="pc-field__label">OpenAI-compatible Base URL</span>
+              <input type="url" id="llm-base-url" class="pc-input" placeholder="http://127.0.0.1:31415/v1" autocomplete="off">
+            </label>
+            <label class="pc-field" for="llm-model">
+              <span class="pc-field__label">Model ID</span>
+              <input type="text" id="llm-model" class="pc-input" maxlength="120" placeholder="auto" autocomplete="off">
+            </label>
+          </div>
+
+          <div id="llm-models-row" class="pc-llm-models-row" hidden>
+            <label class="pc-field pc-llm-models-wrap" for="llm-models-select">
+              <span class="pc-field__label">Discovered models</span>
+              <select id="llm-models-select" class="pc-input"></select>
+            </label>
+          </div>
+
+          <div id="llm-server-info" class="pc-inline-info" hidden>
+            <p id="llm-server-status-text" class="pc-field__hint"></p>
+            <p class="pc-field__hint">To keep private API keys out of the browser, configure <code>CUSTOM_LLM_BASE_URL</code>, <code>CUSTOM_LLM_MODEL</code>, <code>CUSTOM_LLM_NAME</code>, and optional <code>CUSTOM_LLM_API_KEY</code> in your server environment (Settings &gt; Secrets).</p>
+          </div>
+
+          <p id="llm-status-msg" class="pc-field__hint" role="status" hidden></p>
+
+          <div class="pc-btnrow">
+            <button type="button" id="llm-save-btn" class="pc-btn pc-btn--primary pc-btn--md">
+              <span data-icon="save" data-icon-size="14"></span>
+              <span>Save connection</span>
+            </button>
+            <button type="button" id="llm-fetch-models-btn" class="pc-btn pc-btn--secondary pc-btn--md">
+              <span data-icon="refresh" data-icon-size="14"></span>
+              <span>Fetch models</span>
+            </button>
+            <button type="button" id="llm-test-btn" class="pc-btn pc-btn--secondary pc-btn--md">
+              <span data-icon="zap" data-icon-size="14"></span>
+              <span>Test connection</span>
             </button>
           </div>
         </div>
@@ -529,12 +651,206 @@
     </div>
   </div>
 
+  <!-- Repo / GitHub Code Context Picker Modal -->
+  <div class="pc-backdrop" id="repo-modal-backdrop" hidden>
+    <div class="pc-modal pc-modal--wide" role="dialog" aria-modal="true" aria-labelledby="repo-modal-title">
+      <div class="pc-modal__header">
+        <div>
+          <h3 class="pc-modal__title" id="repo-modal-title">Attach code context</h3>
+          <p class="pc-field__hint">Read a local folder or public GitHub repo in memory. Secrets are automatically redacted; file contents are never synced or saved to history.</p>
+        </div>
+        <button type="button" class="pc-icon-btn" id="repo-modal-close" aria-label="Close code context picker">
+          <span data-icon="close"></span>
+        </button>
+      </div>
+      <div class="pc-modal__body">
+        <div class="pc-repo-source-row">
+          <div class="pc-seg" role="group" aria-label="Context source">
+            <button type="button" id="repo-tab-local" class="pc-seg__btn is-active" aria-pressed="true">Local folder</button>
+            <button type="button" id="repo-tab-github" class="pc-seg__btn" aria-pressed="false">Public GitHub</button>
+          </div>
+          <label class="pc-repo-budget-wrap" for="repo-budget-select">
+            <span class="pc-field__hint">Budget</span>
+            <select id="repo-budget-select" class="pc-input pc-repo-budget-select">
+              <option value="2000">2k tok</option>
+              <option value="4000" selected>4k tok</option>
+              <option value="8000">8k tok</option>
+              <option value="16000">16k tok</option>
+            </select>
+          </label>
+        </div>
+
+        <div id="repo-local-pane" class="pc-repo-connect">
+          <input type="file" id="repo-folder-input" webkitdirectory directory multiple hidden>
+          <button type="button" id="repo-pick-folder-btn" class="pc-btn pc-btn--secondary pc-btn--sm">
+            <span data-icon="upload" data-icon-size="13"></span>
+            <span>Choose local folder…</span>
+          </button>
+          <span id="repo-source-label" class="pc-field__hint">No folder loaded yet</span>
+        </div>
+
+        <form id="repo-github-form" class="pc-repo-connect" hidden>
+          <input type="text" id="repo-gh-name" class="pc-input pc-repo-gh-input" placeholder="owner/repo (e.g. facebook/react)" autocomplete="off">
+          <input type="text" id="repo-gh-ref" class="pc-input pc-repo-gh-ref" placeholder="branch (optional)" autocomplete="off">
+          <button type="submit" id="repo-gh-load-btn" class="pc-btn pc-btn--secondary pc-btn--sm">Load repo</button>
+        </form>
+
+        <p id="repo-status-msg" class="pc-field__hint" role="status"></p>
+        <p id="repo-error-msg" class="pc-form-error" role="alert" hidden></p>
+
+        <div id="repo-browser" class="pc-repo-browser" hidden>
+          <div class="pc-repo-presets">
+            <span class="pc-field__hint">Quick task:</span>
+            <button type="button" class="pc-label-chip" data-repo-preset="review">Review</button>
+            <button type="button" class="pc-label-chip" data-repo-preset="debug">Debug</button>
+            <button type="button" class="pc-label-chip" data-repo-preset="tests">Write tests</button>
+            <button type="button" class="pc-label-chip" data-repo-preset="explain">Explain</button>
+            <button type="button" id="repo-related-btn" class="pc-link-btn" hidden>Select related imports</button>
+          </div>
+          <div class="pc-searchbox pc-searchbox--tight">
+            <span class="pc-searchbox__icon" data-icon="search" data-icon-size="14"></span>
+            <input type="search" id="repo-file-search" class="pc-input" placeholder="Filter repository files…" autocomplete="off">
+          </div>
+          <div id="repo-file-list" class="pc-repo-file-list" role="group" aria-label="Repository files"></div>
+          <div id="repo-selection-stats" class="pc-field__hint"></div>
+          <div id="repo-preview-wrap" class="pc-field" hidden>
+            <span class="pc-field__label">Composed prompt + code bundle preview</span>
+            <pre id="repo-preview" class="pc-opt-output pc-var-preview"></pre>
+          </div>
+        </div>
+
+        <div class="pc-modal__footer">
+          <button type="button" id="repo-modal-cancel" class="pc-btn pc-btn--secondary pc-btn--md">Close</button>
+          <button type="button" id="repo-preview-btn" class="pc-btn pc-btn--secondary pc-btn--md" disabled>Preview bundle</button>
+          <button type="button" id="repo-copy-btn" class="pc-btn pc-btn--secondary pc-btn--md" disabled>Copy bundle</button>
+          <button type="button" id="repo-attach-btn" class="pc-btn pc-btn--primary pc-btn--md" disabled>Attach to optimizer</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Prompt Chain Editor Modal -->
+  <div class="pc-backdrop" id="chain-modal-backdrop" hidden>
+    <div class="pc-modal pc-modal--wide" role="dialog" aria-modal="true" aria-labelledby="chain-modal-title">
+      <div class="pc-modal__header">
+        <h3 class="pc-modal__title" id="chain-modal-title">New prompt chain</h3>
+        <button type="button" class="pc-icon-btn" id="chain-modal-close" aria-label="Close prompt chain editor">
+          <span data-icon="close"></span>
+        </button>
+      </div>
+      <form id="chain-form" class="pc-modal__body" novalidate>
+        <input type="hidden" id="chain-edit-id">
+        <div class="pc-grid-2">
+          <div class="pc-field">
+            <label class="pc-field__label" for="chain-title-input">Chain title</label>
+            <input type="text" id="chain-title-input" class="pc-input" maxlength="120" placeholder="e.g. Spec -> Plan -> Tests" required>
+          </div>
+          <div class="pc-field">
+            <label class="pc-field__label" for="chain-labels-input">Labels</label>
+            <input type="text" id="chain-labels-input" class="pc-input" placeholder="e.g. engineering, workflow">
+          </div>
+        </div>
+        <div class="pc-field">
+          <label class="pc-field__label" for="chain-desc-input">Description</label>
+          <input type="text" id="chain-desc-input" class="pc-input" maxlength="300" placeholder="One-line summary of what this multi-step chain produces">
+        </div>
+        <div class="pc-opt-label-row">
+          <span class="pc-field__label">Steps (outputs feed forward via <code>{{prev_output}}</code> or each step's output variable)</span>
+          <button type="button" id="chain-add-step-btn" class="pc-btn pc-btn--secondary pc-btn--sm">
+            <span data-icon="plus" data-icon-size="13"></span>
+            <span>Add step</span>
+          </button>
+        </div>
+        <div id="chain-steps-editor" class="pc-chain-steps-editor"></div>
+        <p id="chain-form-error" class="pc-form-error" role="alert" hidden></p>
+        <div class="pc-modal__footer">
+          <button type="button" id="chain-modal-cancel" class="pc-btn pc-btn--secondary pc-btn--md">Cancel</button>
+          <button type="submit" id="chain-modal-save" class="pc-btn pc-btn--primary pc-btn--md">Save chain</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Interactive Prompt Chain Runner Modal -->
+  <div class="pc-backdrop" id="chain-run-modal-backdrop" hidden>
+    <div class="pc-modal pc-modal--wide" role="dialog" aria-modal="true" aria-labelledby="chain-run-title">
+      <div class="pc-modal__header">
+        <div>
+          <h3 class="pc-modal__title" id="chain-run-title">Run prompt chain</h3>
+          <p id="chain-run-desc" class="pc-field__hint"></p>
+        </div>
+        <button type="button" class="pc-icon-btn" id="chain-run-close" aria-label="Close chain runner">
+          <span data-icon="close"></span>
+        </button>
+      </div>
+      <div class="pc-modal__body">
+        <div class="pc-repo-source-row">
+          <span class="pc-field__label">Step engine</span>
+          <div class="pc-seg" role="group" aria-label="Chain runner engine">
+            <button type="button" id="chain-engine-offline" class="pc-seg__btn is-active" aria-pressed="true">Offline (instant)</button>
+            <button type="button" id="chain-engine-gemini" class="pc-seg__btn" aria-pressed="false">Gemini AI</button>
+            <button type="button" id="chain-engine-custom" class="pc-seg__btn" aria-pressed="false">FreeLLMAPI</button>
+          </div>
+        </div>
+
+        <div class="pc-chain-bridge-bar" id="chain-repo-row">
+          <div class="pc-chain-bridge-left">
+            <button type="button" id="chain-repo-btn" class="pc-btn pc-btn--secondary pc-btn--sm">
+              <span data-icon="terminal" data-icon-size="13"></span>
+              <span>Code context</span>
+              <span id="chain-repo-badge" class="pc-nav__count" hidden>0</span>
+            </button>
+            <label class="pc-check-inline" id="chain-repo-include-wrap" for="chain-repo-include" hidden>
+              <input type="checkbox" id="chain-repo-include" checked>
+              <span>Include attached files in chain steps</span>
+            </label>
+          </div>
+          <span id="chain-repo-summary" class="pc-field__hint"></span>
+        </div>
+
+        <div class="pc-preset-row" id="chain-runs-bar">
+          <select id="chain-run-history-select" class="pc-input pc-preset-select" aria-label="Load saved chain run">
+            <option value="">Saved runs…</option>
+          </select>
+          <button type="button" id="chain-run-save-btn" class="pc-btn pc-btn--secondary pc-btn--sm">Save run</button>
+          <button type="button" id="chain-run-delete-saved-btn" class="pc-icon-btn" aria-label="Delete selected saved run" title="Delete saved run" hidden>
+            <span data-icon="trash" data-icon-size="14"></span>
+          </button>
+          <button type="button" id="chain-run-reset-btn" class="pc-btn pc-btn--ghost pc-btn--sm">Reset run</button>
+        </div>
+
+        <div id="chain-run-vars" class="pc-var-fields"></div>
+        <div id="chain-run-steps" class="pc-chain-runner-steps"></div>
+        <p id="chain-run-error" class="pc-form-error" role="alert" hidden></p>
+        <div class="pc-modal__footer pc-chain-run-footer">
+          <div class="pc-btnrow">
+            <button type="button" id="chain-run-copy-all-btn" class="pc-btn pc-btn--secondary pc-btn--sm" disabled>
+              <span data-icon="copy" data-icon-size="13"></span>
+              <span>Copy all</span>
+            </button>
+            <button type="button" id="chain-run-export-md-btn" class="pc-btn pc-btn--secondary pc-btn--sm" disabled>
+              <span data-icon="download" data-icon-size="13"></span>
+              <span>Export Markdown</span>
+            </button>
+          </div>
+          <div class="pc-btnrow">
+            <button type="button" id="chain-run-cancel" class="pc-btn pc-btn--secondary pc-btn--md">Close</button>
+            <button type="button" id="chain-run-all-btn" class="pc-btn pc-btn--primary pc-btn--md">
+              <span data-icon="zap" data-icon-size="14"></span>
+              <span>Run all steps</span>
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
   <!-- Command Palette Modal (⌘K / Ctrl+K) -->
   <div class="pc-backdrop" id="cmd-modal-backdrop" hidden>
     <div class="pc-modal pc-cmd-modal" role="dialog" aria-modal="true" aria-label="Command palette">
       <div class="pc-cmd-head">
         <span data-icon="search" data-icon-size="15"></span>
-        <input type="search" id="cmd-input" class="pc-cmd-input" placeholder="Search prompts, frameworks, target models, or actions…" aria-label="Filter commands and prompts" autocomplete="off">
+        <input type="search" id="cmd-input" class="pc-cmd-input" placeholder="Search prompts, chains, frameworks, target models, or actions…" aria-label="Filter commands and prompts" autocomplete="off">
         <button type="button" class="pc-icon-btn" id="cmd-modal-close" aria-label="Close command palette">
           <span data-icon="close" data-icon-size="14"></span>
         </button>

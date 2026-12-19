@@ -638,3 +638,29 @@ body[data-view="simple"] #raw-prompt { height: 106px; }
   border-radius: var(--radius-sm);
   user-select: text;
 }
+
+#chains-dialog {
+  width: min(95vw, 500px);
+  max-width: 95vw;
+  max-height: 92vh;
+  padding: var(--space-4);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-lg);
+  color: var(--text-primary);
+  background: var(--bg-surface);
+  font-size: var(--text-sm);
+  overflow-wrap: anywhere;
+}
+#chains-dialog::backdrop { background: color-mix(in srgb, var(--text-primary) 30%, transparent); }
+#chains-dialog h3 { font-size: var(--text-md); }
+#chains-dialog > .repo-stack { margin-top: var(--space-3); }
+#chains-dialog .pc-input { width: 100%; min-width: 0; }
+.pc-popup-chain-step {
+  display: grid;
+  gap: 6px;
+  padding: var(--space-2);
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-sunken);
+}
+

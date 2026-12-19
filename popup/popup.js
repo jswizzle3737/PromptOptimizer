@@ -12,6 +12,7 @@ import { createThemeMenu, applyTheme, watchTheme, getTheme } from '../shared/the
 import { isEmoji, icon, hydrateIcons } from '../shared/icons.js';
 import { engineOptions, ENGINE_LABELS, DEFAULT_ENGINE } from '../shared/engines.js';
 import { getLibrary, getPresets, collectLabels, deriveTitle } from '../shared/library.js';
+import { getChains, extractChainInputVariables, runOfflineChainStep, sanitizeOutputVar } from '../shared/chains.js';
 import { createSaveSheet } from '../shared/save-sheet.js';
 import { startRun, writeUserData } from '../shared/run-client.js';
 import { withAnswers } from '../shared/clarify.js';
@@ -1402,6 +1403,143 @@ document.addEventListener('DOMContentLoaded', async () => {
   document.getElementById('open-history').onclick=()=>setHistoryOpen(true);
   document.getElementById('open-favorites').onclick=()=>setLibraryOpen(true,true);
   document.getElementById('open-library').onclick=()=>setLibraryOpen(true);
+
+  /* ------------------------------------------------------ Prompt Chains */
+  const chainsDialog = document.getElementById('chains-dialog');
+  const chainsSelect = document.getElementById('chains-dialog-select');
+  const chainsEmpty = document.getElementById('chains-dialog-empty');
+  const chainsBody = document.getElementById('chains-dialog-body');
+  const chainsVars = document.getElementById('chains-dialog-vars');
+  const chainsStepsEl = document.getElementById('chains-dialog-steps');
+  const chainsRunAllBtn = document.getElementById('chains-dialog-run-all');
+  const chainsUseLastBtn = document.getElementById('chains-dialog-use-last');
+  let popupChains = [];
+  let activePopupChain = null;
+  let popupChainOutputs = [];
+
+  function loadChainOutputIntoResult(text, title) {
+    if (!text?.trim()) return;
+    state.original = text;
+    state.resultEngine = 'offline';
+    state.resultFramework = activePopupChain?.steps?.[0]?.framework || state.framework;
+    state.lastData = null;
+    state.variants = [];
+    el.techChips.hidden = true;
+    showResult(text);
+    editableCtrl.setEditable(Boolean(state.latest && !state.busy));
+    updateClearDraftVisibility();
+    resultActions.update(actionState());
+    updateResultTabs();
+    setStatus(`Loaded chain step "${title}"`, 'neutral');
+    toast('Chain output ready to insert or copy', 'success');
+    scheduleSessionSave();
+    chainsDialog?.close();
+  }
+
+  function renderPopupChainSteps() {
+    if (!activePopupChain || !chainsStepsEl) return;
+    chainsStepsEl.innerHTML = '';
+    activePopupChain.steps.forEach((step, idx) => {
+      const out = popupChainOutputs[idx] || '';
+      const box = document.createElement('div');
+      box.className = 'pc-popup-chain-step';
+      box.innerHTML = `
+        <div class="repo-row">
+          <strong>${idx + 1}. ${escapeHtml(step.title.replace(/^\s*\d+[.):-]\s+/, ''))}</strong>
+          <div class="pc-btnrow">
+            <button type="button" class="pc-btn pc-btn--secondary pc-btn--sm" data-prun="${idx}">Run</button>
+            <button type="button" class="pc-btn pc-btn--ghost pc-btn--sm" data-puse="${idx}" ${out ? '' : 'disabled'}>Use</button>
+          </div>
+        </div>
+        <textarea class="pc-textarea" data-pout="${idx}" rows="3" placeholder="Click Run or Run all steps…">${escapeHtml(out)}</textarea>
+      `;
+      const ta = box.querySelector(`[data-pout="${idx}"]`);
+      ta.addEventListener('input', () => {
+        popupChainOutputs[idx] = ta.value;
+        box.querySelector(`[data-puse="${idx}"]`).disabled = !ta.value.trim();
+        chainsUseLastBtn.disabled = !popupChainOutputs.some(v => v && v.trim());
+      });
+      box.querySelector(`[data-prun="${idx}"]`).addEventListener('click', () => void runPopupChainStep(idx));
+      box.querySelector(`[data-puse="${idx}"]`).addEventListener('click', () => loadChainOutputIntoResult(popupChainOutputs[idx], step.title));
+      chainsStepsEl.appendChild(box);
+    });
+    chainsUseLastBtn.disabled = !popupChainOutputs.some(v => v && v.trim());
+  }
+
+  async function runPopupChainStep(idx) {
+    if (!activePopupChain) return;
+    const step = activePopupChain.steps[idx];
+    if (!step) return;
+    const initialValues = {};
+    chainsVars.querySelectorAll('[data-pvar]').forEach(inp => { initialValues[inp.dataset.pvar] = inp.value; });
+    const stepOutputs = {};
+    let prevOutput = '';
+    for (let i = 0; i < idx; i++) {
+      const val = popupChainOutputs[i] || '';
+      stepOutputs[sanitizeOutputVar(activePopupChain.steps[i].outputVar, i)] = val;
+      prevOutput = val;
+    }
+    const frameworks = await getFrameworks();
+    const res = runOfflineChainStep(step, { initialValues, stepOutputs, prevOutput, frameworks });
+    popupChainOutputs[idx] = res.optimizedPrompt;
+    renderPopupChainSteps();
+  }
+
+  function selectPopupChain(chainId) {
+    activePopupChain = popupChains.find(c => c.id === chainId) || popupChains[0] || null;
+    if (!activePopupChain) {
+      chainsBody.hidden = true;
+      return;
+    }
+    popupChainOutputs = activePopupChain.steps.map(() => '');
+    chainsVars.innerHTML = '';
+    for (const v of extractChainInputVariables(activePopupChain)) {
+      const label = document.createElement('label');
+      label.className = 'pc-field';
+      label.innerHTML = `<span class="pc-label">${escapeHtml(v.name)}</span>`;
+      const inp = document.createElement('input');
+      inp.className = 'pc-input';
+      inp.dataset.pvar = v.name;
+      inp.value = v.defaultValue || '';
+      inp.placeholder = `Value for {{${v.name}}}`;
+      label.appendChild(inp);
+      chainsVars.appendChild(label);
+    }
+    chainsBody.hidden = false;
+    renderPopupChainSteps();
+  }
+
+  document.getElementById('open-chains')?.addEventListener('click', async () => {
+    if (!chainsDialog) return;
+    popupChains = await getChains();
+    if (!popupChains.length) {
+      chainsSelect.hidden = true;
+      chainsEmpty.hidden = false;
+      chainsBody.hidden = true;
+    } else {
+      chainsSelect.hidden = false;
+      chainsEmpty.hidden = true;
+      chainsSelect.innerHTML = popupChains.map(c => `<option value="${escapeHtml(c.id)}">${escapeHtml(c.title)} (${c.steps.length})</option>`).join('');
+      selectPopupChain(popupChains[0].id);
+    }
+    chainsDialog.showModal();
+  });
+  document.getElementById('chains-dialog-close')?.addEventListener('click', () => chainsDialog?.close());
+  chainsSelect?.addEventListener('change', () => selectPopupChain(chainsSelect.value));
+  chainsRunAllBtn?.addEventListener('click', async () => {
+    if (!activePopupChain) return;
+    for (let i = 0; i < activePopupChain.steps.length; i++) {
+      await runPopupChainStep(i);
+    }
+    toast(`Completed ${activePopupChain.steps.length} chain steps`, 'success');
+  });
+  chainsUseLastBtn?.addEventListener('click', () => {
+    const lastIdx = popupChainOutputs.map(v => Boolean(v && v.trim())).lastIndexOf(true);
+    if (lastIdx >= 0 && activePopupChain) {
+      loadChainOutputIntoResult(popupChainOutputs[lastIdx], activePopupChain.steps[lastIdx].title);
+    }
+  });
+
   function setLibraryOpen(open, favorites=false) {
     favoritesOnly=favorites;
     if (!open) { libraryPicker.close(); return; }

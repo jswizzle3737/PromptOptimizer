@@ -20,6 +20,7 @@ import {
 } from '../shared/library.js';
 import { privateHistoryText } from '../shared/secrets.js';
 import { buildTombstoneId, TOMBSTONE_TYPES } from '../shared/firebase-schema.js';
+import { CHAIN_LIMITS, STARTER_CHAINS, sortChains, validateChain } from '../shared/chains.js';
 
 const KEYS = {
   settings: 'po_companion_settings',
@@ -28,6 +29,9 @@ const KEYS = {
   history: 'po_companion_history',
   tombstones: 'po_companion_tombstones',
   presets: 'po_companion_var_presets',
+  chains: 'po_companion_chains',
+  customLlm: 'po_companion_custom_llm',
+  chainRuns: 'po_companion_chain_runs',
   seeded: 'po_companion_seeded_v1'
 };
 
@@ -75,9 +79,11 @@ export interface HistoryItem {
   degraded: boolean;
 }
 
+export type TombstoneEntityType = 'prompt' | 'framework' | 'history' | 'preset' | 'chain';
+
 export interface SyncTombstoneItem {
   id: string;
-  entityType: 'prompt' | 'framework' | 'history' | 'preset';
+  entityType: TombstoneEntityType;
   entityId: string;
   deletedAt: number;
 }
@@ -87,6 +93,25 @@ export interface VariablePreset {
   name: string;
   values: Record<string, string>;
   updatedAt?: number;
+}
+
+export interface PromptChainStep {
+  id: string;
+  title: string;
+  promptText: string;
+  framework: string;
+  outputVar: string;
+}
+
+export interface PromptChainItem {
+  id: string;
+  title: string;
+  description: string;
+  labels: string[];
+  steps: PromptChainStep[];
+  pinned?: boolean;
+  createdAt: number;
+  updatedAt: number;
 }
 
 const STARTER_PROMPTS: SavedPromptItem[] = [
@@ -132,6 +157,9 @@ function writeJson(key: string, value: unknown) {
 }
 
 export function ensureSeeded() {
+  if (!localStorage.getItem(KEYS.chains)) {
+    writeJson(KEYS.chains, STARTER_CHAINS);
+  }
   if (localStorage.getItem(KEYS.seeded)) return;
   if (!localStorage.getItem(KEYS.library)) {
     writeJson(KEYS.library, STARTER_PROMPTS);
@@ -424,7 +452,7 @@ export function saveLocalTombstones(items: SyncTombstoneItem[]): SyncTombstoneIt
 }
 
 export function recordLocalTombstonesBatch(
-  entityType: 'prompt' | 'framework' | 'history' | 'preset',
+  entityType: TombstoneEntityType,
   entityIds: string[]
 ): SyncTombstoneItem[] {
   const uniqueIds = [...new Set(entityIds.filter(Boolean))];
@@ -441,7 +469,7 @@ export function recordLocalTombstonesBatch(
   return saveLocalTombstones([...added, ...rest]);
 }
 
-export function recordLocalTombstone(entityType: 'prompt' | 'framework' | 'history' | 'preset', entityId: string): SyncTombstoneItem {
+export function recordLocalTombstone(entityType: TombstoneEntityType, entityId: string): SyncTombstoneItem {
   const tomb: SyncTombstoneItem = {
     id: buildTombstoneId(entityType, entityId),
     entityType,
@@ -453,13 +481,13 @@ export function recordLocalTombstone(entityType: 'prompt' | 'framework' | 'histo
   return tomb;
 }
 
-export function removeLocalTombstone(entityType: 'prompt' | 'framework' | 'history' | 'preset', entityId: string): void {
+export function removeLocalTombstone(entityType: TombstoneEntityType, entityId: string): void {
   const list = loadTombstones();
   const kept = list.filter(t => !(t.entityType === entityType && t.entityId === entityId));
   if (kept.length !== list.length) saveLocalTombstones(kept);
 }
 
-function clearImportedTombstones(pairs: Array<{ entityType: 'prompt' | 'framework' | 'history' | 'preset'; entityId: string }>): void {
+function clearImportedTombstones(pairs: Array<{ entityType: TombstoneEntityType; entityId: string }>): void {
   if (!pairs.length) return;
   const keys = new Set(pairs.map(p => `${p.entityType}__${p.entityId}`));
   const list = loadTombstones();
@@ -518,7 +546,8 @@ export function applyBackupImport(validated: ReturnType<typeof validateBackupPay
   let addedPrompts = 0;
   let updatedPrompts = 0;
   let skipped = new Set<string>();
-  const revived: Array<{ entityType: 'prompt' | 'framework' | 'history' | 'preset'; entityId: string }> = [];
+  let chainsImported = 0;
+  const revived: Array<{ entityType: 'prompt' | 'framework' | 'history' | 'preset' | 'chain'; entityId: string }> = [];
 
   if (validated.library.length || mode === 'replace') {
     const res = mergeImportedLibrary(loadLibrary(), validated.library, mode);
@@ -528,6 +557,24 @@ export function applyBackupImport(validated: ReturnType<typeof validateBackupPay
     skipped = res.skipped ?? skipped;
     for (const item of validated.library) {
       if (!skipped.has(item.id)) revived.push({ entityType: 'prompt', entityId: item.id });
+    }
+  }
+  if (validated.chains && validated.chains.length) {
+    if (mode === 'replace') {
+      const next = (validated.chains as PromptChainItem[]).slice(0, CHAIN_LIMITS.MAX_CHAINS);
+      saveLocalChains(next);
+      chainsImported = next.length;
+      for (const ch of next) revived.push({ entityType: 'chain', entityId: ch.id });
+    } else {
+      const existing = loadChains();
+      const map = new Map(existing.map(c => [c.id, c]));
+      for (const ch of validated.chains as PromptChainItem[]) {
+        if (!map.has(ch.id) && map.size >= CHAIN_LIMITS.MAX_CHAINS) continue;
+        map.set(ch.id, ch);
+        revived.push({ entityType: 'chain', entityId: ch.id });
+        chainsImported++;
+      }
+      saveLocalChains([...map.values()]);
     }
   }
   if (validated.frameworks.length) {
@@ -558,5 +605,278 @@ export function applyBackupImport(validated: ReturnType<typeof validateBackupPay
     }
   }
   clearImportedTombstones(revived);
-  return { addedPrompts, updatedPrompts, skippedPrompts: skipped.size, frameworksCount: validated.frameworks.length };
+  return { addedPrompts, updatedPrompts, skippedPrompts: skipped.size, frameworksCount: validated.frameworks.length, chainsCount: chainsImported };
 }
+
+/* --------------------------------------------------------- Prompt Chains */
+export function loadChains(): PromptChainItem[] {
+  const list = readJson<PromptChainItem[]>(KEYS.chains, []);
+  return Array.isArray(list) ? sortChains(list) as PromptChainItem[] : [];
+}
+
+export function saveLocalChains(chains: PromptChainItem[]): PromptChainItem[] {
+  if (chains.length > CHAIN_LIMITS.MAX_CHAINS) {
+    throw new Error(`Up to ${CHAIN_LIMITS.MAX_CHAINS} prompt chains are supported. Delete one to make room.`);
+  }
+  const sorted = sortChains(chains) as PromptChainItem[];
+  writeJson(KEYS.chains, sorted);
+  return sorted;
+}
+
+export function createLocalChain(input: {
+  title: string;
+  description?: string;
+  labels?: string | string[];
+  steps: Array<Partial<PromptChainStep>>;
+  pinned?: boolean;
+}): PromptChainItem {
+  const now = Date.now();
+  const chain = validateChain({
+    ...input,
+    id: `chain_${now.toString(36)}_${Math.random().toString(36).slice(2, 7)}`,
+    createdAt: now,
+    updatedAt: now
+  }) as PromptChainItem;
+  saveLocalChains([chain, ...loadChains()]);
+  return chain;
+}
+
+export function updateLocalChain(
+  id: string,
+  patch: {
+    title?: string;
+    description?: string;
+    labels?: string | string[];
+    steps?: Array<Partial<PromptChainStep>>;
+    pinned?: boolean;
+  }
+): PromptChainItem {
+  const list = loadChains();
+  const idx = list.findIndex(c => c.id === id);
+  if (idx < 0) throw new Error('Prompt chain not found.');
+  const current = list[idx];
+  const updated = validateChain({
+    ...current,
+    ...patch,
+    id: current.id,
+    createdAt: current.createdAt,
+    updatedAt: Math.max(Date.now(), (Number(current.updatedAt) || 0) + 1)
+  }) as PromptChainItem;
+  list[idx] = updated;
+  saveLocalChains(list);
+  return updated;
+}
+
+export function duplicateLocalChain(id: string): PromptChainItem {
+  const current = loadChains().find(c => c.id === id);
+  if (!current) throw new Error('Prompt chain not found.');
+  return createLocalChain({
+    title: `${current.title} (copy)`.slice(0, CHAIN_LIMITS.TITLE_MAX),
+    description: current.description,
+    labels: current.labels,
+    steps: current.steps.map(s => ({ ...s })),
+    pinned: false
+  });
+}
+
+export function togglePinLocalChain(id: string): PromptChainItem {
+  const current = loadChains().find(c => c.id === id);
+  if (!current) throw new Error('Prompt chain not found.');
+  return updateLocalChain(id, { pinned: !current.pinned });
+}
+
+export function deleteLocalChain(id: string): boolean {
+  const list = loadChains();
+  const next = list.filter(c => c.id !== id);
+  if (next.length === list.length) return false;
+  saveLocalChains(next);
+  recordLocalTombstone('chain', id);
+  return true;
+}
+
+export function restoreDeletedChains(chains: PromptChainItem[]): PromptChainItem[] {
+  if (!chains.length) return loadChains();
+  const byId = new Map(loadChains().map(c => [c.id, c]));
+  const now = Date.now();
+  for (const chain of chains) {
+    byId.set(chain.id, { ...chain, updatedAt: Math.max(now, (Number(chain.updatedAt) || 0) + 1) });
+  }
+  const saved = saveLocalChains([...byId.values()]);
+  for (const chain of chains) removeLocalTombstone('chain', chain.id);
+  return saved;
+}
+
+/* ------------------------------------------- Custom LLM (local-only, unsynced) */
+export interface CustomLlmConfig {
+  mode: 'local' | 'server';
+  name: string;
+  baseUrl: string;
+  model: string;
+}
+
+export const DEFAULT_CUSTOM_LLM_CONFIG: CustomLlmConfig = {
+  mode: 'local',
+  name: 'FreeLLMAPI',
+  baseUrl: 'http://127.0.0.1:31415/v1',
+  model: 'auto'
+};
+
+export function loadCustomLlmConfig(): CustomLlmConfig {
+  const raw = readJson<Partial<CustomLlmConfig>>(KEYS.customLlm, {});
+  const mode = raw?.mode === 'server' ? 'server' : 'local';
+  const name = typeof raw?.name === 'string' && raw.name.trim()
+    ? raw.name.trim().slice(0, 48)
+    : DEFAULT_CUSTOM_LLM_CONFIG.name;
+  const baseUrl = typeof raw?.baseUrl === 'string' && raw.baseUrl.trim()
+    ? raw.baseUrl.trim().slice(0, 300)
+    : DEFAULT_CUSTOM_LLM_CONFIG.baseUrl;
+  const model = typeof raw?.model === 'string' && raw.model.trim()
+    ? raw.model.trim().slice(0, 120)
+    : DEFAULT_CUSTOM_LLM_CONFIG.model;
+  return { mode, name, baseUrl, model };
+}
+
+export function saveCustomLlmConfig(patch: Partial<CustomLlmConfig>): CustomLlmConfig {
+  const current = loadCustomLlmConfig();
+  const next: CustomLlmConfig = {
+    mode: patch.mode === 'server' ? 'server' : patch.mode === 'local' ? 'local' : current.mode,
+    name: String(patch.name ?? current.name).trim().slice(0, 48) || DEFAULT_CUSTOM_LLM_CONFIG.name,
+    baseUrl: String(patch.baseUrl ?? current.baseUrl).trim().slice(0, 300) || DEFAULT_CUSTOM_LLM_CONFIG.baseUrl,
+    model: String(patch.model ?? current.model).trim().slice(0, 120) || DEFAULT_CUSTOM_LLM_CONFIG.model
+  };
+  writeJson(KEYS.customLlm, next);
+  return next;
+}
+
+/* ------------------------------------------- Chain Runs (local-only, sanitized) */
+export interface ChainRunDraft {
+  chainId: string;
+  engine: 'offline' | 'gemini' | 'custom';
+  inputValues: Record<string, string>;
+  outputs: string[];
+  updatedAt: number;
+}
+
+export interface SavedChainRun {
+  id: string;
+  chainId: string;
+  chainTitle: string;
+  label: string;
+  engine: 'offline' | 'gemini' | 'custom';
+  inputValues: Record<string, string>;
+  outputs: string[];
+  savedAt: number;
+}
+
+interface ChainRunsStore {
+  drafts: Record<string, ChainRunDraft>;
+  saved: SavedChainRun[];
+}
+
+const MAX_SAVED_CHAIN_RUNS = 25;
+
+function readChainRunsStore(): ChainRunsStore {
+  const raw = readJson<Partial<ChainRunsStore>>(KEYS.chainRuns, {});
+  return {
+    drafts: raw?.drafts && typeof raw.drafts === 'object' ? raw.drafts : {},
+    saved: Array.isArray(raw?.saved) ? raw.saved : []
+  };
+}
+
+function sanitizeMap(map: Record<string, string>): Record<string, string> {
+  const clean: Record<string, string> = {};
+  for (const [k, v] of Object.entries(map || {})) {
+    clean[String(k).slice(0, 64)] = privateHistoryText(String(v ?? '')).slice(0, 4000);
+  }
+  return clean;
+}
+
+function sanitizeOutputs(outputs: string[]): string[] {
+  return (Array.isArray(outputs) ? outputs : [])
+    .slice(0, CHAIN_LIMITS.STEPS_MAX)
+    .map(item => privateHistoryText(String(item ?? '')).slice(0, 16000));
+}
+
+export function loadChainDraftRun(chainId: string): ChainRunDraft | null {
+  const store = readChainRunsStore();
+  return store.drafts[chainId] || null;
+}
+
+export function saveChainDraftRun(
+  chainId: string,
+  draft: Omit<ChainRunDraft, 'chainId' | 'updatedAt'>
+): ChainRunDraft {
+  const store = readChainRunsStore();
+  const entry: ChainRunDraft = {
+    chainId,
+    engine: draft.engine === 'gemini' || draft.engine === 'custom' ? draft.engine : 'offline',
+    inputValues: sanitizeMap(draft.inputValues),
+    outputs: sanitizeOutputs(draft.outputs),
+    updatedAt: Date.now()
+  };
+  store.drafts[chainId] = entry;
+  // Cap draft map at 40 most recent chains
+  const keys = Object.keys(store.drafts);
+  if (keys.length > 40) {
+    keys
+      .sort((a, b) => (store.drafts[b].updatedAt || 0) - (store.drafts[a].updatedAt || 0))
+      .slice(40)
+      .forEach(k => delete store.drafts[k]);
+  }
+  writeJson(KEYS.chainRuns, store);
+  return entry;
+}
+
+export function clearChainDraftRun(chainId: string): void {
+  const store = readChainRunsStore();
+  if (store.drafts[chainId]) {
+    delete store.drafts[chainId];
+    writeJson(KEYS.chainRuns, store);
+  }
+}
+
+export function loadSavedChainRuns(chainId?: string): SavedChainRun[] {
+  const store = readChainRunsStore();
+  const list = chainId ? store.saved.filter(r => r.chainId === chainId) : store.saved;
+  return list.slice().sort((a, b) => (b.savedAt || 0) - (a.savedAt || 0));
+}
+
+export function saveChainRunSnapshot(input: {
+  chainId: string;
+  chainTitle: string;
+  label?: string;
+  engine: 'offline' | 'gemini' | 'custom';
+  inputValues: Record<string, string>;
+  outputs: string[];
+}): SavedChainRun {
+  const store = readChainRunsStore();
+  const now = Date.now();
+  const cleanOutputs = sanitizeOutputs(input.outputs);
+  if (!cleanOutputs.some(o => o.trim())) {
+    throw new Error('Run at least one step before saving a snapshot.');
+  }
+  const entry: SavedChainRun = {
+    id: `crun_${now.toString(36)}_${Math.random().toString(36).slice(2, 6)}`,
+    chainId: input.chainId,
+    chainTitle: String(input.chainTitle || 'Prompt chain').slice(0, 120),
+    label: String(input.label || '').trim().slice(0, 80) || new Date(now).toLocaleString(),
+    engine: input.engine === 'gemini' || input.engine === 'custom' ? input.engine : 'offline',
+    inputValues: sanitizeMap(input.inputValues),
+    outputs: cleanOutputs,
+    savedAt: now
+  };
+  store.saved = [entry, ...store.saved].slice(0, MAX_SAVED_CHAIN_RUNS);
+  writeJson(KEYS.chainRuns, store);
+  return entry;
+}
+
+export function deleteSavedChainRun(runId: string): boolean {
+  const store = readChainRunsStore();
+  const next = store.saved.filter(r => r.id !== runId);
+  if (next.length === store.saved.length) return false;
+  store.saved = next;
+  writeJson(KEYS.chainRuns, store);
+  return true;
+}
+
+

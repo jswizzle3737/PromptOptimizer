@@ -179,7 +179,7 @@ service cloud.firestore {
         && data.keys().hasOnly(['uid', 'entityType', 'entityId', 'deletedAt', 'createdAt'])
         && isValidId(data.uid)
         && data.uid == request.auth.uid
-        && data.entityType is string && data.entityType.size() <= 16 && data.entityType in ['prompt', 'framework', 'history', 'preset']
+        && data.entityType is string && data.entityType.size() <= 16 && data.entityType in ['prompt', 'framework', 'history', 'preset', 'chain']
         && isValidId(data.entityId)
         && data.deletedAt is int && data.deletedAt >= 0
         && data.createdAt is timestamp;
@@ -207,6 +207,29 @@ service cloud.firestore {
         && isValidId(data.promptId)
         && data.name is string && data.name.size() >= 1 && data.name.size() <= 60
         && data.valuesJson is string && data.valuesJson.size() >= 2 && data.valuesJson.size() <= 8000
+        && data.clientUpdatedAt is int && data.clientUpdatedAt >= 0
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidPromptChain(data) {
+      return data.keys().hasAll([
+          'uid', 'title', 'description', 'labels', 'stepsJson', 'stepCount',
+          'clientCreatedAt', 'clientUpdatedAt', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'uid', 'title', 'description', 'labels', 'stepsJson', 'stepCount',
+          'pinned', 'clientCreatedAt', 'clientUpdatedAt', 'createdAt', 'updatedAt'
+        ])
+        && (!('pinned' in data) || data.pinned is bool)
+        && isValidId(data.uid)
+        && data.uid == request.auth.uid
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 120
+        && data.description is string && data.description.size() <= 300
+        && isValidLabelsList(data.labels)
+        && data.stepsJson is string && data.stepsJson.size() >= 2 && data.stepsJson.size() <= 30000
+        && data.stepCount is int && data.stepCount >= 1 && data.stepCount <= 10
+        && data.clientCreatedAt is int && data.clientCreatedAt >= 0
         && data.clientUpdatedAt is int && data.clientUpdatedAt >= 0
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
@@ -413,6 +436,35 @@ service cloud.firestore {
           && hasUserProfile(userId);
 
         allow delete: if isOwner(userId) && isValidId(userId) && isValidId(presetId) && hasUserProfile(userId);
+      }
+
+      // ── /users/{userId}/chains/{chainId} ───────────────────────────────
+      match /chains/{chainId} {
+        allow get: if isOwner(userId) && isValidId(userId) && isValidId(chainId) && hasUserProfile(userId);
+        allow list: if isOwner(userId) && resource.data.uid == request.auth.uid && hasUserProfile(userId);
+
+        allow create: if isOwner(userId)
+          && isValidId(userId)
+          && isValidId(chainId)
+          && isValidPromptChain(incoming())
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && hasUserProfile(userId);
+
+        allow update: if isOwner(userId)
+          && isValidId(userId)
+          && isValidId(chainId)
+          && isValidPromptChain(incoming())
+          && incoming().uid == existing().uid
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'title', 'description', 'labels', 'stepsJson', 'stepCount', 'pinned',
+            'clientUpdatedAt', 'updatedAt'
+          ])
+          && hasUserProfile(userId);
+
+        allow delete: if isOwner(userId) && isValidId(userId) && isValidId(chainId) && hasUserProfile(userId);
       }
     }
   }

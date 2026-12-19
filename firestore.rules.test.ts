@@ -144,7 +144,7 @@ function isValidSyncTombstone(data: Record<string, unknown>, auth: AuthContext):
   return hasExactKeys(data, keys)
     && isValidId(data.uid) && data.uid === auth.uid
     && typeof data.entityType === 'string' && data.entityType.length <= 16
-    && ['prompt', 'framework', 'history', 'preset'].includes(data.entityType)
+    && ['prompt', 'framework', 'history', 'preset', 'chain'].includes(data.entityType)
     && isValidId(data.entityId)
     && Number.isInteger(data.deletedAt) && (data.deletedAt as number) >= 0
     && typeof data.createdAt === 'symbol';
@@ -170,6 +170,28 @@ function isValidVariablePreset(data: Record<string, unknown>, auth: AuthContext)
     && isValidId(data.promptId)
     && typeof data.name === 'string' && data.name.length >= 1 && data.name.length <= 60
     && typeof data.valuesJson === 'string' && data.valuesJson.length >= 2 && data.valuesJson.length <= 8000
+    && Number.isInteger(data.clientUpdatedAt) && (data.clientUpdatedAt as number) >= 0
+    && typeof data.createdAt === 'symbol'
+    && typeof data.updatedAt === 'symbol';
+}
+
+function isValidPromptChain(data: Record<string, unknown>, auth: AuthContext): boolean {
+  const requiredKeys = [
+    'uid', 'title', 'description', 'labels', 'stepsJson', 'stepCount',
+    'clientCreatedAt', 'clientUpdatedAt', 'createdAt', 'updatedAt'
+  ];
+  const allowedKeys = new Set([...requiredKeys, 'pinned']);
+  const actualKeys = Object.keys(data);
+  return requiredKeys.every(k => Object.hasOwn(data, k))
+    && actualKeys.every(k => allowedKeys.has(k))
+    && (!Object.hasOwn(data, 'pinned') || typeof data.pinned === 'boolean')
+    && isValidId(data.uid) && data.uid === auth.uid
+    && typeof data.title === 'string' && data.title.length >= 1 && data.title.length <= 120
+    && typeof data.description === 'string' && data.description.length <= 300
+    && isValidLabelsList(data.labels)
+    && typeof data.stepsJson === 'string' && data.stepsJson.length >= 2 && data.stepsJson.length <= 30000
+    && Number.isInteger(data.stepCount) && (data.stepCount as number) >= 1 && (data.stepCount as number) <= 10
+    && Number.isInteger(data.clientCreatedAt) && (data.clientCreatedAt as number) >= 0
     && Number.isInteger(data.clientUpdatedAt) && (data.clientUpdatedAt as number) >= 0
     && typeof data.createdAt === 'symbol'
     && typeof data.updatedAt === 'symbol';
@@ -350,6 +372,23 @@ function evaluateRule(ctx: EvalContext): 'ALLOWED' | 'PERMISSION_DENIED' {
       const allowed = new Set(['name', 'valuesJson', 'clientUpdatedAt', 'updatedAt']);
       return isValidVariablePreset(d, ctx.auth)
         && d.uid === e.uid && d.promptId === e.promptId && d.createdAt === e.createdAt && d.updatedAt === SERVER_TIME
+        && affectedKeys(d, e).every(k => allowed.has(k))
+        ? 'ALLOWED' : 'PERMISSION_DENIED';
+    }
+
+    if (subcol === 'chains') {
+      const d = ctx.incoming!;
+      if (ctx.op === 'create') {
+        return isValidPromptChain(d, ctx.auth) && d.createdAt === SERVER_TIME && d.updatedAt === SERVER_TIME
+          ? 'ALLOWED' : 'PERMISSION_DENIED';
+      }
+      const e = ctx.existing!;
+      const allowed = new Set([
+        'title', 'description', 'labels', 'stepsJson', 'stepCount', 'pinned',
+        'clientUpdatedAt', 'updatedAt'
+      ]);
+      return isValidPromptChain(d, ctx.auth)
+        && d.uid === e.uid && d.createdAt === e.createdAt && d.updatedAt === SERVER_TIME
         && affectedKeys(d, e).every(k => allowed.has(k))
         ? 'ALLOWED' : 'PERMISSION_DENIED';
     }
@@ -746,3 +785,69 @@ test('UserPreferences allows allowlisted preferredTarget and rejects unknown mod
     incoming: { ...validPreferences('user_a'), preferredTarget: 'unknown-model' }
   }), 'PERMISSION_DENIED');
 });
+
+test('PromptChain allows owner CRUD, supports chain tombstones, and rejects oversized or cross-user writes', () => {
+  const oldTime = Symbol('old');
+  const chain = (overrides: Record<string, unknown> = {}) => ({
+    uid: 'user_a',
+    title: 'Spec -> Plan -> Tests',
+    description: 'Three-stage engineering chain',
+    labels: ['engineering', 'planning'],
+    stepsJson: JSON.stringify([
+      { id: 's1', title: 'Spec', promptText: 'Write spec for {{feature}}', framework: 'smart-expand', outputVar: 'spec_doc' },
+      { id: 's2', title: 'Plan', promptText: 'Plan from {{spec_doc}}', framework: 'chain-of-thought', outputVar: 'plan_doc' }
+    ]),
+    stepCount: 2,
+    pinned: true,
+    clientCreatedAt: 1700000000100,
+    clientUpdatedAt: 1700000000500,
+    createdAt: SERVER_TIME,
+    updatedAt: SERVER_TIME,
+    ...overrides
+  });
+
+  assert.equal(evaluateRule({
+    op: 'create', path: '/users/user_a/chains/chain_1',
+    auth: verifiedA, incoming: chain()
+  }), 'ALLOWED');
+  assert.equal(evaluateRule({
+    op: 'update', path: '/users/user_a/chains/chain_1',
+    auth: verifiedA,
+    existing: chain({ createdAt: oldTime, updatedAt: oldTime }),
+    incoming: chain({ title: 'Updated Chain', pinned: false, createdAt: oldTime, updatedAt: SERVER_TIME })
+  }), 'ALLOWED');
+  assert.equal(evaluateRule({
+    op: 'delete', path: '/users/user_a/chains/chain_1',
+    auth: verifiedA
+  }), 'ALLOWED');
+  assert.equal(evaluateRule({
+    op: 'create', path: '/users/user_a/tombstones/chain__chain_1',
+    auth: verifiedA,
+    incoming: { uid: 'user_a', entityType: 'chain', entityId: 'chain_1', deletedAt: 1700000000900, createdAt: SERVER_TIME }
+  }), 'ALLOWED');
+
+  // Adversarial rejections
+  assert.equal(evaluateRule({
+    op: 'create', path: '/users/user_a/chains/chain_evil',
+    auth: verifiedAttacker, incoming: chain()
+  }), 'PERMISSION_DENIED');
+  assert.equal(evaluateRule({
+    op: 'create', path: '/users/user_a/chains/chain_orphan',
+    auth: verifiedA, parentExists: false, incoming: chain()
+  }), 'PERMISSION_DENIED');
+  assert.equal(evaluateRule({
+    op: 'create', path: '/users/user_a/chains/chain_many_steps',
+    auth: verifiedA, incoming: chain({ stepCount: 11 })
+  }), 'PERMISSION_DENIED');
+  assert.equal(evaluateRule({
+    op: 'create', path: '/users/user_a/chains/chain_huge',
+    auth: verifiedA, incoming: chain({ stepsJson: '[' + 'x'.repeat(30001) + ']' })
+  }), 'PERMISSION_DENIED');
+  assert.equal(evaluateRule({
+    op: 'update', path: '/users/user_a/chains/chain_1',
+    auth: verifiedA,
+    existing: chain({ createdAt: oldTime, updatedAt: oldTime }),
+    incoming: chain({ uid: 'user_b', createdAt: oldTime, updatedAt: SERVER_TIME })
+  }), 'PERMISSION_DENIED');
+});
+

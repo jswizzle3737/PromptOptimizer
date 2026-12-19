@@ -213,6 +213,7 @@
       <button class="pc-linkbtn" id="open-history">History</button>
       <button class="pc-linkbtn" id="open-favorites" title="Show prompts saved with the Favorite label">Favorites</button>
       <button class="pc-linkbtn" id="open-library">Library</button>
+      <button class="pc-linkbtn" id="open-chains" title="Run synced multi-step prompt chains">Chains</button>
     </nav>
   </main>
 
@@ -314,6 +315,28 @@
       </div>
     </div>
     <p id="repo-status" role="status"></p>
+  </dialog>
+
+  <dialog id="chains-dialog" aria-labelledby="chains-dialog-title">
+    <div class="pc-field__row">
+      <h3 id="chains-dialog-title">Prompt chains</h3>
+      <button type="button" id="chains-dialog-close" class="pc-linkbtn">Close</button>
+    </div>
+    <div class="repo-stack">
+      <div class="repo-row">
+        <select id="chains-dialog-select" class="pc-input" aria-label="Choose a prompt chain"></select>
+        <a class="pc-linkbtn" href="../options/options.html#sec-chains" target="_blank" rel="noopener">Manage</a>
+      </div>
+      <p id="chains-dialog-empty" hidden>No prompt chains yet. Create chains in Settings or sync them from the web workspace.</p>
+      <div id="chains-dialog-body" class="repo-stack" hidden>
+        <div id="chains-dialog-vars" class="repo-stack"></div>
+        <div id="chains-dialog-steps" class="repo-stack"></div>
+        <div class="repo-row">
+          <button type="button" id="chains-dialog-run-all" class="pc-btn pc-btn--primary pc-btn--sm">Run all steps</button>
+          <button type="button" id="chains-dialog-use-last" class="pc-btn pc-btn--secondary pc-btn--sm" disabled>Use last in optimizer</button>
+        </div>
+      </div>
+    </div>
   </dialog>
 
   <script type="module" src="popup.js"></script>

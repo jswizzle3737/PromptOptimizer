@@ -33,6 +33,7 @@ export function initCloudSyncUI({
   getHistory,
   getTombstones,
   getPresets,
+  getChains,
   writeUserData,
   onSynced,
   toast
@@ -122,27 +123,29 @@ export function initCloudSyncUI({
         : 'Syncing with Firebase…';
     setStatus(label);
     try {
-      const [settings, library, frameworks, history, tombstones, presets] = await Promise.all([
+      const [settings, library, frameworks, history, tombstones, presets, chains] = await Promise.all([
         getSettings(),
         getLibrary(),
         getFrameworks(),
         getHistory(),
         getTombstones ? getTombstones() : Promise.resolve([]),
-        getPresets ? getPresets() : Promise.resolve({})
+        getPresets ? getPresets() : Promise.resolve({}),
+        getChains ? getChains() : Promise.resolve([])
       ]);
 
       const preferLocalSettings = localSettingsDirty && direction !== 'pull';
       const report = await firebaseSync.syncAll({
         user: currentUser,
         direction,
-        localState: { settings, library, frameworks, history, tombstones, presets, preferLocalSettings },
+        localState: { settings, library, frameworks, history, tombstones, presets, chains, preferLocalSettings },
         writeLocal: {
           saveSettings: patch => writeUserData('saveSettings', patch),
           saveLibrary: items => writeUserData('replaceLibrary', items),
           saveFrameworks: items => writeUserData('saveFrameworks', items),
           saveHistory: items => writeUserData('replaceHistory', items),
           saveTombstones: items => writeUserData('replaceTombstones', items),
-          savePresets: map => writeUserData('replaceAllPresets', map)
+          savePresets: map => writeUserData('replaceAllPresets', map),
+          saveChains: items => writeUserData('replaceChains', items)
         }
       });
 
@@ -155,8 +158,9 @@ export function initCloudSyncUI({
       if (syncCounts) {
         const versionsPart = report.counts.versions ? ` (${report.counts.versions} versions)` : '';
         const presetsPart = report.counts.presets ? ` · ${report.counts.presets} presets` : '';
+        const chainsPart = report.counts.chains ? ` · ${report.counts.chains} chains` : '';
         syncCounts.textContent =
-          `${report.counts.prompts} saved prompts${versionsPart}${presetsPart} · ${report.counts.frameworks} frameworks · ${report.counts.history} history entries`;
+          `${report.counts.prompts} saved prompts${versionsPart}${presetsPart}${chainsPart} · ${report.counts.frameworks} frameworks · ${report.counts.history} history entries`;
       }
       await onSynced?.(report);
       if (!silent) toast?.('Cloud sync complete');

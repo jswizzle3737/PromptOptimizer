@@ -28,12 +28,14 @@ import {
   buildTombstonePayload,
   buildPromptVersionPayload,
   buildVariablePresetPayload,
+  buildChainPayload,
   mergeSavedPrompts,
   mergeFrameworks,
   mergeHistory,
   mergeTombstones,
   mergePromptVersions,
   mergeVariablePresets,
+  mergeChains,
   applyTombstones
 } from './firebase-schema.js';
 
@@ -218,17 +220,18 @@ export function createFirebaseSync(sdk) {
       }
     };
 
-    const [preferences, prompts, frameworks, history, tombstones, promptVersions, presets] = await Promise.all([
+    const [preferences, prompts, frameworks, history, tombstones, promptVersions, presets, chains] = await Promise.all([
       fetchPreferences(),
       listScoped('prompts', SCHEMA_LIMITS.SYNC_PROMPTS_LIMIT),
       listScoped('frameworks', SCHEMA_LIMITS.SYNC_FRAMEWORKS_LIMIT),
       listScoped('history', SCHEMA_LIMITS.SYNC_HISTORY_LIMIT),
       listScoped('tombstones', SCHEMA_LIMITS.SYNC_TOMBSTONES_LIMIT),
       listScoped('promptVersions', SCHEMA_LIMITS.SYNC_VERSIONS_LIMIT),
-      listScoped('presets', SCHEMA_LIMITS.SYNC_PRESETS_LIMIT)
+      listScoped('presets', SCHEMA_LIMITS.SYNC_PRESETS_LIMIT),
+      listScoped('chains', SCHEMA_LIMITS.SYNC_CHAINS_LIMIT)
     ]);
 
-    return { preferences, prompts, frameworks, history, tombstones, promptVersions, presets };
+    return { preferences, prompts, frameworks, history, tombstones, promptVersions, presets, chains };
   }
 
   /**
@@ -583,6 +586,59 @@ export function createFirebaseSync(sdk) {
   }
 
   /**
+   * Upsert a PromptChain document under `/users/{uid}/chains/{chainId}`.
+   */
+  async function upsertCloudChain(chain, user = auth?.currentUser, { knownExisting = null, writer = null } = {}) {
+    const uid = requireUid(user);
+    const chainId = sanitizeDocId(chain?.id, 'chain');
+    const path = `users/${uid}/chains/${chainId}`;
+    const ref = doc(db, 'users', uid, 'chains', chainId);
+
+    let exists = knownExisting;
+    if (exists === null) {
+      try {
+        exists = (await getDoc(ref)).exists();
+      } catch (error) {
+        handleFirestoreError(error, OperationType.GET, path, auth);
+      }
+    }
+
+    const payload = buildChainPayload(uid, chain, { isNew: !exists, serverTime: serverTimestamp() });
+    if (writer) {
+      if (exists) await writer.update(ref, payload, path);
+      else await writer.set(ref, payload, path);
+    } else {
+      try {
+        if (exists) await updateDoc(ref, payload);
+        else await setDoc(ref, payload);
+      } catch (error) {
+        handleFirestoreError(error, exists ? OperationType.UPDATE : OperationType.CREATE, path, auth);
+      }
+    }
+    return { id: chainId, ...payload };
+  }
+
+  /**
+   * Delete a PromptChain document under `/users/{uid}/chains/{chainId}`.
+   */
+  async function deleteCloudChain(chainId, user = auth?.currentUser, { writer = null } = {}) {
+    const uid = requireUid(user);
+    const safeId = sanitizeDocId(chainId, 'chain');
+    const path = `users/${uid}/chains/${safeId}`;
+    const ref = doc(db, 'users', uid, 'chains', safeId);
+    if (writer) {
+      await writer.delete(ref, path);
+    } else {
+      try {
+        await deleteDoc(ref);
+      } catch (error) {
+        handleFirestoreError(error, OperationType.DELETE, path, auth);
+      }
+    }
+    return true;
+  }
+
+  /**
    * Bidirectional sync between local state and Firestore.
    * Pulls cloud records and tombstones, merges deterministically by timestamp,
    * drops tombstoned deletions across devices, pushes newer local changes,
@@ -604,13 +660,19 @@ export function createFirebaseSync(sdk) {
     const localHistory = Array.isArray(localState.history) ? localState.history : [];
     const localTombstones = Array.isArray(localState.tombstones) ? localState.tombstones : [];
     const localPresets = localState.presets && typeof localState.presets === 'object' ? localState.presets : {};
+    const localChains = Array.isArray(localState.chains) ? localState.chains : [];
 
     // 0. Merge tombstones (pruning any stale cloud tombstones superseded by a newer local restore)
     const cloudTombMap = new Map((cloud.tombstones || []).map(t => [t.id, t]));
     const localPromptUpdatedById = new Map(localPrompts.map(p => [sanitizeDocId(p?.id, 'lib'), Number(p?.updatedAt) || 0]));
+    const localChainUpdatedById = new Map(localChains.map(c => [sanitizeDocId(c?.id, 'chain'), Number(c?.updatedAt) || 0]));
     const mergedTombstones = mergeTombstones(localTombstones, cloud.tombstones || []).filter(t => {
       if (t.entityType === 'prompt') {
         const localUpdated = localPromptUpdatedById.get(t.entityId) || 0;
+        if (localUpdated > t.deletedAt) return false;
+      }
+      if (t.entityType === 'chain') {
+        const localUpdated = localChainUpdatedById.get(t.entityId) || 0;
         if (localUpdated > t.deletedAt) return false;
       }
       return true;
@@ -684,27 +746,35 @@ export function createFirebaseSync(sdk) {
       ? localHistory.slice(0, maxHistory)
       : mergeHistory(localHistory, cloud.history, maxHistory);
 
-    // 5. Variable Presets (respecting tombstones)
+    // 5. Variable Presets & 6. Prompt Chains (respecting tombstones)
     const cloudPresetMap = new Map((cloud.presets || []).map(p => [sanitizeDocId(p.id, 'pre'), p]));
     const rawMergedPresets = direction === 'push'
       ? { ...localPresets }
       : mergeVariablePresets(localPresets, cloud.presets || []);
 
+    const cloudChainMap = new Map((cloud.chains || []).map(c => [sanitizeDocId(c.id, 'chain'), c]));
+    const rawMergedChains = direction === 'push'
+      ? localChains.slice()
+      : mergeChains(localChains, cloud.chains || []);
+
     const applied = applyTombstones({
       frameworks: rawMergedFrameworks,
       history: rawMergedHistory,
       presets: rawMergedPresets,
+      chains: rawMergedChains,
       tombstones: mergedTombstones
     });
     const mergedFrameworks = applied.frameworks;
     const mergedHistory = applied.history;
     const mergedPresets = applied.presets;
+    const mergedChains = applied.chains;
 
     if (direction === 'pull' || direction === 'both') {
       await saveLocal('saveLibrary', mergedPrompts);
       await saveLocal('saveFrameworks', mergedFrameworks);
       await saveLocal('saveHistory', mergedHistory);
       await saveLocal('savePresets', mergedPresets);
+      await saveLocal('saveChains', mergedChains);
     }
 
     // Remove shadowed cloud docs (prompts, orphaned versions, frameworks, history, presets)
@@ -750,6 +820,13 @@ export function createFirebaseSync(sdk) {
         const key = `preset:${sanitizeDocId(pre.id, 'pre')}`;
         if (applied.shadowedMap.has(key) && applied.shadowedMap.get(key) >= (Number(pre.clientUpdatedAt) || 0)) {
           await deleteCloudPreset(pre.id, user, { writer });
+          deletedRemote++;
+        }
+      }
+      for (const ch of (cloud.chains || [])) {
+        const key = `chain:${sanitizeDocId(ch.id, 'chain')}`;
+        if (applied.shadowedMap.has(key) && applied.shadowedMap.get(key) >= (Number(ch.clientUpdatedAt) || 0)) {
+          await deleteCloudChain(ch.id, user, { writer });
           deletedRemote++;
         }
       }
@@ -830,6 +907,21 @@ export function createFirebaseSync(sdk) {
       }
     }
 
+    let pushedChains = 0;
+    if (direction === 'push' || direction === 'both') {
+      for (const chain of mergedChains.slice(0, SCHEMA_LIMITS.SYNC_CHAINS_LIMIT)) {
+        const safeId = sanitizeDocId(chain.id, 'chain');
+        const remote = cloudChainMap.get(safeId);
+        const localUpdated = Number(chain.updatedAt) || 0;
+        const remoteUpdated = Number(remote?.clientUpdatedAt) || 0;
+        const pinChanged = Boolean(chain.pinned) !== Boolean(remote?.pinned);
+        if (!remote || localUpdated > remoteUpdated || pinChanged || direction === 'push') {
+          await upsertCloudChain({ ...chain, id: safeId }, user, { knownExisting: Boolean(remote), writer });
+          pushedChains++;
+        }
+      }
+    }
+
     await writer.flush();
     requireUid(user);
     const totalVersions = mergedPrompts.reduce((sum, p) => sum + (Array.isArray(p.versions) ? p.versions.length : 0), 0);
@@ -843,12 +935,14 @@ export function createFirebaseSync(sdk) {
         prompts: mergedPrompts.length,
         versions: totalVersions,
         presets: totalPresets,
+        chains: mergedChains.length,
         frameworks: mergedFrameworks.length,
         history: mergedHistory.length,
         tombstones: mergedTombstones.length,
         pushedPrompts,
         pushedVersions,
         pushedPresets,
+        pushedChains,
         pushedFrameworks,
         pushedHistory,
         pushedTombstones,
@@ -860,7 +954,8 @@ export function createFirebaseSync(sdk) {
         frameworks: mergedFrameworks,
         history: mergedHistory,
         tombstones: mergedTombstones,
-        presets: mergedPresets
+        presets: mergedPresets,
+        chains: mergedChains
       }
     };
   }
@@ -888,6 +983,8 @@ export function createFirebaseSync(sdk) {
     deleteCloudPromptVersion,
     upsertCloudPreset,
     deleteCloudPreset,
+    upsertCloudChain,
+    deleteCloudChain,
     syncAll
   };
 }

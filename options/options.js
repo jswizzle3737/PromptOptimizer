@@ -17,10 +17,12 @@ import {
 } from '../shared/library.js';
 import { parseTemplateVariables, fillTemplate } from '../shared/templates.js';
 import { getFrameworks } from '../shared/frameworks.js';
+import { getChains } from '../shared/chains.js';
 import { createSelect, escapeHtml } from '../shared/select.js';
 import { THEMES, createThemePicker, applyTheme, watchTheme, getTheme } from '../shared/theme-picker.js';
 import { icon, hydrateIcons, ICON_NAMES, isEmoji, iconValue } from '../shared/icons.js';
 import { initCloudSyncUI } from './cloud-sync-ui.js';
+import { initChainsUI } from './chains-ui.js';
 
 const CUSTOM_MODEL = '__custom__';
 const DEFAULT_FALLBACK_MODEL = '__default__';
@@ -178,6 +180,7 @@ document.addEventListener('DOMContentLoaded', async () => {
   /* ---------------------------------------------------------------- Toast */
   let toastTimer;
   let cloudSyncApi = null;
+  let chainsApi = null;
   function toast(msg, tone = 'success', opts = null) {
     const toneIcon = { success: 'check', danger: 'alert', neutral: 'info' }[tone] || 'info';
     el.toast.innerHTML = `${icon(toneIcon, { size: 13 })}<span>${escapeHtml(msg)}</span>`;
@@ -2191,7 +2194,8 @@ document.addEventListener('DOMContentLoaded', async () => {
 
   document.addEventListener('keydown', e => {
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's' &&
-        el.modalBackdrop.hidden && libEl.backdrop.hidden && libEl.varBackdrop.hidden && libEl.verBackdrop.hidden) {
+        el.modalBackdrop.hidden && libEl.backdrop.hidden && libEl.varBackdrop.hidden && libEl.verBackdrop.hidden &&
+        !chainsApi?.isModalOpen()) {
       e.preventDefault();
       if (!el.saveBtn.disabled) el.saveBtn.click();
     }
@@ -2355,6 +2359,16 @@ document.addEventListener('DOMContentLoaded', async () => {
     });
   });
 
+  chainsApi = initChainsUI({
+    getFrameworks,
+    getLibrary,
+    writeUserData,
+    onLibraryChanged: refreshLibrary,
+    onChanged: () => cloudSyncApi?.scheduleAutoSync('chains'),
+    toast
+  });
+  await chainsApi.refresh();
+
   cloudSyncApi = initCloudSyncUI({
     getSettings,
     getLibrary,
@@ -2362,9 +2376,10 @@ document.addEventListener('DOMContentLoaded', async () => {
     getHistory,
     getTombstones,
     getPresets,
+    getChains,
     writeUserData,
     onSynced: async () => {
-      await Promise.all([refreshFrameworks(), refreshLibrary(), refreshHistory()]);
+      await Promise.all([refreshFrameworks(), refreshLibrary(), refreshHistory(), chainsApi.refresh()]);
     },
     toast
   });

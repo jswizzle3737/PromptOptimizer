@@ -30,6 +30,7 @@ import {
   savePreset, deletePreset, replaceAllPresets, replaceTombstones, recordTombstone, recordTombstonesBatch, removeTombstone
 } from '../shared/library.js';
 import { getFrameworks, saveFrameworks, upsertFramework, deleteFramework, resetFrameworksToDefault } from '../shared/frameworks.js';
+import { getChains, saveChains, upsertChain, deleteChain } from '../shared/chains.js';
 
 const MENU_ID = 'promptcraft-optimize-selection';
 const GMAIL_SCOPES = {
@@ -80,6 +81,7 @@ async function readState(keys) {
   if (want.has('frameworks')) state.frameworks = await writeUserData(getFrameworks);
   if (want.has('sites')) state.sites = await getSites();
   if (want.has('library')) state.library = await getLibrary();
+  if (want.has('chains')) state.chains = await getChains();
   return state;
 }
 chrome.storage.onChanged.addListener(async (changes, area) => {
@@ -662,7 +664,10 @@ const USER_WRITES = new Map([
     if (id) await recordTombstone('framework', id);
     return res;
   }],
-  ['resetFrameworksToDefault', () => resetFrameworksToDefault()]
+  ['resetFrameworksToDefault', () => resetFrameworksToDefault()],
+  ['replaceChains', chains => saveChains(chains)],
+  ['upsertChain', chain => upsertChain(chain)],
+  ['deleteChain', id => deleteChain(id)]
 ]);
 
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {

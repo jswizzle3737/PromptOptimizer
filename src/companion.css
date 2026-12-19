@@ -830,6 +830,293 @@
   filter: brightness(1.08);
 }
 
+/* ------------------------------------------- Optimizer Head & Repo Context */
+.pc-opt-head-controls {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  flex-wrap: wrap;
+}
+
+.pc-repo-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  flex-wrap: wrap;
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--accent-border);
+  background: var(--accent-soft);
+}
+
+.pc-repo-bar__text {
+  font-size: var(--text-xs);
+  color: var(--accent-fg);
+  font-weight: var(--weight-medium);
+}
+
+.pc-repo-source-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  flex-wrap: wrap;
+}
+
+.pc-repo-budget-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.pc-repo-budget-select {
+  width: auto;
+  height: 32px;
+  font-size: var(--text-xs);
+}
+
+.pc-repo-connect {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  flex-wrap: wrap;
+}
+
+.pc-repo-gh-input {
+  flex: 1;
+  min-width: 190px;
+}
+
+.pc-repo-gh-ref {
+  width: 140px;
+}
+
+.pc-repo-browser {
+  display: grid;
+  gap: var(--space-3);
+}
+
+.pc-repo-presets {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.pc-repo-file-list {
+  display: grid;
+  gap: 4px;
+  max-height: 220px;
+  overflow: auto;
+  padding: var(--space-2);
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-sunken);
+}
+
+.pc-repo-file-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 8px;
+  border-radius: var(--radius-xs);
+  cursor: pointer;
+  font-size: var(--text-xs);
+  color: var(--text-primary);
+}
+
+.pc-repo-file-item:hover {
+  background: var(--bg-surface);
+}
+
+.pc-repo-file-item__path {
+  font-family: var(--font-mono);
+  font-size: var(--text-2xs);
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.pc-repo-file-item__size {
+  font-family: var(--font-mono);
+  font-size: var(--text-2xs);
+  color: var(--text-tertiary);
+}
+
+/* ----------------------------------------------------- Multi-Step Chains */
+.pc-chain-steps-preview {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.pc-chain-step-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 8px;
+  border-radius: var(--radius-xs);
+  border: 1px solid var(--border-default);
+  background: var(--bg-sunken);
+  color: var(--text-secondary);
+  font-size: var(--text-2xs);
+  font-family: var(--font-mono);
+}
+
+.pc-chain-steps-editor,
+.pc-chain-runner-steps {
+  display: grid;
+  gap: var(--space-3);
+  max-height: 360px;
+  overflow: auto;
+  padding-right: 2px;
+}
+
+.pc-chain-step-card {
+  display: grid;
+  gap: var(--space-2);
+  padding: var(--space-3);
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-sunken);
+}
+
+.pc-chain-step-card__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  flex-wrap: wrap;
+}
+
+.pc-chain-step-card__title {
+  font-size: var(--text-xs);
+  font-weight: var(--weight-semibold);
+  color: var(--text-primary);
+}
+
+.pc-chain-step-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr) minmax(0, 1fr);
+  gap: var(--space-2);
+}
+
+.pc-chain-runner-card {
+  display: grid;
+  gap: var(--space-2);
+  padding: var(--space-3);
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-sunken);
+}
+
+.pc-chain-runner-card.is-done {
+  border-color: var(--accent-border);
+}
+
+.pc-chain-runner-output {
+  min-height: 92px;
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+  line-height: 1.55;
+  resize: vertical;
+}
+
+.pc-chain-bridge-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  flex-wrap: wrap;
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-sunken);
+}
+
+.pc-chain-bridge-left {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  flex-wrap: wrap;
+}
+
+.pc-chain-step-lib-select {
+  height: 28px;
+  max-width: 210px;
+  font-size: var(--text-2xs);
+  padding-inline: 8px 24px;
+}
+
+.pc-opt-output-actions {
+  gap: 5px;
+}
+
+.pc-opt-output-actions .pc-btn--sm {
+  padding-inline: 7px;
+  gap: 5px;
+  font-size: var(--text-2xs);
+}
+
+.pc-opt-output-actions #opt-clear-btn {
+  margin-left: auto;
+}
+
+.pc-chain-run-footer {
+  justify-content: space-between;
+  flex-wrap: wrap;
+}
+
+.pc-llm-card {
+  margin-top: var(--space-4);
+}
+
+.pc-llm-card__title {
+  margin: 0 0 4px;
+  font-size: var(--text-md);
+  color: var(--text-primary);
+}
+
+.pc-llm-presets {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.pc-llm-models-row {
+  display: flex;
+  align-items: flex-end;
+  gap: var(--space-2);
+}
+
+.pc-llm-models-wrap {
+  flex: 1;
+}
+
+.pc-inline-info {
+  padding: var(--space-3);
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-sunken);
+  display: grid;
+  gap: 6px;
+}
+
+.pc-llm-status--ok {
+  color: var(--success-fg);
+  font-weight: var(--weight-medium);
+}
+
+.pc-llm-status--err {
+  color: var(--danger-fg);
+  font-weight: var(--weight-medium);
+}
+
 @media (max-width: 960px) {
   .pc-workbench {
     grid-template-columns: minmax(0, 1fr);
@@ -840,7 +1127,8 @@
 }
 
 @media (max-width: 680px) {
-  .pc-grid-3 {
+  .pc-grid-3,
+  .pc-chain-step-grid {
     grid-template-columns: minmax(0, 1fr);
   }
   .pc-appbar {

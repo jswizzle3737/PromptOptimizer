@@ -1052,4 +1052,41 @@ body {
   color: var(--text-on-accent);
 }
 
+/* Prompt Chains in Settings */
+.pc-opt-chain-list {
+  display: grid;
+  gap: var(--space-3);
+  max-height: 360px;
+  overflow: auto;
+}
+.pc-opt-chain-step {
+  display: grid;
+  gap: var(--space-2);
+  padding: var(--space-3);
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-sunken);
+}
+.pc-opt-chain-step__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  flex-wrap: wrap;
+}
+.pc-opt-chain-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr) minmax(0, 1fr);
+  gap: var(--space-2);
+}
+.pc-opt-chain-lib {
+  height: 28px;
+  max-width: 190px;
+  font-size: var(--text-xs);
+}
+@media (max-width: 680px) {
+  .pc-opt-chain-grid { grid-template-columns: minmax(0, 1fr); }
+}
+
+
 

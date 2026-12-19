@@ -373,7 +373,7 @@
         },
         "entityType": {
           "type": "string",
-          "enum": ["prompt", "framework", "history", "preset"],
+          "enum": ["prompt", "framework", "history", "preset", "chain"],
           "maxLength": 16
         },
         "entityId": {
@@ -501,6 +501,71 @@
         "createdAt",
         "updatedAt"
       ]
+    },
+    "PromptChain": {
+      "title": "PromptChain",
+      "description": "Reusable multi-step prompt workflow whose outputs feed forward across steps.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "description": {
+          "type": "string",
+          "maxLength": 300
+        },
+        "labels": {
+          "type": "array",
+          "description": "Up to 10 short string labels (<= 32 chars each)."
+        },
+        "stepsJson": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 30000,
+          "description": "Bounded JSON-serialized array of 1 to 10 prompt chain steps."
+        },
+        "stepCount": {
+          "type": "integer",
+          "description": "Number of steps in the chain (1 to 10)."
+        },
+        "pinned": {
+          "type": "boolean"
+        },
+        "clientCreatedAt": {
+          "type": "integer"
+        },
+        "clientUpdatedAt": {
+          "type": "integer"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "uid",
+        "title",
+        "description",
+        "labels",
+        "stepsJson",
+        "stepCount",
+        "clientCreatedAt",
+        "clientUpdatedAt",
+        "createdAt",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -551,6 +616,12 @@
         "$ref": "#/entities/VariablePreset"
       },
       "description": "Owner-only saved template variable presets."
+    },
+    "/users/{userId}/chains/{chainId}": {
+      "schema": {
+        "$ref": "#/entities/PromptChain"
+      },
+      "description": "Owner-only multi-step prompt chains synced across devices."
     }
   }
 }

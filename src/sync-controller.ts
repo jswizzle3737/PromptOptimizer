@@ -9,7 +9,8 @@ import type {
   SavedPromptItem,
   FrameworkItem,
   SyncTombstoneItem,
-  VariablePreset
+  VariablePreset,
+  PromptChainItem
 } from './local-store';
 
 const AUTO_SYNC_KEY = 'po_companion_auto_sync';
@@ -41,6 +42,8 @@ export interface SyncControllerDeps {
     saveLocalTombstones: (items: SyncTombstoneItem[]) => void;
     loadAllPresets: () => Record<string, VariablePreset[]>;
     saveAllPresets: (map: Record<string, VariablePreset[]>) => void;
+    loadChains: () => PromptChainItem[];
+    saveLocalChains: (items: PromptChainItem[]) => void;
   };
 }
 
@@ -171,6 +174,7 @@ export function createSyncController(deps: SyncControllerDeps): SyncController {
           history: store.loadHistory(),
           tombstones: store.loadTombstones(),
           presets: store.loadAllPresets(),
+          chains: store.loadChains(),
           preferLocalSettings
         },
         writeLocal: {
@@ -179,7 +183,8 @@ export function createSyncController(deps: SyncControllerDeps): SyncController {
           saveFrameworks: async (items: unknown) => store.saveLocalFrameworks(items as FrameworkItem[]),
           saveHistory: async (items: unknown) => store.saveLocalHistory(items as any[]),
           saveTombstones: async (items: unknown) => store.saveLocalTombstones(items as SyncTombstoneItem[]),
-          savePresets: async (map: unknown) => store.saveAllPresets(map as Record<string, VariablePreset[]>)
+          savePresets: async (map: unknown) => store.saveAllPresets(map as Record<string, VariablePreset[]>),
+          saveChains: async (items: unknown) => store.saveLocalChains(items as PromptChainItem[])
         }
       });
       if (preferLocalSettings || direction === 'pull' || direction === 'push') {
@@ -188,6 +193,7 @@ export function createSyncController(deps: SyncControllerDeps): SyncController {
       lastSyncAt = report.syncedAt;
       const timeStr = new Date(report.syncedAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
       const extras: string[] = [];
+      if (report.counts.chains) extras.push(`${report.counts.chains} chains`);
       if (report.counts.versions) extras.push(`${report.counts.versions} versions`);
       if (report.counts.presets) extras.push(`${report.counts.presets} presets`);
       if (report.counts.deletedRemote) extras.push(`${report.counts.deletedRemote} deleted`);

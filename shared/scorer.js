@@ -399,6 +399,11 @@ export function suggestImprovements(text, { frameworkId = null } = {}) {
 /**
  * Concise, factual "What changed" highlights comparing original → optimized.
  */
+/**
+ * @param {string} original
+ * @param {string} optimized
+ * @param {{ frameworkId?: string | null }} [opts]
+ */
 export function summarizeChanges(original, optimized, { frameworkId = null } = {}) {
   const a = String(original ?? '').trim();
   const b = String(optimized ?? '').trim();

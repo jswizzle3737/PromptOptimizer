@@ -13,6 +13,7 @@ import { DEFAULT_INTENSITY } from './intensity.js';
 import { clampMaxHistory, DEFAULT_SETTINGS } from './storage.js';
 import { TARGET_PROFILES } from './target-profiles.js';
 import { iconValue } from './icons.js';
+import { CHAIN_LIMITS, normalizeChainStep, sortChains } from './chains.js';
 
 /** Verbatim constraints from firebase-blueprint.json */
 export const SCHEMA_LIMITS = Object.freeze({
@@ -40,12 +41,17 @@ export const SCHEMA_LIMITS = Object.freeze({
   SYNC_TOMBSTONES_LIMIT: 200,
   SYNC_VERSIONS_LIMIT: 150,
   SYNC_PRESETS_LIMIT: 100,
+  SYNC_CHAINS_LIMIT: 60,
   VERSION_NOTE_MAX: 80,
   PRESET_NAME_MAX: 60,
-  PRESET_VALUES_JSON_MAX: 8000
+  PRESET_VALUES_JSON_MAX: 8000,
+  CHAIN_TITLE_MAX: CHAIN_LIMITS.TITLE_MAX,
+  CHAIN_DESCRIPTION_MAX: CHAIN_LIMITS.DESCRIPTION_MAX,
+  CHAIN_STEPS_MAX: CHAIN_LIMITS.STEPS_MAX,
+  CHAIN_STEPS_JSON_MAX: CHAIN_LIMITS.STEPS_JSON_MAX
 });
 
-export const TOMBSTONE_TYPES = new Set(['prompt', 'framework', 'history', 'preset']);
+export const TOMBSTONE_TYPES = new Set(['prompt', 'framework', 'history', 'preset', 'chain']);
 
 const ALLOWED_UI_MODES = new Set(['simple', 'advanced']);
 const ALLOWED_INTENSITIES = new Set(['light', 'balanced', 'aggressive']);
@@ -442,7 +448,7 @@ export function mergeTombstones(localList = [], cloudList = []) {
  * Filter out records shadowed by a deletion tombstone (deletedAt >= record timestamp).
  * Frameworks never drop the final remaining item so the optimizer always stays usable.
  */
-export function applyTombstones({ prompts = [], frameworks = [], history = [], presets = {}, tombstones = [] }) {
+export function applyTombstones({ prompts = [], frameworks = [], history = [], presets = {}, chains = [], tombstones = [] }) {
   const map = new Map();
   for (const t of tombstones) {
     if (!t || !TOMBSTONE_TYPES.has(t.entityType) || !t.entityId) continue;
@@ -485,11 +491,19 @@ export function applyTombstones({ prompts = [], frameworks = [], history = [], p
     }
   }
 
+  const keepChains = (Array.isArray(chains) ? chains : []).filter(c => {
+    if (!c?.id) return false;
+    const key = `chain:${sanitizeDocId(c.id, 'chain')}`;
+    if (!map.has(key)) return true;
+    return (Number(c.updatedAt ?? c.clientUpdatedAt) || 0) > map.get(key);
+  });
+
   return {
     prompts: keepPrompts,
     frameworks: keepFrameworks,
     history: keepHistory,
     presets: keepPresets,
+    chains: keepChains,
     shadowedMap: map
   };
 }
@@ -674,3 +688,105 @@ export function mergeVariablePresets(localPresetsMap = {}, cloudPresets = []) {
   }
   return out;
 }
+
+/**
+ * Build a PromptChain payload conforming to firebase-blueprint.json.
+ */
+export function buildChainPayload(uid, chain, { isNew = true, serverTime } = {}) {
+  const safeUid = sanitizeDocId(uid, 'user');
+  const title = String(chain?.title ?? '').trim().slice(0, SCHEMA_LIMITS.CHAIN_TITLE_MAX);
+  if (!title) throw new Error('Chain title cannot be empty.');
+  const description = String(chain?.description ?? '').trim().slice(0, SCHEMA_LIMITS.CHAIN_DESCRIPTION_MAX);
+  const labels = normalizeLabels(chain?.labels)
+    .slice(0, SCHEMA_LIMITS.PROMPT_LABELS_MAX)
+    .map(l => l.slice(0, SCHEMA_LIMITS.PROMPT_LABEL_MAX));
+
+  const rawSteps = Array.isArray(chain?.steps) ? chain.steps : [];
+  const cleanSteps = rawSteps
+    .slice(0, SCHEMA_LIMITS.CHAIN_STEPS_MAX)
+    .map((s, idx) => normalizeChainStep(s, idx))
+    .filter(s => s.promptText);
+  if (!cleanSteps.length) throw new Error('Chain requires at least one step with prompt text.');
+
+  let stepsJson = JSON.stringify(cleanSteps);
+  if (stepsJson.length > SCHEMA_LIMITS.CHAIN_STEPS_JSON_MAX) {
+    throw new Error('Chain steps exceed Firestore size limit.');
+  }
+
+  const now = Date.now();
+  const clientCreatedAt = Number.isSafeInteger(chain?.createdAt) && chain.createdAt >= 0 ? chain.createdAt : now;
+  const clientUpdatedAt = Number.isSafeInteger(chain?.updatedAt) && chain.updatedAt >= 0 ? chain.updatedAt : clientCreatedAt;
+  const pinned = chain?.pinned === true;
+
+  if (isNew) {
+    return {
+      uid: safeUid,
+      title,
+      description,
+      labels,
+      stepsJson,
+      stepCount: cleanSteps.length,
+      pinned,
+      clientCreatedAt,
+      clientUpdatedAt,
+      createdAt: serverTime,
+      updatedAt: serverTime
+    };
+  }
+  return {
+    title,
+    description,
+    labels,
+    stepsJson,
+    stepCount: cleanSteps.length,
+    pinned,
+    clientUpdatedAt,
+    updatedAt: serverTime
+  };
+}
+
+/**
+ * Merge local and cloud PromptChain records deterministically (latest updatedAt wins).
+ */
+export function mergeChains(localChains = [], cloudChains = []) {
+  const byId = new Map();
+  for (const item of localChains) {
+    if (!item?.id || !item?.title || !Array.isArray(item.steps) || !item.steps.length) continue;
+    byId.set(sanitizeDocId(item.id, 'chain'), { ...item, id: sanitizeDocId(item.id, 'chain') });
+  }
+  for (const cloud of cloudChains) {
+    if (!cloud?.id || !cloud?.title) continue;
+    let steps = [];
+    if (typeof cloud.stepsJson === 'string') {
+      try {
+        const parsed = JSON.parse(cloud.stepsJson);
+        if (Array.isArray(parsed)) {
+          steps = parsed.slice(0, SCHEMA_LIMITS.CHAIN_STEPS_MAX).map((s, idx) => normalizeChainStep(s, idx)).filter(s => s.promptText);
+        }
+      } catch {
+        steps = [];
+      }
+    } else if (Array.isArray(cloud.steps)) {
+      steps = cloud.steps.slice(0, SCHEMA_LIMITS.CHAIN_STEPS_MAX).map((s, idx) => normalizeChainStep(s, idx)).filter(s => s.promptText);
+    }
+    if (!steps.length) continue;
+
+    const id = sanitizeDocId(cloud.id, 'chain');
+    const normalized = {
+      id,
+      title: String(cloud.title).trim().slice(0, SCHEMA_LIMITS.CHAIN_TITLE_MAX),
+      description: String(cloud.description ?? '').trim().slice(0, SCHEMA_LIMITS.CHAIN_DESCRIPTION_MAX),
+      labels: normalizeLabels(cloud.labels),
+      steps,
+      pinned: cloud.pinned === true,
+      createdAt: toMillis(cloud.clientCreatedAt ?? cloud.createdAt),
+      updatedAt: toMillis(cloud.clientUpdatedAt ?? cloud.updatedAt)
+    };
+    const existing = byId.get(id);
+    if (!existing || normalized.updatedAt > (Number(existing.updatedAt) || 0)) {
+      byId.set(id, normalized);
+    }
+  }
+  return sortChains([...byId.values()]).slice(0, SCHEMA_LIMITS.SYNC_CHAINS_LIMIT);
+}
+
