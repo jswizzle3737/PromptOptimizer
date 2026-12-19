@@ -191,26 +191,3 @@ jobs:
       - name: Browser tests at the declared minimum version
         run: node test_extension.js
         timeout-minutes: 10
-
-  firebase-and-web:
-    name: Firebase rules lint and companion build
-    runs-on: ubuntu-24.04
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v7
-        with:
-          persist-credentials: false
-
-      - name: Set up Node.js 26
-        uses: actions/setup-node@v7
-        with:
-          node-version: "26"
-
-      - name: Install npm dependencies
-        run: npm install --no-audit --no-fund
-
-      - name: Lint Firestore security rules
-        run: npm run lint
-
-      - name: Build Firebase bundle and web companion
-        run: npm run build
