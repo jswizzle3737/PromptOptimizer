@@ -65,15 +65,22 @@ function isValidUserProfile(data: Record<string, unknown>, auth: AuthContext): b
     && typeof data.updatedAt === 'symbol';
 }
 
+const VALID_TARGETS = new Set([
+  '', 'claude', 'openai', 'gemini', 'perplexity', 'deepseek', 'grok', 'copilot', 'mistral'
+]);
+
 function isValidUserPreferences(data: Record<string, unknown>, auth: AuthContext): boolean {
-  const keys = [
+  const requiredKeys = [
     'uid', 'uiMode', 'theme', 'modeId', 'optimizationIntensity', 'outputLanguage',
     'preferredFramework', 'variantCount', 'maxHistoryItems', 'recordHistory',
     'enableFloatingWidget', 'quickRepairEnabled', 'suggestedRepliesEnabled',
     'showDiffView', 'autoFramework', 'replyLocale', 'emailLocale',
     'replyTone', 'replyLength', 'favoriteActions', 'createdAt', 'updatedAt'
   ];
-  return hasExactKeys(data, keys)
+  const allowedKeys = new Set([...requiredKeys, 'preferredTarget']);
+  const actualKeys = Object.keys(data);
+  return requiredKeys.every(k => Object.hasOwn(data, k))
+    && actualKeys.every(k => allowedKeys.has(k))
     && isValidId(data.uid) && data.uid === auth.uid
     && typeof data.uiMode === 'string' && data.uiMode.length <= 16 && ['simple', 'advanced'].includes(data.uiMode)
     && typeof data.theme === 'string' && data.theme.length >= 1 && data.theme.length <= 32 && VALID_SLUG.test(data.theme)
@@ -81,6 +88,7 @@ function isValidUserPreferences(data: Record<string, unknown>, auth: AuthContext
     && typeof data.optimizationIntensity === 'string' && data.optimizationIntensity.length <= 16 && ['light', 'balanced', 'aggressive'].includes(data.optimizationIntensity)
     && typeof data.outputLanguage === 'string' && data.outputLanguage.length >= 1 && data.outputLanguage.length <= 32
     && typeof data.preferredFramework === 'string' && data.preferredFramework.length >= 1 && data.preferredFramework.length <= 64 && VALID_ID.test(data.preferredFramework)
+    && (!Object.hasOwn(data, 'preferredTarget') || (typeof data.preferredTarget === 'string' && data.preferredTarget.length <= 24 && VALID_TARGETS.has(data.preferredTarget)))
     && Number.isInteger(data.variantCount) && (data.variantCount as number) >= 1 && (data.variantCount as number) <= 3
     && Number.isInteger(data.maxHistoryItems) && (data.maxHistoryItems as number) >= 5 && (data.maxHistoryItems as number) <= 100
     && typeof data.recordHistory === 'boolean'
@@ -262,7 +270,7 @@ function evaluateRule(ctx: EvalContext): 'ALLOWED' | 'PERMISSION_DENIED' {
       const e = ctx.existing!;
       const allowed = new Set([
         'uiMode', 'theme', 'modeId', 'optimizationIntensity', 'outputLanguage',
-        'preferredFramework', 'variantCount', 'maxHistoryItems', 'recordHistory',
+        'preferredFramework', 'preferredTarget', 'variantCount', 'maxHistoryItems', 'recordHistory',
         'enableFloatingWidget', 'quickRepairEnabled', 'suggestedRepliesEnabled',
         'showDiffView', 'autoFramework', 'replyLocale', 'emailLocale',
         'replyTone', 'replyLength', 'favoriteActions', 'updatedAt'
@@ -712,5 +720,29 @@ test('VariablePreset allows owner CRUD and enforces bounded valuesJson and immut
   assert.equal(evaluateRule({
     op: 'create', path: '/users/user_a/presets/pre_evil',
     auth: verifiedAttacker, incoming: preset()
+  }), 'PERMISSION_DENIED');
+});
+
+test('UserPreferences allows allowlisted preferredTarget and rejects unknown model IDs', () => {
+  const oldTime = Symbol('old');
+  assert.match(rulesSource, /preferredTarget/);
+
+  assert.equal(evaluateRule({
+    op: 'create', path: '/users/user_a/preferences/portable',
+    auth: verifiedA,
+    incoming: { ...validPreferences('user_a'), preferredTarget: 'claude' }
+  }), 'ALLOWED');
+
+  assert.equal(evaluateRule({
+    op: 'update', path: '/users/user_a/preferences/portable',
+    auth: verifiedA,
+    existing: { ...validPreferences('user_a'), createdAt: oldTime, updatedAt: oldTime },
+    incoming: { ...validPreferences('user_a'), preferredTarget: 'perplexity', createdAt: oldTime, updatedAt: SERVER_TIME }
+  }), 'ALLOWED');
+
+  assert.equal(evaluateRule({
+    op: 'create', path: '/users/user_a/preferences/portable',
+    auth: verifiedA,
+    incoming: { ...validPreferences('user_a'), preferredTarget: 'unknown-model' }
   }), 'PERMISSION_DENIED');
 });

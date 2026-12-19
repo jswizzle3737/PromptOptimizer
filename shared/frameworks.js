@@ -10,6 +10,7 @@
 import { hasIcon, isEmoji } from './icons.js';
 import { modeInstructions, recommendMode, resolveMode, RESPONSE_STYLE } from './modes.js';
 import { concise } from './action-engine.js';
+import { getTargetProfileById, adaptOfflinePromptForTarget } from './target-profiles.js';
 
 const LEGACY_DEFAULT_FRAMEWORKS = [
   {
@@ -570,14 +571,18 @@ export function generateOfflineOptimization(rawPrompt, frameworkId = 'smart-expa
   // over the template with a function replacer: a string replacement would
   // interpret `$&` / `$'` in the user's text, and chained passes would
   // re-substitute any `{{persona}}` the user typed.
-  // Resolve 'auto' task mode locally so Auto actually applies task-specific guidance.
+  const targetProfile = options.targetProfile || getTargetProfileById(options.targetId);
+  const effectiveTargetNote = options.targetNote || targetProfile?.offlineNote || '';
   const resolvedModeId = options.modeId ? resolveMode(options.modeId, trimmed) : 'general';
   const mode = resolvedModeId && resolvedModeId !== 'general' ? modeInstructions(resolvedModeId) : '';
   const responseSection = '\n\n### Response\n- ' + (mode ? mode + '\n- ' : '') + RESPONSE_STYLE;
-  const taskTargetSection = responseSection + (options.targetNote
-    ? `\n\n**Target model note:**\n${options.targetNote}`
+  const taskTargetSection = responseSection + (effectiveTargetNote
+    ? `\n\n**Target model note:**\n${effectiveTargetNote}`
     : '');
   const deepenNote = options.deepen ? buildDeepenNote(trimmed, frameworkId) : '';
+  const finish = text => targetProfile
+    ? adaptOfflinePromptForTarget(text, targetProfile, { frameworkId: fw.id })
+    : text;
 
   if (fw.template && typeof fw.template === 'string') {
     const values = { prompt: trimmed, persona, audience, deliverable };
@@ -585,36 +590,49 @@ export function generateOfflineOptimization(rawPrompt, frameworkId = 'smart-expa
     // Respect the built-in output shape even when a provider falls back to offline.
     // Custom templates retain their normal response section.
     if (fw.isDefault && fw.template === REFRESHED_DEFAULTS[fw.id]?.template) {
-      const note = options.targetNote ? '**Target model note:** ' + options.targetNote : '';
+      const note = effectiveTargetNote ? '**Target model note:** ' + effectiveTargetNote : '';
       const guidance = [mode, RESPONSE_STYLE.replaceAll('\n- ', ' '), note].filter(Boolean).join(' ');
       if (fw.id === 'expert-brief') {
-        return task.trimEnd() + ' ' + guidance + (deepenNote ? ' ' + deepenNote.replace(/^- /gm, '').replace(/\n+/g, ' ') : '');
+        return finish(task.trimEnd() + ' ' + guidance + (deepenNote ? ' ' + deepenNote.replace(/^- /gm, '').replace(/\n+/g, ' ') : ''));
       }
       if (['rtf', 'gc-review'].includes(fw.id)) {
-        return task + '\n- ' + guidance + (deepenNote ? '\n' + deepenNote : '');
+        return finish(task + '\n- ' + guidance + (deepenNote ? '\n' + deepenNote : ''));
       }
       if (fw.id === 'concise') return concise(task);
     }
-    return task + (deepenNote ? '\n\n### Domain checks\n' + deepenNote : '') + taskTargetSection;
+    return finish(task + (deepenNote ? '\n\n### Domain checks\n' + deepenNote : '') + taskTargetSection);
   }
 
   // Never invent an audience or deliverable for a template-free custom framework.
-  return [trimmed, fw.tagline].filter(Boolean).join('\n\n')
+  return finish([trimmed, fw.tagline].filter(Boolean).join('\n\n')
     + (deepenNote ? '\n\n### Domain checks\n' + deepenNote : '')
-    + taskTargetSection;
+    + taskTargetSection);
 }
 
+/* Shared multilingual intent regexes used by both detectPromptIntent and chooseFramework. */
+const RE_SUMMARIZE = /\b(shorten|concise|briefly|terse|summari[sz]e|tl;dr|cut down|condense|resume|résume|kurz|zusammenfassen|riassumi|resuma)\b|简短|总结|要約|요약/iu;
+const RE_LEGAL_REVIEW = /\b(contract|clause|legal|statute|liability|litigation|jurisdiction|compliance|nda|indemnit\w*|governing law|contrat|vertrag|contrato|privacy policy)\b|合同|契約|계약/iu;
+const RE_DEBUG = /\b(debug|troubleshoot|diagnose|root cause|stack trace|exception|regression|postmortem|incident|failover)\b|診断/iu;
+const RE_COMPARE = /\b(compare|trade-?offs?|pros and cons|vs\.?|versus|decision|evaluate|analy[sz]e|investigate|comparer|analizar|analysieren)\b|分析|比较|분석/iu;
+const RE_EXPERT_REVIEW = /\b(review|audit|strategy|design doc|architecture|proposal|recommend|rfc|migration|threat model|security review|revue|revisión)\b|审查|監査|검토/iu;
+const RE_EXTRACT = /\b(csv|json|yaml|table|schema|extract|parse|fields?)\b/iu;
+const RE_DRAFT = /\b(email|e-mail|reply|letter|memo|slack|announcement|brief|courriel|correo)\b|邮件|メール|이메일/iu;
+const RE_FORMAT_CUE = /\bformat\b/iu;
+const RE_PLAN = /\b(plan|roadmap|spec|prd|onboarding|checklist|rollout|strategy)\b/iu;
+const RE_BUILD = /\b(build|implement|create|design|develop|generate|construire|erstelle|desarrollar)\b|构建|作成|구현/iu;
+const RE_EXPLAIN = /\b(explain|teach|walk through|how does|what is|why does)\b/iu;
+
 const INTENT_RULES = [
-  { intent: 'summarize', framework: 'concise', mode: 'general', label: 'condense or summarize', re: /\b(shorten|concise|briefly|terse|summari[sz]e|tl;dr|cut down|condense|digest|resume|résume|kurz|zusammenfassen|riassumi|resuma)\b|简短|总结|要約|요약/iu },
-  { intent: 'review', framework: 'gc-review', mode: 'reasoning', label: 'review or audit', re: /\b(contract|clause|legal|statute|liability|litigation|jurisdiction|compliance|nda|indemnit\w*|governing law|contrat|vertrag|contrato|privacy policy)\b|合同|契約|계약/iu },
-  { intent: 'debug', framework: 'chain-of-thought', mode: 'coding', label: 'diagnose or debug', re: /\b(debug|troubleshoot|diagnose|root cause|stack trace|exception|regression|postmortem|incident|failover)\b|診断/iu },
-  { intent: 'compare', framework: 'chain-of-thought', mode: 'reasoning', label: 'compare or evaluate trade-offs', re: /\b(compare|trade-?offs?|pros and cons|vs\.?|versus|decision|evaluate|analy[sz]e|investigate|comparer|analizar|analysieren)\b|分析|比较|분석/iu },
-  { intent: 'review', framework: 'expert-brief', mode: 'reasoning', label: 'expert review or architecture brief', re: /\b(review|audit|strategy|design doc|architecture|proposal|recommend|rfc|migration|threat model|security review|revue|revisión)\b|审查|監査|검토/iu },
-  { intent: 'extract', framework: 'rtf', mode: 'extraction', label: 'structured data or exact format', re: /\b(csv|json|yaml|table|schema|extract|parse|fields?)\b/iu },
-  { intent: 'draft', framework: 'rtf', mode: 'writing', label: 'message or formatted draft', re: /\b(email|e-mail|reply|letter|memo|slack|announcement|brief|courriel|correo)\b|邮件|メール|이메일/iu },
-  { intent: 'plan', framework: 'create', mode: 'general', label: 'plan or product spec', re: /\b(plan|roadmap|spec|prd|onboarding|checklist|rollout|strategy)\b/iu },
-  { intent: 'create', framework: 'create', mode: 'coding', label: 'build or create deliverable', re: /\b(build|implement|create|design|develop|generate|construire|erstelle|desarrollar)\b|构建|作成|구현/iu },
-  { intent: 'explain', framework: 'smart-expand', mode: 'general', label: 'explain clearly', re: /\b(explain|teach|walk through|how does|what is|why does)\b/iu }
+  { intent: 'summarize', framework: 'concise', mode: 'general', label: 'condense or summarize', re: RE_SUMMARIZE },
+  { intent: 'review', framework: 'gc-review', mode: 'reasoning', label: 'review or audit', re: RE_LEGAL_REVIEW },
+  { intent: 'debug', framework: 'chain-of-thought', mode: 'coding', label: 'diagnose or debug', re: RE_DEBUG },
+  { intent: 'compare', framework: 'chain-of-thought', mode: 'reasoning', label: 'compare or evaluate trade-offs', re: RE_COMPARE },
+  { intent: 'review', framework: 'expert-brief', mode: 'reasoning', label: 'expert review or architecture brief', re: RE_EXPERT_REVIEW },
+  { intent: 'extract', framework: 'rtf', mode: 'extraction', label: 'structured data or exact format', re: RE_EXTRACT },
+  { intent: 'draft', framework: 'rtf', mode: 'writing', label: 'message or formatted draft', re: RE_DRAFT },
+  { intent: 'plan', framework: 'create', mode: 'general', label: 'plan or product spec', re: RE_PLAN },
+  { intent: 'create', framework: 'create', mode: 'coding', label: 'build or create deliverable', re: RE_BUILD },
+  { intent: 'explain', framework: 'smart-expand', mode: 'general', label: 'explain clearly', re: RE_EXPLAIN }
 ];
 
 const HAS_CONSTRAINTS_RE = /\b(must|must not|do not|don't|never|only|limit|at most|at least|max|min|exclude|except|avoid|preserve|keep|within|under \d+|no more than)\b/i;
@@ -723,12 +741,12 @@ export function recommendFramework(text, frameworks = DEFAULT_FRAMEWORKS, fallba
 export function chooseFramework(text, frameworks, fallback) {
   const input = String(text ?? '');
   const rules = [
-    ['concise', /\b(shorten|concise|briefly|terse|summari[sz]e|tl;dr|cut down|condense|resume|résume|kurz|zusammenfassen|riassumi|resuma)\b|简短|总结|要約|요약/iu],
-    ['gc-review', /\b(contract|clause|legal|statute|liability|litigation|jurisdiction|compliance|nda|indemnit\w*|governing law|contrat|vertrag|contrato|privacy policy)\b|合同|契約|계약/iu],
-    ['chain-of-thought', /\b(debug|troubleshoot|diagnose|compare|trade-?offs?|root cause|analy[sz]e|investigate|postmortem|incident|failover|decision|evaluate|comparer|analizar|analysieren)\b|分析|比较|診断|분석/iu],
-    ['expert-brief', /\b(review|audit|strategy|design doc|architecture|proposal|recommend|rfc|migration|threat model|security review|revue|revisión)\b|审查|監査|검토/iu],
-    ['rtf', /\b(email|e-mail|reply|letter|memo|csv|json|table|format|schema|courriel|correo|brief)\b|邮件|メール|이메일/iu],
-    ['create', /\b(build|implement|create|design|develop|generate|plan|spec|prd|onboarding|roadmap|construire|erstelle|desarrollar)\b|构建|作成|구현/iu]
+    ['concise', [RE_SUMMARIZE]],
+    ['gc-review', [RE_LEGAL_REVIEW]],
+    ['chain-of-thought', [RE_DEBUG, RE_COMPARE]],
+    ['expert-brief', [RE_EXPERT_REVIEW]],
+    ['rtf', [RE_EXTRACT, RE_DRAFT, RE_FORMAT_CUE]],
+    ['create', [RE_BUILD, RE_PLAN]]
   ];
-  return rules.find(([id, re]) => frameworks.some(f => f.id === id) && re.test(input))?.[0] || fallback;
+  return rules.find(([id, patterns]) => frameworks.some(f => f.id === id) && patterns.some(re => re.test(input)))?.[0] || fallback;
 }

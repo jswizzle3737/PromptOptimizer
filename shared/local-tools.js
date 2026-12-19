@@ -2,6 +2,7 @@ import { LOCALES, SITE_TONES, PROVIDER_DEFAULTS } from './storage.js';
 import { QUICK_ACTIONS } from './preferences.js';
 import { THEMES } from './theme-picker.js';
 import { MODES } from './modes.js';
+import { TARGET_PROFILES } from './target-profiles.js';
 import { gatewayKey, detectSecrets } from './secrets.js';
 
 export const LOCAL_BASE = PROVIDER_DEFAULTS.freellmapi.baseUrl;
@@ -100,7 +101,8 @@ const fields = {
   autoFramework:'boolean', recordHistory:'boolean', enableFloatingWidget:'boolean', quickRepairEnabled:'boolean', suggestedRepliesEnabled:'boolean',
   repliesChatGPT:'boolean', repliesGemini:'boolean', repliesClaude:'boolean', showDiffView:'boolean',
   freellmapiTimeout:[30,45,60,90,120], replyTimeout:[15,30,60,90], replyTone:['Professional','Casual','Direct','Friendly'], replyLength:['Short','Medium','Detailed'],
-  variantCount:[1,2,3], optimizationIntensity:['light','balanced','aggressive']
+  variantCount:[1,2,3], optimizationIntensity:['light','balanced','aggressive'],
+  preferredTarget:['', ...TARGET_PROFILES.map(p => p.id)]
 };
 export function portableSettings(settings) {
   const result = Object.fromEntries(Object.entries(fields).filter(([key, type]) =>

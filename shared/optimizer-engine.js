@@ -964,6 +964,7 @@ export async function optimizePrompt(rawPrompt, options = {}) {
   const meta={quickAction:plan.id,language:plan.language,modeId:effectiveMode,intensity:plan.intensity,profileName:plan.profileName};
   const local = (id=frameworkId) => {
     const base=generateOfflineOptimization(offlineDraft, id, frameworks, {
+      targetProfile,
       targetNote:targetProfile?.offlineNote,
       modeId:effectiveMode,
       deepen: options.deepen !== false

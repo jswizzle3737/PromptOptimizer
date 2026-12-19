@@ -61,7 +61,7 @@ service cloud.firestore {
         ])
         && data.keys().hasOnly([
           'uid', 'uiMode', 'theme', 'modeId', 'optimizationIntensity', 'outputLanguage',
-          'preferredFramework', 'variantCount', 'maxHistoryItems', 'recordHistory',
+          'preferredFramework', 'preferredTarget', 'variantCount', 'maxHistoryItems', 'recordHistory',
           'enableFloatingWidget', 'quickRepairEnabled', 'suggestedRepliesEnabled',
           'showDiffView', 'autoFramework', 'replyLocale', 'emailLocale',
           'replyTone', 'replyLength', 'favoriteActions', 'createdAt', 'updatedAt'
@@ -74,6 +74,7 @@ service cloud.firestore {
         && data.optimizationIntensity is string && data.optimizationIntensity.size() <= 16 && data.optimizationIntensity in ['light', 'balanced', 'aggressive']
         && data.outputLanguage is string && data.outputLanguage.size() >= 1 && data.outputLanguage.size() <= 32
         && data.preferredFramework is string && data.preferredFramework.size() >= 1 && data.preferredFramework.size() <= 64 && data.preferredFramework.matches('^[a-zA-Z0-9_\\-]+$')
+        && (!('preferredTarget' in data) || (data.preferredTarget is string && data.preferredTarget.size() <= 24 && data.preferredTarget in ['', 'claude', 'openai', 'gemini', 'perplexity', 'deepseek', 'grok', 'copilot', 'mistral']))
         && data.variantCount is int && data.variantCount >= 1 && data.variantCount <= 3
         && data.maxHistoryItems is int && data.maxHistoryItems >= 5 && data.maxHistoryItems <= 100
         && data.recordHistory is bool
@@ -257,7 +258,7 @@ service cloud.firestore {
           && incoming().updatedAt == request.time
           && incoming().diff(existing()).affectedKeys().hasOnly([
             'uiMode', 'theme', 'modeId', 'optimizationIntensity', 'outputLanguage',
-            'preferredFramework', 'variantCount', 'maxHistoryItems', 'recordHistory',
+            'preferredFramework', 'preferredTarget', 'variantCount', 'maxHistoryItems', 'recordHistory',
             'enableFloatingWidget', 'quickRepairEnabled', 'suggestedRepliesEnabled',
             'showDiffView', 'autoFramework', 'replyLocale', 'emailLocale',
             'replyTone', 'replyLength', 'favoriteActions', 'updatedAt'

@@ -94,6 +94,12 @@
           "maxLength": 64,
           "pattern": "^[a-zA-Z0-9_\\-]+$"
         },
+        "preferredTarget": {
+          "type": "string",
+          "enum": ["", "claude", "openai", "gemini", "perplexity", "deepseek", "grok", "copilot", "mistral"],
+          "maxLength": 24,
+          "description": "Preferred target AI model profile ID or empty string for any/auto."
+        },
         "variantCount": {
           "type": "integer",
           "description": "Number of rewrites per optimization (1 to 3)."

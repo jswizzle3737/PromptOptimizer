@@ -22478,130 +22478,6 @@ const firebaseClient = /* @__PURE__ */ Object.freeze(/* @__PURE__ */ Object.defi
   updateDoc,
   where
 }, Symbol.toStringTag, { value: "Module" }));
-const OperationType = Object.freeze({
-  CREATE: "create",
-  UPDATE: "update",
-  DELETE: "delete",
-  LIST: "list",
-  GET: "get",
-  WRITE: "write"
-});
-function handleFirestoreError(error, operationType, path, auth2 = null) {
-  const user = (auth2 == null ? void 0 : auth2.currentUser) ?? null;
-  const errInfo = {
-    error: error instanceof Error ? error.message : String(error),
-    authInfo: {
-      userId: (user == null ? void 0 : user.uid) ?? null,
-      email: (user == null ? void 0 : user.email) ?? null,
-      emailVerified: (user == null ? void 0 : user.emailVerified) ?? null,
-      isAnonymous: (user == null ? void 0 : user.isAnonymous) ?? null,
-      tenantId: (user == null ? void 0 : user.tenantId) ?? null,
-      providerInfo: Array.isArray(user == null ? void 0 : user.providerData) ? user.providerData.map((provider) => ({
-        providerId: provider.providerId ?? null,
-        email: provider.email ?? null
-      })) : []
-    },
-    operationType,
-    path
-  };
-  const serialized = JSON.stringify(errInfo);
-  console.error("Firestore Error: ", serialized);
-  throw new Error(serialized);
-}
-function formatFirebaseUserError(error, config = {}) {
-  const raw = error instanceof Error ? error.message : String(error ?? "");
-  let message = raw;
-  try {
-    const parsed = JSON.parse(raw);
-    if (parsed && typeof parsed.error === "string") message = parsed.error;
-  } catch {
-  }
-  if (/Free daily .* \(free tier database\)/i.test(message) && config.projectId && config.firestoreDatabaseId) {
-    return `Daily Firestore free-tier quota exceeded. Upgrade or review usage at https://console.firebase.google.com/project/${config.projectId}/firestore/databases/${config.firestoreDatabaseId}/data?openUpgradeDialog=true`;
-  }
-  if (/Quota exceeded/i.test(message)) {
-    return "Firestore daily quota exceeded. Quotas reset at midnight Pacific time.";
-  }
-  if (/auth\/popup-closed-by-user/i.test(message)) {
-    return "Sign-in popup was closed before completing authentication.";
-  }
-  if (/auth\/cancelled-popup-request/i.test(message)) {
-    return "Another sign-in popup was already open. Please try again.";
-  }
-  if (/auth\/popup-blocked/i.test(message)) {
-    return "Sign-in popup was blocked by the browser. Allow popups and try again.";
-  }
-  if (/auth\/unauthorized-domain/i.test(message)) {
-    return "This origin is not authorized for Google Sign-In in Firebase Auth settings.";
-  }
-  if (/auth\/operation-not-supported-in-this-environment|auth\/web-storage-unsupported/i.test(message)) {
-    return "Google Sign-In requires third-party cookies/storage or opening the app outside an embedded iframe.";
-  }
-  if (/auth\/network-request-failed/i.test(message)) {
-    return "Network error while contacting Google Sign-In. Check your connection or ad blocker and try again.";
-  }
-  if (/auth\/internal-error/i.test(message)) {
-    return "Google Sign-In could not initialize in this window. Try opening the app in a new tab.";
-  }
-  if (/the client is offline/i.test(message) || /unavailable/i.test(message)) {
-    return "Unable to reach Firebase right now. Check your network connection and try again.";
-  }
-  if (/Missing or insufficient permissions/i.test(message)) {
-    return "Permission denied by Firestore security rules. Make sure you are signed in with a verified Google account.";
-  }
-  return message || "Cloud sync operation failed.";
-}
-const PATTERNS = [
-  ["a FreeLLMAPI key", /\bfreellmapi-[A-Za-z0-9_-]{20,}/i],
-  ["an AI provider API key (OpenAI, Anthropic, OpenRouter)", /\bsk-(?:ant-|proj-|or-v1-)?[A-Za-z0-9_-]{20,}/],
-  ["an AWS access key", /\b(?:AKIA|ASIA)[0-9A-Z]{16}\b/],
-  ["a GitHub token", /\b(?:gh[pousr]_[A-Za-z0-9]{36,}|github_pat_[A-Za-z0-9_]{40,})\b/],
-  ["a GitLab token", /\bglpat-[A-Za-z0-9_-]{20,}/],
-  ["a Google API key", /\bAIza[0-9A-Za-z_-]{35}\b/],
-  ["a Slack token", /\bxox[abprs]-[A-Za-z0-9-]{10,}/],
-  ["a Stripe secret key", /\b[rs]k_live_[0-9A-Za-z]{20,}/],
-  ["a JSON Web Token", /\beyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}/],
-  ["a private key", /-----BEGIN (?:[A-Z]+ )*PRIVATE KEY-----/],
-  ["a Hugging Face token", /\bhf_[A-Za-z0-9]{25,}\b/],
-  ["a Perplexity API key", /\bpplx-[A-Za-z0-9]{30,}\b/],
-  ["a Groq API key", /\bgsk_[A-Za-z0-9]{30,}\b/],
-  ["a SendGrid API key", /\bSG\.[A-Za-z0-9_-]{20,}\.[A-Za-z0-9_-]{20,}\b/],
-  ["an npm token", /\bnpm_[A-Za-z0-9]{36}\b/],
-  ["a database URL with credentials", /\b(?:postgres(?:ql)?|mysql|mongodb(?:\+srv)?|redis):\/\/[^:\s/]+:[^@\s]+@[^\s]+/i],
-  ["a password", /\b(?:password|passwd|pwd)\s*[:=]\s*\S{6,}/i]
-];
-function detectSecrets(text) {
-  const s = String(text ?? "");
-  return PATTERNS.filter(([, re]) => re.test(s)).map(([label]) => label);
-}
-function redactCredentials(original) {
-  let text = original.replace(/-----BEGIN (?:[A-Z]+ )*PRIVATE KEY-----[\s\S]*?(?:-----END (?:[A-Z]+ )*PRIVATE KEY-----|$)/g, "[REDACTED]");
-  for (const [, pattern] of PATTERNS) {
-    text = text.replace(new RegExp(pattern.source, pattern.flags + "g"), "[REDACTED]");
-  }
-  text = text.replace(/\b(?:authorization\s*:\s*bearer\s+|(?:api[_-]?key|access[_-]?token|client[_-]?secret)\s*[:=]\s*)[^\s<>,;]{6,}/gi, "[REDACTED]");
-  return text;
-}
-function maskSensitive(value) {
-  const original = String(value ?? "");
-  let text = redactCredentials(original);
-  const table = /* @__PURE__ */ new Map();
-  const ids = /* @__PURE__ */ new Map();
-  const prefix = "PO_" + crypto.randomUUID().replaceAll("-", "").slice(0, 12) + "_";
-  text = text.replace(new RegExp("(?<![\\w+])(?:\\+\\d{1,3}[ .-]?(?:\\(\\d{1,5}\\)[ .-]?)?(?:\\d[ .-]?){6,13}\\d|\\d{10,11}|(?:\\d[ -]?){12,18}\\d)(?!\\w)|\\b[\\w.+%-]{1,64}@[\\w.-]{1,190}\\.[a-z]{2,24}\\b|(?<!\\w)(?:\\+?1[ .-]?)?(?:\\(\\d{3}\\)[ .-]?|\\d{3}[ .-])\\d{3}[ .-]\\d{4}\\b|\\b\\d{3}-\\d{2}-\\d{4}\\b", "gi"), (match) => {
-    if (match.startsWith("+") && match.replace(/\D/g, "").length > 15) return match;
-    if (!ids.has(match)) {
-      const token = prefix + ids.size + "_END";
-      ids.set(match, token);
-      table.set(token, match);
-    }
-    return ids.get(match);
-  });
-  return { text, changed: text !== original, restore: (output) => String(output).replace(/PO_[0-9a-f]{12}_\d+_END/g, (token) => table.get(token) ?? token) };
-}
-function privateHistoryText(text) {
-  return maskSensitive(text).text.replace(/PO_[a-f0-9]{12}_\d+_END/g, "[PRIVATE]");
-}
 const LIMITS = {
   entries: 500,
   title: 120,
@@ -22807,9 +22683,14 @@ function mergeImportedLibrary(existing = [], incoming = [], mode = "merge") {
   const byId = new Map(existing.map((item) => [item.id, { ...item }]));
   let added = 0;
   let updated = 0;
+  const skipped = /* @__PURE__ */ new Set();
   for (const item of incoming) {
     const prev = byId.get(item.id);
     if (!prev) {
+      if (byId.size >= LIMITS.entries) {
+        skipped.add(item.id);
+        continue;
+      }
       byId.set(item.id, { ...item });
       added++;
     } else if ((Number(item.updatedAt) || 0) >= (Number(prev.updatedAt) || 0)) {
@@ -22820,8 +22701,143 @@ function mergeImportedLibrary(existing = [], incoming = [], mode = "merge") {
   return {
     entries: sortLibraryEntries([...byId.values()]).slice(0, LIMITS.entries),
     added,
-    updated
+    updated,
+    skipped
   };
+}
+const OperationType = Object.freeze({
+  CREATE: "create",
+  UPDATE: "update",
+  DELETE: "delete",
+  LIST: "list",
+  GET: "get",
+  WRITE: "write"
+});
+function handleFirestoreError(error, operationType, path, auth2 = null) {
+  const user = (auth2 == null ? void 0 : auth2.currentUser) ?? null;
+  const errInfo = {
+    error: error instanceof Error ? error.message : String(error),
+    authInfo: {
+      userId: (user == null ? void 0 : user.uid) ?? null,
+      email: (user == null ? void 0 : user.email) ?? null,
+      emailVerified: (user == null ? void 0 : user.emailVerified) ?? null,
+      isAnonymous: (user == null ? void 0 : user.isAnonymous) ?? null,
+      tenantId: (user == null ? void 0 : user.tenantId) ?? null,
+      providerInfo: Array.isArray(user == null ? void 0 : user.providerData) ? user.providerData.map((provider) => ({
+        providerId: provider.providerId ?? null,
+        email: provider.email ?? null
+      })) : []
+    },
+    operationType,
+    path
+  };
+  const serialized = JSON.stringify(errInfo);
+  console.error("Firestore Error: ", serialized);
+  throw new Error(serialized);
+}
+function formatFirebaseUserError(error, config = {}) {
+  const raw = error instanceof Error ? error.message : String(error ?? "");
+  let message = raw;
+  try {
+    const parsed = JSON.parse(raw);
+    if (parsed && typeof parsed.error === "string") message = parsed.error;
+  } catch {
+  }
+  if (/Free daily .* \(free tier database\)/i.test(message) && config.projectId && config.firestoreDatabaseId) {
+    return `Daily Firestore free-tier quota exceeded. Upgrade or review usage at https://console.firebase.google.com/project/${config.projectId}/firestore/databases/${config.firestoreDatabaseId}/data?openUpgradeDialog=true`;
+  }
+  if (/Quota exceeded/i.test(message)) {
+    return "Firestore daily quota exceeded. Quotas reset at midnight Pacific time.";
+  }
+  if (message === "auth/email-not-verified") {
+    return "Verify your email address before syncing, then sign in again.";
+  }
+  if (/auth\/popup-closed-by-user/i.test(message)) {
+    return "Sign-in popup was closed before completing authentication.";
+  }
+  if (/auth\/cancelled-popup-request/i.test(message)) {
+    return "Another sign-in popup was already open. Please try again.";
+  }
+  if (/auth\/popup-blocked/i.test(message)) {
+    return "Sign-in popup was blocked by the browser. Allow popups and try again.";
+  }
+  if (/auth\/unauthorized-domain/i.test(message)) {
+    return "This origin is not authorized for Google Sign-In in Firebase Auth settings.";
+  }
+  if (/auth\/operation-not-supported-in-this-environment|auth\/web-storage-unsupported/i.test(message)) {
+    return "Google Sign-In requires third-party cookies/storage or opening the app outside an embedded iframe.";
+  }
+  if (/auth\/network-request-failed/i.test(message)) {
+    return "Network error while contacting Google Sign-In. Check your connection or ad blocker and try again.";
+  }
+  if (/auth\/internal-error/i.test(message)) {
+    return "Google Sign-In could not initialize in this window. Try opening the app in a new tab.";
+  }
+  if (/the client is offline/i.test(message) || /unavailable/i.test(message)) {
+    return "Unable to reach Firebase right now. Check your network connection and try again.";
+  }
+  if (/Missing or insufficient permissions/i.test(message)) {
+    return "Permission denied by Firestore security rules. Make sure you are signed in with a verified Google account.";
+  }
+  return message || "Cloud sync operation failed.";
+}
+const LITERALS = [
+  ["a FreeLLMAPI key", /\bfreellmapi-[A-Za-z0-9_-]{20,}/i],
+  ["an AI provider API key (OpenAI, Anthropic, OpenRouter)", /\bsk-(?:ant-|proj-|or-v1-)?[A-Za-z0-9_-]{20,}/],
+  ["an AWS access key", /\b(?:AKIA|ASIA)[0-9A-Z]{16}\b/],
+  ["a GitHub token", /\b(?:gh[pousr]_[A-Za-z0-9]{36,}|github_pat_[A-Za-z0-9_]{40,})\b/],
+  ["a GitLab token", /\bglpat-[A-Za-z0-9_-]{20,}/],
+  ["a Google API key", /\bAIza[0-9A-Za-z_-]{35}\b/],
+  ["a Slack token", /\bxox[abprs]-[A-Za-z0-9-]{10,}/],
+  ["a Stripe secret key", /\b[rs]k_live_[0-9A-Za-z]{20,}/],
+  ["a JSON Web Token", /\beyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}/],
+  ["a private key", /-----BEGIN (?:[A-Z]+ )*PRIVATE KEY-----/],
+  ["a Hugging Face token", /\bhf_[A-Za-z0-9]{25,}\b/],
+  ["a Perplexity API key", /\bpplx-[A-Za-z0-9]{30,}\b/],
+  ["a Groq API key", /\bgsk_[A-Za-z0-9]{30,}\b/],
+  ["a SendGrid API key", /\bSG\.[A-Za-z0-9_-]{20,}\.[A-Za-z0-9_-]{20,}\b/],
+  ["an npm token", /\bnpm_[A-Za-z0-9]{36}\b/],
+  ["a database URL with credentials", /\b(?:postgres(?:ql)?|mysql|mongodb(?:\+srv)?|redis):\/\/[^:\s/]+:[^@\s]+@[^\s]+/i],
+  ["an HTTP Basic credential", /\b(?:proxy-)?authorization["']?\s*[:=]\s*["']?Basic\s+[A-Za-z0-9+/]{4,}={0,2}(?=\s|["'`;,]|$)/i]
+];
+const PASSWORD = /\b(?:password|passwd|pwd)\s*[:=]\s*\S{6,}/i;
+const PATTERNS = [...LITERALS, ["a password", PASSWORD]];
+function detectSecrets(text) {
+  const s = String(text ?? "");
+  return PATTERNS.filter(([, re]) => re.test(s)).map(([label]) => label);
+}
+function redactCredentialLiterals(original) {
+  let text = original.replace(/-----BEGIN (?:[A-Z]+ )*PRIVATE KEY-----[\s\S]*?(?:-----END (?:[A-Z]+ )*PRIVATE KEY-----|$)/g, "[REDACTED]");
+  for (const [, pattern] of LITERALS) {
+    text = text.replace(new RegExp(pattern.source, pattern.flags + "g"), "[REDACTED]");
+  }
+  return text;
+}
+function redactCredentials(original) {
+  let text = redactCredentialLiterals(original);
+  text = text.replace(new RegExp(PASSWORD.source, "gi"), "[REDACTED]");
+  text = text.replace(/\b(?:authorization\s*:\s*bearer\s+|(?:api[_-]?key|access[_-]?token|client[_-]?secret)\s*[:=]\s*)[^\s<>,;]{6,}/gi, "[REDACTED]");
+  return text;
+}
+function maskSensitive(value) {
+  const original = String(value ?? "");
+  let text = redactCredentials(original);
+  const table = /* @__PURE__ */ new Map();
+  const ids = /* @__PURE__ */ new Map();
+  const prefix = "PO_" + crypto.randomUUID().replaceAll("-", "").slice(0, 12) + "_";
+  text = text.replace(new RegExp("(?<![\\w+])(?:\\+\\d{1,3}[ .-]?(?:\\(\\d{1,5}\\)[ .-]?)?(?:\\d[ .-]?){6,13}\\d|\\d{10,11}|(?:\\d[ -]?){12,18}\\d)(?!\\w)|\\b[\\w.+%-]{1,64}@[\\w.-]{1,190}\\.[a-z]{2,24}\\b|(?<!\\w)(?:\\+?1[ .-]?)?(?:\\(\\d{3}\\)[ .-]?|\\d{3}[ .-])\\d{3}[ .-]\\d{4}\\b|\\b\\d{3}-\\d{2}-\\d{4}\\b", "gi"), (match) => {
+    if (match.startsWith("+") && match.replace(/\D/g, "").length > 15) return match;
+    if (!ids.has(match)) {
+      const token = prefix + ids.size + "_END";
+      ids.set(match, token);
+      table.set(token, match);
+    }
+    return ids.get(match);
+  });
+  return { text, changed: text !== original, restore: (output) => String(output).replace(/PO_[0-9a-f]{12}_\d+_END/g, (token) => table.get(token) ?? token) };
+}
+function privateHistoryText(text) {
+  return maskSensitive(text).text.replace(/PO_[a-f0-9]{12}_\d+_END/g, "[PRIVATE]");
 }
 const PROMPT_LANGUAGES = [
   "Auto",
@@ -23678,7 +23694,7 @@ function mergeSavedPrompts(localEntries = [], cloudEntries = []) {
       byId.set(normalized.id, (existing == null ? void 0 : existing.versions) ? { ...normalized, versions: existing.versions } : normalized);
     }
   }
-  return [...byId.values()].sort((a, b) => Number(Boolean(b.pinned)) - Number(Boolean(a.pinned)) || (Number(b.updatedAt) || 0) - (Number(a.updatedAt) || 0)).slice(0, LIMITS.entries);
+  return [...byId.values()].sort((a, b) => Number(Boolean(b.pinned)) - Number(Boolean(a.pinned)) || (Number(b.updatedAt) || 0) - (Number(a.updatedAt) || 0));
 }
 function mergeFrameworks(localFrameworks = [], cloudFrameworks = []) {
   const result = localFrameworks.map((f) => ({ ...f }));
@@ -23987,10 +24003,13 @@ function createFirebaseSync(sdk) {
     serverTimestamp: serverTimestamp2
   } = sdk;
   function requireUid(user) {
-    var _a;
-    const uid = (user == null ? void 0 : user.uid) || ((_a = auth2 == null ? void 0 : auth2.currentUser) == null ? void 0 : _a.uid);
-    if (!uid) throw new Error("Sign in with Google to use cloud sync.");
-    return sanitizeDocId(uid, "user");
+    const active = auth2.currentUser;
+    if (!(active == null ? void 0 : active.uid)) throw new Error("Sign in with Google to use cloud sync.");
+    if (active.uid !== (user == null ? void 0 : user.uid)) throw new Error("Account changed. Restart cloud sync.");
+    if (active.emailVerified !== true || user.emailVerified !== true) {
+      throw new Error("auth/email-not-verified");
+    }
+    return sanitizeDocId(active.uid, "user");
   }
   async function ensureUserProfile(user = auth2 == null ? void 0 : auth2.currentUser) {
     const uid = requireUid(user);
@@ -24002,6 +24021,7 @@ function createFirebaseSync(sdk) {
     } catch (error) {
       handleFirestoreError(error, OperationType.GET, path, auth2);
     }
+    requireUid(user);
     if (!snap.exists()) {
       const payload = buildUserProfilePayload(user, { isNew: true, serverTime: serverTimestamp2() });
       try {
@@ -24308,9 +24328,19 @@ function createFirebaseSync(sdk) {
       }
       return true;
     });
-    if (writeLocal == null ? void 0 : writeLocal.saveTombstones) {
-      await writeLocal.saveTombstones(mergedTombstones);
+    const cloudPromptMap = new Map(cloud.prompts.map((p) => [p.id, p]));
+    const cloudVersionIds = new Set((cloud.promptVersions || []).map((v) => sanitizeDocId(v.id, "ver")));
+    const rawMergedPrompts = direction === "push" ? localPrompts.slice() : mergePromptVersions(mergeSavedPrompts(localPrompts, cloud.prompts), cloud.promptVersions || []);
+    const { prompts: mergedPrompts } = applyTombstones({ prompts: rawMergedPrompts, tombstones: mergedTombstones });
+    if (mergedPrompts.length > LIMITS.entries) {
+      throw new Error(`Sync would exceed the ${LIMITS.entries}-prompt limit. Make room in your library and retry.`);
     }
+    async function saveLocal(method, data) {
+      var _a;
+      requireUid(user);
+      await ((_a = writeLocal == null ? void 0 : writeLocal[method]) == null ? void 0 : _a.call(writeLocal, data));
+    }
+    await saveLocal("saveTombstones", mergedTombstones);
     let pushedTombstones = 0;
     if (direction === "push" || direction === "both") {
       const keptTombIds = new Set(mergedTombstones.map((t) => t.id));
@@ -24330,12 +24360,12 @@ function createFirebaseSync(sdk) {
     let nextPreferences = localSettings;
     if (direction === "pull" && cloud.preferences) {
       const patch = extractPortablePatch(cloud.preferences);
-      if (writeLocal == null ? void 0 : writeLocal.saveSettings) await writeLocal.saveSettings(patch);
+      await saveLocal("saveSettings", patch);
       nextPreferences = { ...localSettings, ...patch };
     } else if (direction === "push" || direction === "both") {
       if (direction === "both" && cloud.preferences && !localState.preferLocalSettings) {
         const patch = extractPortablePatch(cloud.preferences);
-        if (writeLocal == null ? void 0 : writeLocal.saveSettings) await writeLocal.saveSettings(patch);
+        await saveLocal("saveSettings", patch);
         nextPreferences = { ...localSettings, ...patch };
       }
       const prefsUnchanged = Boolean(cloud.preferences) && portablePreferencesEqual(nextPreferences, cloud.preferences);
@@ -24343,9 +24373,6 @@ function createFirebaseSync(sdk) {
         await pushPreferences(nextPreferences, user, { knownExisting: Boolean(cloud.preferences), skipProfileCheck: true });
       }
     }
-    const cloudPromptMap = new Map(cloud.prompts.map((p) => [p.id, p]));
-    const cloudVersionIds = new Set((cloud.promptVersions || []).map((v) => sanitizeDocId(v.id, "ver")));
-    const rawMergedPrompts = direction === "push" ? localPrompts.slice() : mergePromptVersions(mergeSavedPrompts(localPrompts, cloud.prompts), cloud.promptVersions || []);
     const cloudFrameworkMap = new Map(cloud.frameworks.map((f) => [f.id, f]));
     const rawMergedFrameworks = direction === "push" ? localFrameworks.slice() : mergeFrameworks(localFrameworks, cloud.frameworks);
     const cloudHistoryIds = new Set(cloud.history.map((h) => h.id));
@@ -24354,21 +24381,19 @@ function createFirebaseSync(sdk) {
     const cloudPresetMap = new Map((cloud.presets || []).map((p) => [sanitizeDocId(p.id, "pre"), p]));
     const rawMergedPresets = direction === "push" ? { ...localPresets } : mergeVariablePresets(localPresets, cloud.presets || []);
     const applied = applyTombstones({
-      prompts: rawMergedPrompts,
       frameworks: rawMergedFrameworks,
       history: rawMergedHistory,
       presets: rawMergedPresets,
       tombstones: mergedTombstones
     });
-    const mergedPrompts = applied.prompts;
     const mergedFrameworks = applied.frameworks;
     const mergedHistory = applied.history;
     const mergedPresets = applied.presets;
     if (direction === "pull" || direction === "both") {
-      if (writeLocal == null ? void 0 : writeLocal.saveLibrary) await writeLocal.saveLibrary(mergedPrompts);
-      if (writeLocal == null ? void 0 : writeLocal.saveFrameworks) await writeLocal.saveFrameworks(mergedFrameworks);
-      if (writeLocal == null ? void 0 : writeLocal.saveHistory) await writeLocal.saveHistory(mergedHistory);
-      if (writeLocal == null ? void 0 : writeLocal.savePresets) await writeLocal.savePresets(mergedPresets);
+      await saveLocal("saveLibrary", mergedPrompts);
+      await saveLocal("saveFrameworks", mergedFrameworks);
+      await saveLocal("saveHistory", mergedHistory);
+      await saveLocal("savePresets", mergedPresets);
     }
     let deletedRemote = 0;
     if (direction === "push" || direction === "both") {
@@ -24480,6 +24505,7 @@ function createFirebaseSync(sdk) {
         }
       }
     }
+    requireUid(user);
     const totalVersions = mergedPrompts.reduce((sum, p) => sum + (Array.isArray(p.versions) ? p.versions.length : 0), 0);
     const totalPresets = Object.values(mergedPresets).reduce((sum, list) => sum + (Array.isArray(list) ? list.length : 0), 0);
     return {
@@ -25548,7 +25574,8 @@ function loadLibrary() {
   return Array.isArray(list) ? sortLibraryEntries(list) : [];
 }
 function saveLocalLibrary(entries) {
-  const sorted = sortLibraryEntries(entries).slice(0, LIMITS.entries);
+  if (entries.length > LIMITS.entries) throw new Error(`The library holds up to ${LIMITS.entries} prompts. Make room and retry.`);
+  const sorted = sortLibraryEntries(entries);
   writeJson(KEYS.library, sorted);
   return sorted;
 }
@@ -25660,9 +25687,10 @@ function restoreDeletedPrompts(entries) {
   const now = Date.now();
   for (const item of entries) {
     byId.set(item.id, { ...item, updatedAt: Math.max(now, (Number(item.updatedAt) || 0) + 1) });
-    removeLocalTombstone("prompt", item.id);
   }
-  return saveLocalLibrary([...byId.values()]);
+  const saved = saveLocalLibrary([...byId.values()]);
+  for (const item of entries) removeLocalTombstone("prompt", item.id);
+  return saved;
 }
 function loadFrameworks() {
   const list = readJson(KEYS.frameworks, DEFAULT_FRAMEWORKS);
@@ -25821,14 +25849,16 @@ function deletePresetForPrompt(promptId, presetId) {
 function applyBackupImport(validated, mode = "merge") {
   let addedPrompts = 0;
   let updatedPrompts = 0;
+  let skipped = /* @__PURE__ */ new Set();
   const revived = [];
   if (validated.library.length || mode === "replace") {
     const res = mergeImportedLibrary(loadLibrary(), validated.library, mode);
     saveLocalLibrary(res.entries);
     addedPrompts = res.added;
     updatedPrompts = res.updated;
+    skipped = res.skipped ?? skipped;
     for (const item of validated.library) {
-      revived.push({ entityType: "prompt", entityId: item.id });
+      if (!skipped.has(item.id)) revived.push({ entityType: "prompt", entityId: item.id });
     }
   }
   if (validated.frameworks.length) {
@@ -25848,9 +25878,10 @@ function applyBackupImport(validated, mode = "merge") {
     saveLocalSettings(validated.preferences);
   }
   if (validated.presets) {
-    const nextPresets = mergeImportedPresets(loadAllPresets(), validated.presets, mode);
+    const presets = Object.fromEntries(Object.entries(validated.presets).filter(([id]) => !skipped.has(id)));
+    const nextPresets = mergeImportedPresets(loadAllPresets(), presets, mode);
     writeJson(KEYS.presets, nextPresets);
-    for (const list of Object.values(validated.presets)) {
+    for (const list of Object.values(presets)) {
       if (!Array.isArray(list)) continue;
       for (const pre of list) {
         if (pre == null ? void 0 : pre.id) revived.push({ entityType: "preset", entityId: pre.id });
@@ -25858,7 +25889,7 @@ function applyBackupImport(validated, mode = "merge") {
     }
   }
   clearImportedTombstones(revived);
-  return { addedPrompts, updatedPrompts, frameworksCount: validated.frameworks.length };
+  return { addedPrompts, updatedPrompts, skippedPrompts: skipped.size, frameworksCount: validated.frameworks.length };
 }
 const cloudSync = createFirebaseSync(firebaseClient);
 const $ = (id) => document.getElementById(id);
@@ -25907,7 +25938,11 @@ function toast(message, tone = "success", opts = {}) {
       var _a;
       clearTimeout(toastTimer);
       el.classList.remove("is-visible");
-      (_a = opts.onAction) == null ? void 0 : _a.call(opts);
+      try {
+        (_a = opts.onAction) == null ? void 0 : _a.call(opts);
+      } catch (error) {
+        toast(error.message, "danger");
+      }
     });
     el.appendChild(btn);
   }
@@ -26262,7 +26297,13 @@ function renderLibrary() {
     });
     card.querySelector('[data-act="versions"]').addEventListener("click", () => openVersionModal(item));
     card.querySelector('[data-act="duplicate"]').addEventListener("click", () => {
-      const copy = duplicateLocalPrompt(item.id);
+      let copy;
+      try {
+        copy = duplicateLocalPrompt(item.id);
+      } catch (error) {
+        toast(error.message, "danger");
+        return;
+      }
       renderLibrary();
       toast(`Duplicated as "${copy.title}"`);
       scheduleAutoSync("duplicate");
@@ -27034,7 +27075,8 @@ function boot() {
     closeImportModal();
     applyThemeId(loadSettings().theme);
     renderAllViews();
-    toast(`Imported: ${summary.addedPrompts} added, ${summary.updatedPrompts} updated`);
+    const skipped = summary.skippedPrompts ? `, ${summary.skippedPrompts} skipped at capacity` : "";
+    toast(`Imported ${summary.addedPrompts} new prompts, ${summary.updatedPrompts} updated${skipped}`);
     scheduleAutoSync("backup import");
   };
   $("import-merge-btn").addEventListener("click", () => finishImport("merge"));
@@ -27273,13 +27315,18 @@ function boot() {
   });
   $("opt-save-btn").addEventListener("click", () => {
     if (!lastOptimized) return;
-    createLocalPrompt({
-      text: lastOptimized.optimized,
-      original: lastOptimized.original,
-      framework: lastOptimized.framework,
-      engine: "offline",
-      labels: [lastOptimized.framework]
-    });
+    try {
+      createLocalPrompt({
+        text: lastOptimized.optimized,
+        original: lastOptimized.original,
+        framework: lastOptimized.framework,
+        engine: "offline",
+        labels: [lastOptimized.framework]
+      });
+    } catch (error) {
+      toast(error.message, "danger");
+      return;
+    }
     renderLibrary();
     toast("Saved to prompt library");
     scheduleAutoSync("saved prompt");

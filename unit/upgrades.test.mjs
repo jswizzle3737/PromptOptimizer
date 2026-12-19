@@ -85,9 +85,36 @@ test('detectPromptIntent and recommendFramework identify intent, domain, and com
   assert.match(forClaude, /Target model note/i);
   assert.ok(forClaude.includes(claudeProfile.offlineNote));
 
-  // concise never gets domain bloat even with deepen: true
+  // Passing targetId / targetProfile applies deeper model-specific offline formatting
+  const claudeStructured = generateOfflineOptimization('Review our mutual NDA for liability caps.', 'smart-expand', DEFAULT_FRAMEWORKS, {
+    deepen: true,
+    targetId: 'claude'
+  });
+  assert.match(claudeStructured, /<goal>[\s\S]+<\/goal>/);
+  assert.match(claudeStructured, /<scope>[\s\S]+<\/scope>/);
+  assert.match(claudeStructured, /<response>[\s\S]+<\/response>/);
+  assert.match(claudeStructured, /XML-delimited sections/i);
+  assert.ok(claudeStructured.includes(claudeProfile.offlineNote));
+
+  const perplexityOut = generateOfflineOptimization('Research current cloud GPU pricing benchmarks.', 'smart-expand', DEFAULT_FRAMEWORKS, {
+    targetId: 'perplexity'
+  });
+  assert.match(perplexityOut, /publication dates/i);
+
+  const deepseekOut = generateOfflineOptimization('Compare PostgreSQL vs DynamoDB for multi-tenant SaaS.', 'chain-of-thought', DEFAULT_FRAMEWORKS, {
+    targetId: 'deepseek'
+  });
+  assert.match(deepseekOut, /Verify the final answer against every stated constraint/i);
+
+  // expert-brief remains a single plain-language paragraph even for Claude
+  const expertClaude = generateOfflineOptimization('Review our mutual NDA for liability caps.', 'expert-brief', DEFAULT_FRAMEWORKS, {
+    targetId: 'claude'
+  });
+  assert.doesNotMatch(expertClaude, /<goal>|<task>/);
+
+  // concise never gets domain bloat or target XML even with deepen + targetId
   const concisePlain = generateOfflineOptimization('Summarize this release note.', 'concise', DEFAULT_FRAMEWORKS);
-  const conciseDeep = generateOfflineOptimization('Summarize this release note.', 'concise', DEFAULT_FRAMEWORKS, { deepen: true });
+  const conciseDeep = generateOfflineOptimization('Summarize this release note.', 'concise', DEFAULT_FRAMEWORKS, { deepen: true, targetId: 'claude' });
   assert.equal(conciseDeep, concisePlain);
 });
 

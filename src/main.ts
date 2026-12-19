@@ -5,7 +5,9 @@ import '../options/options.css';
 import './companion.css';
 
 import * as firebaseClient from './firebase';
-import { createFirebaseSync, formatFirebaseUserError } from '../shared/firebase-sync-core.js';
+import { createFirebaseSync } from '../shared/firebase-sync-core.js';
+import { createSyncController } from './sync-controller';
+import { initCommandPalette, type CommandItem } from './command-palette';
 import { THEMES, migrateTheme } from '../shared/theme-picker.js';
 import { icon, hydrateIcons, iconValue } from '../shared/icons.js';
 import { escapeHtml } from '../shared/select.js';
@@ -73,25 +75,6 @@ const cloudSync = createFirebaseSync(firebaseClient);
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 
-const AUTO_SYNC_KEY = 'po_companion_auto_sync';
-const AUTO_SYNC_DELAY_MS = 2000;
-const FOCUS_SYNC_COOLDOWN_MS = 30000;
-
-let currentUser: any = null;
-let authReady = false;
-let syncBusy = false;
-let lastSyncAt = 0;
-let autoSyncEnabled = (() => {
-  try {
-    return localStorage.getItem(AUTO_SYNC_KEY) !== '0';
-  } catch {
-    return true;
-  }
-})();
-let autoSyncTimer: ReturnType<typeof setTimeout> | undefined;
-let autoSyncQueued = false;
-let localSettingsDirty = false;
-
 let activeLabel = '';
 let pinnedOnlyFilter = false;
 const selectedIds = new Set<string>();
@@ -105,17 +88,6 @@ let currentClarifyQuestions: string[] = [];
 let activeVersionPromptId = '';
 let selectedVersionId = '';
 let pendingBackup: ReturnType<typeof validateBackupPayload> | null = null;
-
-interface CommandItem {
-  id: string;
-  group: string;
-  title: string;
-  meta: string;
-  search: string;
-  run: () => void;
-}
-let cmdResults: CommandItem[] = [];
-let cmdActiveIndex = 0;
 
 /* ------------------------------------------------------------------ Toast */
 let toastTimer: ReturnType<typeof setTimeout> | undefined;
@@ -165,7 +137,7 @@ function initThemeSelector() {
     const nextTheme = select.value;
     applyThemeId(nextTheme);
     saveLocalSettings({ theme: nextTheme });
-    localSettingsDirty = true;
+    syncController.markSettingsDirty();
     scheduleAutoSync('theme change');
   });
 }
@@ -193,181 +165,28 @@ function updateNavCounts() {
 }
 
 /* ------------------------------------------------------------ Auth / Sync */
-type DotState = 'local' | 'pending' | 'syncing' | 'ok' | 'error' | 'offline';
-
-function setSyncStatus(text: string, dotState: DotState = 'ok') {
-  const statusEl = $('sync-status-text');
-  const dotEl = $('sync-dot');
-  statusEl.textContent = text;
-  statusEl.dataset.state = dotState === 'error' || dotState === 'offline' ? 'error' : 'ok';
-  dotEl.dataset.state = dotState;
-}
-
-function setSyncBusy(nextBusy: boolean) {
-  syncBusy = nextBusy;
-  const disabled = nextBusy || !authReady;
-  for (const id of [
-    'card-signin-btn',
-    'card-sync-btn',
-    'card-pull-btn',
-    'card-push-btn',
-    'card-signout-btn'
-  ]) {
-    const btn = $<HTMLButtonElement>(id);
-    if (btn) btn.disabled = disabled;
+const syncController = createSyncController({
+  cloudSync,
+  toast,
+  applyThemeId,
+  renderAllViews: () => renderAllViews(),
+  store: {
+    loadSettings,
+    saveLocalSettings,
+    loadLibrary,
+    saveLocalLibrary,
+    loadFrameworks,
+    saveLocalFrameworks,
+    loadHistory,
+    saveLocalHistory,
+    loadTombstones,
+    saveLocalTombstones,
+    loadAllPresets,
+    saveAllPresets
   }
-}
+});
 
-function renderAuthUI() {
-  const signedIn = Boolean(authReady && currentUser);
-  $('sync-signed-out').hidden = signedIn;
-  $('sync-signed-in').hidden = !signedIn;
-  $<HTMLInputElement>('auto-sync-toggle').checked = autoSyncEnabled;
-
-  const nameEl = $('account-name');
-  const avatar = $<HTMLImageElement>('account-avatar');
-  if (signedIn) {
-    nameEl.textContent = currentUser.displayName || 'Signed in';
-    nameEl.title = currentUser.email || '';
-    nameEl.hidden = false;
-    if (currentUser.photoURL) {
-      avatar.src = currentUser.photoURL;
-      avatar.hidden = false;
-    } else {
-      avatar.hidden = true;
-    }
-  } else {
-    nameEl.hidden = true;
-    nameEl.title = '';
-    avatar.hidden = true;
-  }
-  setSyncBusy(syncBusy);
-}
-
-function scheduleAutoSync(reason = 'edit') {
-  if (!authReady || !currentUser || !autoSyncEnabled) return;
-  if (typeof navigator !== 'undefined' && navigator.onLine === false) {
-    autoSyncQueued = true;
-    setSyncStatus(`Offline · pending ${reason} will sync when reconnected.`, 'offline');
-    return;
-  }
-  clearTimeout(autoSyncTimer);
-  if (!syncBusy) {
-    setSyncStatus(`Pending ${reason} sync…`, 'pending');
-  }
-  autoSyncTimer = setTimeout(() => {
-    if (syncBusy) {
-      autoSyncQueued = true;
-      return;
-    }
-    void runCloudSync('both', { silent: true });
-  }, AUTO_SYNC_DELAY_MS);
-}
-
-async function runCloudSync(direction: 'both' | 'pull' | 'push' = 'both', opts: { silent?: boolean } = {}) {
-  if (!authReady || !currentUser || syncBusy) return;
-  clearTimeout(autoSyncTimer);
-  autoSyncQueued = false;
-  setSyncBusy(true);
-  setSyncStatus(
-    direction === 'pull' ? 'Pulling from Firestore…' : direction === 'push' ? 'Pushing to Firestore…' : 'Syncing with Firestore…',
-    'syncing'
-  );
-  try {
-    const preferLocalSettings = localSettingsDirty && direction !== 'pull';
-    const report = await cloudSync.syncAll({
-      user: currentUser,
-      direction,
-      localState: {
-        settings: loadSettings(),
-        library: loadLibrary(),
-        frameworks: loadFrameworks(),
-        history: loadHistory(),
-        tombstones: loadTombstones(),
-        presets: loadAllPresets(),
-        preferLocalSettings
-      },
-      writeLocal: {
-        saveSettings: async patch => saveLocalSettings(patch),
-        saveLibrary: async items => saveLocalLibrary(items as SavedPromptItem[]),
-        saveFrameworks: async items => saveLocalFrameworks(items as FrameworkItem[]),
-        saveHistory: async items => saveLocalHistory(items as any[]),
-        saveTombstones: async items => saveLocalTombstones(items as SyncTombstoneItem[]),
-        savePresets: async map => saveAllPresets(map as Record<string, VariablePreset[]>)
-      }
-    });
-    if (preferLocalSettings || direction === 'pull' || direction === 'push') {
-      localSettingsDirty = false;
-    }
-    lastSyncAt = report.syncedAt;
-    const timeStr = new Date(report.syncedAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-    const extras: string[] = [];
-    if (report.counts.versions) extras.push(`${report.counts.versions} versions`);
-    if (report.counts.presets) extras.push(`${report.counts.presets} presets`);
-    if (report.counts.deletedRemote) extras.push(`${report.counts.deletedRemote} deleted`);
-    const extraText = extras.length ? ` · ${extras.join(', ')}` : '';
-    setSyncStatus(
-      `Synced ${timeStr} · ${report.counts.prompts} prompts, ${report.counts.frameworks} frameworks, ${report.counts.history} history${extraText}`,
-      'ok'
-    );
-    applyThemeId(loadSettings().theme);
-    renderAllViews();
-    if (!opts.silent) toast('Cloud sync complete');
-  } catch (error) {
-    const msg = formatFirebaseUserError(error, cloudSync.firebaseConfig);
-    setSyncStatus(msg, 'error');
-    if (!opts.silent) toast(msg, 'danger');
-  } finally {
-    setSyncBusy(false);
-    if (autoSyncQueued && autoSyncEnabled && authReady && currentUser) {
-      autoSyncQueued = false;
-      scheduleAutoSync('queued change');
-    }
-  }
-}
-
-async function handleSignIn() {
-  if (!authReady || syncBusy) return;
-  setSyncBusy(true);
-  setSyncStatus('Opening Google sign-in…', 'syncing');
-  try {
-    const cred = await cloudSync.signInWithGoogle();
-    if (cred?.user) {
-      currentUser = cred.user;
-      await cloudSync.ensureUserProfile(cred.user);
-      renderAuthUI();
-      setSyncBusy(false);
-      await runCloudSync('both');
-      return;
-    }
-  } catch (error) {
-    const msg = formatFirebaseUserError(error, cloudSync.firebaseConfig);
-    setSyncStatus(msg, 'error');
-    toast(msg, 'danger');
-  } finally {
-    setSyncBusy(false);
-  }
-}
-
-async function handleSignOut() {
-  if (!authReady || syncBusy) return;
-  clearTimeout(autoSyncTimer);
-  autoSyncQueued = false;
-  setSyncBusy(true);
-  try {
-    await cloudSync.logOut();
-    currentUser = null;
-    renderAuthUI();
-    setSyncStatus('Signed out · Local browser storage active.', 'local');
-    toast('Signed out', 'neutral');
-  } catch (error) {
-    const msg = formatFirebaseUserError(error, cloudSync.firebaseConfig);
-    setSyncStatus(msg, 'error');
-    toast(msg, 'danger');
-  } finally {
-    setSyncBusy(false);
-  }
-}
+const scheduleAutoSync = (reason = 'edit') => syncController.scheduleAutoSync(reason);
 
 /* ----------------------------------------------------------- Library UI */
 function renderBulkBar(filteredIds: string[]) {
@@ -451,7 +270,7 @@ function renderLibrary() {
   renderBulkBar(filtered.map(item => item.id));
 
   $('lib-summary').textContent = entries.length
-    ? `${entries.length} saved prompt${entries.length === 1 ? '' : 's'}${pinnedCount ? ` · ${pinnedCount} pinned` : ''} · ${currentUser ? 'Cloud sync enabled' : 'Saved locally in this browser'}`
+    ? `${entries.length} saved prompt${entries.length === 1 ? '' : 's'}${pinnedCount ? ` · ${pinnedCount} pinned` : ''} · ${syncController.isSignedIn() ? 'Cloud sync enabled' : 'Saved locally in this browser'}`
     : 'No saved prompts yet. Add your first reusable prompt to start building your library.';
 
   const listEl = $('lib-list');
@@ -825,11 +644,9 @@ function renderOptimizerSelectors() {
       '<option value="">Any model</option>',
       ...TARGET_PROFILES.map(p => `<option value="${escapeHtml(p.id)}">${escapeHtml(p.name)}</option>`)
     ].join('');
-    const savedTarget = String(loadSettings().preferredTarget || '');
-    if (savedTarget && TARGET_PROFILES.some(p => p.id === savedTarget)) {
-      targetSelect.value = savedTarget;
-    }
   }
+  const savedTarget = String(loadSettings().preferredTarget || '');
+  targetSelect.value = savedTarget && TARGET_PROFILES.some(p => p.id === savedTarget) ? savedTarget : '';
 }
 
 function getSelectedTargetProfile() {
@@ -1390,7 +1207,7 @@ function boot() {
     if (!pendingBackup) return;
     const hasPrefs = Boolean(pendingBackup.preferences);
     const summary = applyBackupImport(pendingBackup, mode);
-    if (hasPrefs) localSettingsDirty = true;
+    if (hasPrefs) syncController.markSettingsDirty();
     closeImportModal();
     applyThemeId(loadSettings().theme);
     renderAllViews();
@@ -1501,6 +1318,7 @@ function boot() {
       const output = generateOfflineOptimization(draft, frameworkId, frameworks, {
         modeId,
         deepen,
+        targetProfile,
         targetNote: targetProfile?.offlineNote
       });
       currentVariants = [];
@@ -1530,6 +1348,8 @@ function boot() {
   $('opt-target').addEventListener('change', () => {
     const targetId = $<HTMLSelectElement>('opt-target').value;
     saveLocalSettings({ preferredTarget: targetId });
+    syncController.markSettingsDirty();
+    scheduleAutoSync('target model');
     const profile = getSelectedTargetProfile();
     if (profile) toast(`Tuned for ${profile.name}`, 'neutral');
   });
@@ -1570,6 +1390,7 @@ function boot() {
       const text = generateOfflineOptimization(draft, id, frameworks, {
         modeId,
         deepen,
+        targetProfile,
         targetNote: targetProfile?.offlineNote
       });
       return {
@@ -1694,43 +1515,11 @@ function boot() {
       suggestedRepliesEnabled: $<HTMLInputElement>('pref-suggested-replies').checked,
       recordHistory: $<HTMLInputElement>('pref-record-history').checked
     });
-    localSettingsDirty = true;
+    syncController.markSettingsDirty();
     renderPreferences();
     toast('Preferences saved');
     scheduleAutoSync('preferences');
   });
-
-  $('auto-sync-toggle').addEventListener('change', e => {
-    autoSyncEnabled = (e.currentTarget as HTMLInputElement).checked;
-    try {
-      localStorage.setItem(AUTO_SYNC_KEY, autoSyncEnabled ? '1' : '0');
-    } catch { /* ignore storage errors */ }
-    toast(autoSyncEnabled ? 'Auto-sync enabled' : 'Auto-sync paused', 'neutral');
-    if (autoSyncEnabled && autoSyncQueued) {
-      scheduleAutoSync('queued change');
-    }
-  });
-
-  window.addEventListener('online', () => {
-    if (authReady && currentUser && autoSyncEnabled && autoSyncQueued) {
-      scheduleAutoSync('reconnected changes');
-    }
-  });
-
-  // Background sync on tab focus (throttled >= 30s to protect Firestore quota)
-  document.addEventListener('visibilitychange', () => {
-    if (document.hidden) return;
-    if (!authReady || !currentUser || !autoSyncEnabled || syncBusy) return;
-    if (Date.now() - lastSyncAt >= FOCUS_SYNC_COOLDOWN_MS) {
-      void runCloudSync('both', { silent: true });
-    }
-  });
-
-  $('card-signin-btn').addEventListener('click', handleSignIn);
-  $('card-sync-btn').addEventListener('click', () => runCloudSync('both'));
-  $('card-pull-btn').addEventListener('click', () => runCloudSync('pull'));
-  $('card-push-btn').addEventListener('click', () => runCloudSync('push'));
-  $('card-signout-btn').addEventListener('click', handleSignOut);
 
   // Command Palette (⌘K / Ctrl+K) & Quick Library Search (/)
   const buildCommands = (): CommandItem[] => {
@@ -1769,14 +1558,14 @@ function boot() {
       }
     ];
 
-    if (authReady && currentUser) {
+    if (syncController.isSignedIn()) {
       items.push({
         id: 'act-sync',
         group: 'Actions',
         title: 'Sync with Firebase now',
         meta: 'Cloud sync',
         search: 'sync firebase cloud pull push',
-        run: () => void runCloudSync('both')
+        run: () => void syncController.runCloudSync('both')
       });
     }
 
@@ -1835,6 +1624,8 @@ function boot() {
         run: () => {
           $<HTMLSelectElement>('opt-target').value = profile.id;
           saveLocalSettings({ preferredTarget: profile.id });
+          syncController.markSettingsDirty();
+          scheduleAutoSync('target model');
           activateTab('optimizer');
           toast(`Tuned for ${profile.name}`, 'neutral');
         }
@@ -1860,179 +1651,23 @@ function boot() {
     return items;
   };
 
-  const renderCommandList = () => {
-    const q = $<HTMLInputElement>('cmd-input').value.trim().toLowerCase();
-    const all = buildCommands();
-    cmdResults = q
-      ? all.filter(item => item.title.toLowerCase().includes(q) || item.search.toLowerCase().includes(q)).slice(0, 30)
-      : all.slice(0, 24);
-    if (cmdActiveIndex >= cmdResults.length) cmdActiveIndex = 0;
-
-    const listEl = $('cmd-list');
-    listEl.innerHTML = '';
-    if (!cmdResults.length) {
-      listEl.innerHTML = '<div class="pc-cmd-empty">No matching commands or prompts.</div>';
-      return;
-    }
-
-    let lastGroup = '';
-    cmdResults.forEach((item, idx) => {
-      if (item.group !== lastGroup) {
-        lastGroup = item.group;
-        const head = document.createElement('div');
-        head.className = 'pc-cmd-group';
-        head.textContent = item.group;
-        listEl.appendChild(head);
-      }
-      const btn = document.createElement('button');
-      btn.type = 'button';
-      btn.role = 'option';
-      btn.className = `pc-cmd-item${idx === cmdActiveIndex ? ' is-active' : ''}`;
-      btn.setAttribute('aria-selected', String(idx === cmdActiveIndex));
-      btn.innerHTML = `
-        <span class="pc-cmd-item__title">${escapeHtml(item.title)}</span>
-        <span class="pc-cmd-item__meta">${escapeHtml(item.meta)}</span>
-      `;
-      btn.addEventListener('mouseenter', () => {
-        cmdActiveIndex = idx;
-        listEl.querySelectorAll('.pc-cmd-item').forEach((el, i) => {
-          el.classList.toggle('is-active', i === idx);
-          el.setAttribute('aria-selected', String(i === idx));
-        });
-      });
-      btn.addEventListener('click', () => {
-        closeCommandPalette();
-        item.run();
-      });
-      listEl.appendChild(btn);
-    });
-  };
-
-  const openCommandPalette = () => {
-    $<HTMLInputElement>('cmd-input').value = '';
-    cmdActiveIndex = 0;
-    $('cmd-modal-backdrop').hidden = false;
-    renderCommandList();
-    $<HTMLInputElement>('cmd-input').focus();
-  };
-
-  const closeCommandPalette = () => {
-    $('cmd-modal-backdrop').hidden = true;
-  };
-
-  $('cmd-palette-btn').addEventListener('click', openCommandPalette);
-  $('cmd-modal-close').addEventListener('click', closeCommandPalette);
-  $('cmd-modal-backdrop').addEventListener('click', e => {
-    if (e.target === $('cmd-modal-backdrop')) closeCommandPalette();
-  });
-  $('cmd-input').addEventListener('input', () => {
-    cmdActiveIndex = 0;
-    renderCommandList();
-  });
-  const updateCommandActiveItem = (scroll = false) => {
-    const items = $('cmd-list').querySelectorAll<HTMLElement>('.pc-cmd-item');
-    items.forEach((el, i) => {
-      const active = i === cmdActiveIndex;
-      el.classList.toggle('is-active', active);
-      el.setAttribute('aria-selected', String(active));
-      if (active && scroll) el.scrollIntoView({ block: 'nearest' });
-    });
-  };
-
-  $('cmd-input').addEventListener('keydown', e => {
-    if (!cmdResults.length) return;
-    if (e.key === 'ArrowDown') {
-      e.preventDefault();
-      cmdActiveIndex = (cmdActiveIndex + 1) % cmdResults.length;
-      updateCommandActiveItem(true);
-    } else if (e.key === 'ArrowUp') {
-      e.preventDefault();
-      cmdActiveIndex = (cmdActiveIndex - 1 + cmdResults.length) % cmdResults.length;
-      updateCommandActiveItem(true);
-    } else if (e.key === 'Enter') {
-      e.preventDefault();
-      const hit = cmdResults[cmdActiveIndex];
-      if (hit) {
-        closeCommandPalette();
-        hit.run();
-      }
-    }
-  });
-
-  document.addEventListener('keydown', e => {
-    if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
-      e.preventDefault();
-      if ($('cmd-modal-backdrop').hidden) openCommandPalette();
-      else closeCommandPalette();
-      return;
-    }
-    const target = e.target as HTMLElement | null;
-    const isEditable = target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT' || target.isContentEditable);
-    if (e.key === '/' && !e.metaKey && !e.ctrlKey && !e.altKey && !isEditable) {
-      const anyModalOpen = [
-        'prompt-modal-backdrop',
-        'fw-modal-backdrop',
-        'var-modal-backdrop',
-        'ver-modal-backdrop',
-        'import-modal-backdrop',
-        'cmd-modal-backdrop'
-      ].some(id => !$(id).hidden);
-      if (!anyModalOpen) {
-        e.preventDefault();
-        activateTab('library');
-        $<HTMLInputElement>('lib-search').focus();
-      }
-      return;
-    }
-    if (e.key === 'Escape') {
-      if (!$('cmd-modal-backdrop').hidden) closeCommandPalette();
-      if (!$('prompt-modal-backdrop').hidden) closePromptModal();
-      if (!$('fw-modal-backdrop').hidden) closeFrameworkModal();
-      if (!$('var-modal-backdrop').hidden) closeVarModal();
-      if (!$('ver-modal-backdrop').hidden) closeVersionModal();
-      if (!$('import-modal-backdrop').hidden) closeImportModal();
-    }
+  initCommandPalette({
+    getCommands: buildCommands,
+    onQuickLibrarySearch: () => {
+      activateTab('library');
+      $<HTMLInputElement>('lib-search').focus();
+    },
+    modalClosers: [
+      { backdropId: 'prompt-modal-backdrop', close: closePromptModal },
+      { backdropId: 'fw-modal-backdrop', close: closeFrameworkModal },
+      { backdropId: 'var-modal-backdrop', close: closeVarModal },
+      { backdropId: 'ver-modal-backdrop', close: closeVersionModal },
+      { backdropId: 'import-modal-backdrop', close: closeImportModal }
+    ]
   });
 
   renderAllViews();
-  setSyncStatus('Connecting to Firebase…', 'local');
-  setSyncBusy(true);
-
-  cloudSync.onConnectionStateChange?.(state => {
-    if (!authReady || currentUser || syncBusy) return;
-    if (state === 'offline') {
-      setSyncStatus('Offline · Local browser storage active.', 'offline');
-    } else if (state === 'connected') {
-      setSyncStatus('Local mode · Sign in to sync across devices.', 'local');
-    }
-  });
-
-  cloudSync.subscribeAuth(
-    user => {
-      authReady = true;
-      currentUser = user;
-      setSyncBusy(false);
-      renderAuthUI();
-      if (user) {
-        setSyncStatus('Connected · Ready to sync.', 'ok');
-      } else {
-        const conn = cloudSync.getConnectionState();
-        setSyncStatus(
-          conn === 'offline'
-            ? 'Offline · Local browser storage active.'
-            : 'Local mode · Sign in to sync across devices.',
-          conn === 'offline' ? 'offline' : 'local'
-        );
-      }
-    },
-    err => {
-      authReady = true;
-      currentUser = null;
-      setSyncBusy(false);
-      renderAuthUI();
-      setSyncStatus(formatFirebaseUserError(err, cloudSync.firebaseConfig), 'error');
-    }
-  );
+  syncController.init();
 }
 
 if (document.readyState === 'loading') {

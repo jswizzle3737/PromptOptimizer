@@ -11,6 +11,7 @@ import { THEMES, DEFAULT_THEME, migrateTheme } from './theme-picker.js';
 import { MODES, DEFAULT_MODE } from './modes.js';
 import { DEFAULT_INTENSITY } from './intensity.js';
 import { clampMaxHistory, DEFAULT_SETTINGS } from './storage.js';
+import { TARGET_PROFILES } from './target-profiles.js';
 import { iconValue } from './icons.js';
 
 /** Verbatim constraints from firebase-blueprint.json */
@@ -54,6 +55,7 @@ const ALLOWED_ACTIONS = new Set(QUICK_ACTIONS.map(a => a.id));
 const ALLOWED_THEMES = new Set(THEMES.map(t => t.id));
 const ALLOWED_MODES = new Set(MODES.map(m => m.id));
 const ALLOWED_LANGUAGES = new Set(PROMPT_LANGUAGES);
+const ALLOWED_TARGETS = new Set(['', ...TARGET_PROFILES.map(p => p.id)]);
 
 /**
  * Guarantee a valid Firestore document ID matching `^[a-zA-Z0-9_\-]+$` and <= 128 chars.
@@ -111,6 +113,7 @@ export function buildPreferencesPayload(uid, settings = {}, { isNew = true, serv
   const outputLanguage = ALLOWED_LANGUAGES.has(settings.outputLanguage) ? settings.outputLanguage : 'Auto';
   const preferredFramework = sanitizeDocId(settings.preferredFramework || DEFAULT_SETTINGS.preferredFramework, 'smart-expand')
     .slice(0, SCHEMA_LIMITS.FRAMEWORK_ID_MAX);
+  const preferredTarget = ALLOWED_TARGETS.has(settings.preferredTarget) ? settings.preferredTarget : '';
   const variantCount = [1, 2, 3].includes(Number(settings.variantCount)) ? Number(settings.variantCount) : 1;
   const maxHistoryItems = clampMaxHistory(settings.maxHistoryItems, DEFAULT_SETTINGS.maxHistoryItems);
   const replyLocale = ALLOWED_LANGUAGES.has(settings.replyLocale) ? settings.replyLocale : 'Auto';
@@ -127,6 +130,7 @@ export function buildPreferencesPayload(uid, settings = {}, { isNew = true, serv
     optimizationIntensity,
     outputLanguage,
     preferredFramework,
+    preferredTarget,
     variantCount,
     maxHistoryItems,
     recordHistory: settings.recordHistory !== false,

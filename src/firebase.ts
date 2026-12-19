@@ -20,6 +20,7 @@ import {
   query,
   where,
   limit,
+  writeBatch,
   serverTimestamp
 } from 'firebase/firestore';
 import firebaseConfig from '../firebase-applet-config.json';
@@ -112,5 +113,6 @@ export {
   query,
   where,
   limit,
+  writeBatch,
   serverTimestamp
 };
