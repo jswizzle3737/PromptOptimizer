@@ -96,6 +96,7 @@
       <textarea id="raw-prompt" class="pc-textarea" rows="4"
                 placeholder="What would you like the AI to do?"
                 spellcheck="false"></textarea>
+      <div class="pc-intent-bar" id="intent-bar" aria-live="polite" hidden></div>
     </div>
 
     <button type="button" class="pc-linkbtn project-hint" id="project-hint" hidden></button>
@@ -106,6 +107,11 @@
         <input type="checkbox" id="context-toggle">
         <span class="pc-switch__track"><span class="pc-switch__thumb"></span></span>
         <span class="pc-switch__label">Use page context</span>
+      </label>
+      <label class="pc-switch advanced-only" title="Add domain-specific verification checks when optimizing offline">
+        <input type="checkbox" id="deepen-toggle" checked>
+        <span class="pc-switch__track"><span class="pc-switch__thumb"></span></span>
+        <span class="pc-switch__label">Domain checks</span>
       </label>
       <button type="button" class="pc-btn pc-btn--ghost pc-btn--sm" id="fix-grammar">Fix grammar</button>
       <button type="button" class="pc-btn pc-btn--ghost pc-btn--sm" id="ask-first-btn"

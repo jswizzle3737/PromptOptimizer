@@ -21,9 +21,14 @@ import { detectSecrets, privateHistoryText } from '../shared/secrets.js';
 import { validateReplyContext, allowedReplySender } from '../shared/suggested-replies.js';
 import { createSuggestedRepliesWorker } from './suggested-replies.js';
 import {
-  protectHistory, addHistoryEntry, removeHistoryEntry, clearHistory, saveSettings, getSettings, getSites, optimizationPatch, setPendingPrompt, clearPendingPrompt, SITES_KEY, migrateTheme, isFreeOpenRouterModel, MAX_HISTORY_MAX, HISTORY_TEXT_LIMIT
+  protectHistory, getHistory, addHistoryEntry, removeHistoryEntry, clearHistory, saveSettings, getSettings, getSites, optimizationPatch, setPendingPrompt, clearPendingPrompt, SITES_KEY, migrateTheme, isFreeOpenRouterModel, MAX_HISTORY_MAX, HISTORY_TEXT_LIMIT
 } from '../shared/storage.js';
-import { saveToLibrary, updateLibraryEntry, deleteLibraryEntry, getLibrary, collectLabels, LIBRARY_KEY, LIMITS as LIBRARY_LIMITS, normalizeLabels, deriveTitle } from '../shared/library.js';
+import {
+  saveToLibrary, updateLibraryEntry, deleteLibraryEntry, getLibrary, collectLabels, LIBRARY_KEY,
+  LIMITS as LIBRARY_LIMITS, VERSION_LIMIT, normalizeLabels, deriveTitle,
+  restoreLibraryVersion, bulkUpdateLibraryLabels, bulkPinLibrary, restoreDeletedLibraryEntries,
+  savePreset, deletePreset, replaceAllPresets, replaceTombstones, recordTombstone, recordTombstonesBatch, removeTombstone
+} from '../shared/library.js';
 import { getFrameworks, saveFrameworks, upsertFramework, deleteFramework, resetFrameworksToDefault } from '../shared/frameworks.js';
 
 const MENU_ID = 'promptcraft-optimize-selection';
@@ -452,7 +457,7 @@ async function runRequest(payload = {}, sender, io = {}) {
 
   const result = action === 'refine'
     ? await refinePrompt(text, { ...common, kind, previous, instruction })
-    : await optimizePrompt(text, { ...common, context, variantCount, conversation });
+    : await optimizePrompt(text, { ...common, context, variantCount, conversation, deepen: payload.deepen });
 
   if (io.signal?.aborted) throw new CancelledError();
   if (conversation || io.privateRun) return result;
@@ -580,27 +585,56 @@ const USER_WRITES = new Map([
     return profile;
   }],
   ['saveSettings', patch => saveSettings(patch)],
-  ['clearHistory', () => clearHistory()],
-  ['removeHistoryEntry', id => removeHistoryEntry(id)],
+  ['clearHistory', async () => {
+    const existing = await getHistory();
+    const res = await clearHistory();
+    const ids = existing.map(item => item?.id).filter(Boolean);
+    if (ids.length) await recordTombstonesBatch('history', ids);
+    return res;
+  }],
+  ['removeHistoryEntry', async id => {
+    const res = await removeHistoryEntry(id);
+    if (id) await recordTombstone('history', id);
+    return res;
+  }],
   ['saveToLibrary', entry => saveToLibrary(entry)],
   ['updateLibraryEntry', ({ id, patch }) => updateLibraryEntry(id, patch)],
   ['deleteLibraryEntry', id => deleteLibraryEntry(id)],
+  ['restoreLibraryVersion', ({ promptId, versionId }) => restoreLibraryVersion(promptId, versionId)],
+  ['bulkUpdateLibraryLabels', ({ ids, add, remove }) => bulkUpdateLibraryLabels(ids, { add, remove })],
+  ['bulkPinLibrary', ({ ids, pinned }) => bulkPinLibrary(ids, pinned)],
+  ['restoreDeletedLibraryEntries', entries => restoreDeletedLibraryEntries(entries)],
+  ['savePreset', ({ promptId, name, values }) => savePreset(promptId, name, values)],
+  ['deletePreset', ({ promptId, presetId }) => deletePreset(promptId, presetId)],
+  ['replaceAllPresets', map => replaceAllPresets(map)],
+  ['replaceTombstones', items => replaceTombstones(items)],
+  ['recordTombstone', ({ entityType, entityId }) => recordTombstone(entityType, entityId)],
+  ['removeTombstone', ({ entityType, entityId }) => removeTombstone(entityType, entityId)],
   ['replaceLibrary', async entries => {
     if (!Array.isArray(entries)) throw new Error('Invalid library payload.');
     const clean = entries
       .filter(e => e && typeof e.id === 'string' && typeof e.text === 'string' && e.text.trim())
       .slice(0, LIBRARY_LIMITS.entries)
-      .map(e => ({
-        id: e.id.slice(0, 128),
-        title: (String(e.title ?? '').trim() || deriveTitle(e.text)).slice(0, LIBRARY_LIMITS.title),
-        text: String(e.text).trim().slice(0, LIBRARY_LIMITS.text),
-        original: String(e.original ?? '').trim().slice(0, LIBRARY_LIMITS.text),
-        labels: normalizeLabels(e.labels),
-        framework: String(e.framework ?? '').slice(0, 64),
-        engine: String(e.engine ?? '').slice(0, 64),
-        createdAt: Number(e.createdAt) || Date.now(),
-        updatedAt: Number(e.updatedAt) || Date.now()
-      }));
+      .map(e => {
+        const out = {
+          id: e.id.slice(0, 128),
+          title: (String(e.title ?? '').trim() || deriveTitle(e.text)).slice(0, LIBRARY_LIMITS.title),
+          text: String(e.text).trim().slice(0, LIBRARY_LIMITS.text),
+          original: String(e.original ?? '').trim().slice(0, LIBRARY_LIMITS.text),
+          labels: normalizeLabels(e.labels),
+          framework: String(e.framework ?? '').slice(0, 64),
+          engine: String(e.engine ?? '').slice(0, 64),
+          createdAt: Number(e.createdAt) || Date.now(),
+          updatedAt: Number(e.updatedAt) || Date.now()
+        };
+        if (e.pinned === true) out.pinned = true;
+        if (Array.isArray(e.versions) && e.versions.length) {
+          out.versions = e.versions
+            .filter(v => v && typeof v.text === 'string' && v.text.trim())
+            .slice(0, VERSION_LIMIT);
+        }
+        return out;
+      });
     await chrome.storage.local.set({ [LIBRARY_KEY]: clean });
     return clean;
   }],
@@ -623,7 +657,11 @@ const USER_WRITES = new Map([
   }],
   ['saveFrameworks', frameworks => saveFrameworks(frameworks)],
   ['upsertFramework', framework => upsertFramework(framework)],
-  ['deleteFramework', id => deleteFramework(id)],
+  ['deleteFramework', async id => {
+    const res = await deleteFramework(id);
+    if (id) await recordTombstone('framework', id);
+    return res;
+  }],
   ['resetFrameworksToDefault', () => resetFrameworksToDefault()]
 ]);
 

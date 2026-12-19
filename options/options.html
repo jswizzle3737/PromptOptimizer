@@ -610,6 +610,7 @@
               <p class="pc-card__desc" id="library-summary"></p>
             </div>
             <div class="pc-btnrow">
+              <button type="button" id="library-select-all" class="pc-btn pc-btn--ghost pc-btn--sm">Select all</button>
               <button type="button" id="export-library-btn" class="pc-btn pc-btn--secondary pc-btn--sm">Export</button>
               <button type="button" id="import-library-btn" class="pc-btn pc-btn--secondary pc-btn--sm">Import</button>
               <input type="file" id="import-library-file" accept=".json,application/json" hidden>
@@ -626,6 +627,16 @@
           </div>
 
           <div class="pc-library__labels" id="library-labels" role="group" aria-label="Filter by label"></div>
+
+          <div class="pc-opt-bulk" id="library-bulk-bar" hidden>
+            <span class="pc-badge pc-badge--accent" id="library-bulk-count">0 selected</span>
+            <input type="text" id="library-bulk-tag-input" class="pc-input pc-opt-bulk__input" placeholder="Tag(s), comma-separated" autocomplete="off">
+            <button type="button" id="library-bulk-add-tag" class="pc-btn pc-btn--secondary pc-btn--sm">Add tag</button>
+            <button type="button" id="library-bulk-rm-tag" class="pc-btn pc-btn--ghost pc-btn--sm">Remove tag</button>
+            <button type="button" id="library-bulk-pin" class="pc-btn pc-btn--secondary pc-btn--sm">Pin</button>
+            <button type="button" id="library-bulk-delete" class="pc-btn pc-btn--ghost pc-btn--sm pc-btn--danger-text">Delete</button>
+            <button type="button" id="library-bulk-clear" class="pc-btn pc-btn--ghost pc-btn--sm">Clear</button>
+          </div>
 
           <div class="pc-library" id="library-list"></div>
         </div>
@@ -678,6 +689,11 @@
               <button type="button" id="cloud-pull-btn" class="pc-btn pc-btn--secondary pc-btn--sm">Pull from cloud</button>
               <button type="button" id="cloud-push-btn" class="pc-btn pc-btn--secondary pc-btn--sm">Push to cloud</button>
             </div>
+            <label class="pc-switch" title="Automatically sync local edits to Firebase and refresh when returning to this tab">
+              <input type="checkbox" role="switch" id="cloud-autosync-toggle" checked>
+              <span class="pc-switch__track"><span class="pc-switch__thumb"></span></span>
+              <span class="pc-switch__label">Auto-sync edits &amp; tab focus refresh</span>
+            </label>
           </div>
 
           <div class="pc-cloud-meta">
@@ -867,6 +883,55 @@
         <button type="button" id="save-prompt-btn" class="pc-btn pc-btn--primary pc-btn--md">
           <span data-icon="check" data-icon-size="14"></span> Save prompt
         </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ── Typed template variables & presets modal ────────────────── -->
+  <div class="pc-backdrop" id="opt-var-modal-backdrop" hidden>
+    <div class="pc-modal" role="dialog" aria-modal="true" aria-labelledby="opt-var-modal-title">
+      <div class="pc-modal__header">
+        <h3 class="pc-modal__title" id="opt-var-modal-title">Fill template variables</h3>
+        <button type="button" class="pc-icon-btn" id="opt-var-modal-close" aria-label="Close">
+          <span data-icon="close"></span>
+        </button>
+      </div>
+      <div class="pc-modal__body">
+        <div class="pc-opt-presets" id="opt-var-presets-row" hidden></div>
+        <div class="pc-opt-var-fields" id="opt-var-fields"></div>
+        <div class="pc-opt-preset-save">
+          <input type="text" id="opt-var-preset-name" class="pc-input" maxlength="60" placeholder="Save current values as preset…" autocomplete="off">
+          <button type="button" id="opt-var-save-preset" class="pc-btn pc-btn--secondary pc-btn--sm">Save preset</button>
+        </div>
+        <div class="pc-field">
+          <span class="pc-field__label">Rendered preview</span>
+          <pre class="pc-opt-preview" id="opt-var-preview"></pre>
+        </div>
+      </div>
+      <div class="pc-modal__footer">
+        <button type="button" id="opt-var-cancel" class="pc-btn pc-btn--secondary pc-btn--md">Close</button>
+        <button type="button" id="opt-var-copy" class="pc-btn pc-btn--primary pc-btn--md">
+          <span data-icon="copy" data-icon-size="14"></span> Copy filled prompt
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ── Prompt version history & diff modal ─────────────────────── -->
+  <div class="pc-backdrop" id="opt-ver-modal-backdrop" hidden>
+    <div class="pc-modal" role="dialog" aria-modal="true" aria-labelledby="opt-ver-modal-title">
+      <div class="pc-modal__header">
+        <h3 class="pc-modal__title" id="opt-ver-modal-title">Version history</h3>
+        <button type="button" id="opt-ver-modal-close" aria-label="Close" class="pc-icon-btn">
+          <span data-icon="close"></span>
+        </button>
+      </div>
+      <div class="pc-modal__body">
+        <div class="pc-opt-ver-list" id="opt-ver-list"></div>
+        <div class="pc-opt-diff" id="opt-ver-diff"></div>
+      </div>
+      <div class="pc-modal__footer">
+        <button type="button" id="opt-ver-close" class="pc-btn pc-btn--secondary pc-btn--md">Close</button>
       </div>
     </div>
   </div>

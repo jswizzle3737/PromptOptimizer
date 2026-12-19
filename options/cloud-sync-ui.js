@@ -1,16 +1,38 @@
 /**
  * Cloud Sync section controller for PromptOptimizer Settings (options/options.html).
- * Handles Google Sign-In, auth readiness gating, bidirectional Firestore sync,
- * and clean error reporting without exposing API keys or credentials.
+ * Handles Google Sign-In, auth readiness gating, bidirectional Firestore sync
+ * (including tombstones, prompt versions, and variable presets), auto-sync on edits,
+ * and throttled background sync on tab focus without ever touching API keys.
  */
 
 import { firebaseSync, formatFirebaseUserError } from '../shared/firebase-sync.js';
+
+const AUTOSYNC_KEY = 'promptcraft_cloud_autosync';
+const FOCUS_SYNC_COOLDOWN_MS = 30000;
+const AUTOSYNC_DEBOUNCE_MS = 2200;
+
+function readAutoSyncPref() {
+  try {
+    const raw = localStorage.getItem(AUTOSYNC_KEY);
+    return raw === null ? true : raw === '1';
+  } catch {
+    return true;
+  }
+}
+
+function writeAutoSyncPref(enabled) {
+  try {
+    localStorage.setItem(AUTOSYNC_KEY, enabled ? '1' : '0');
+  } catch {}
+}
 
 export function initCloudSyncUI({
   getSettings,
   getLibrary,
   getFrameworks,
   getHistory,
+  getTombstones,
+  getPresets,
   writeUserData,
   onSynced,
   toast
@@ -23,17 +45,35 @@ export function initCloudSyncUI({
   const syncNowBtn = $('cloud-sync-btn');
   const pullBtn = $('cloud-pull-btn');
   const pushBtn = $('cloud-push-btn');
+  const autoSyncToggle = $('cloud-autosync-toggle');
   const userName = $('cloud-user-name');
   const userEmail = $('cloud-user-email');
   const userAvatar = $('cloud-user-avatar');
   const syncStatus = $('cloud-sync-status');
   const syncCounts = $('cloud-sync-counts');
 
-  if (!signedOutBox || !signedInBox || !signInBtn) return;
+  if (!signedOutBox || !signedInBox || !signInBtn) {
+    return { scheduleAutoSync: () => {}, runSync: async () => {} };
+  }
 
   let currentUser = null;
   let authReady = false;
   let busy = false;
+  let queued = false;
+  let localSettingsDirty = false;
+  let lastSyncAt = 0;
+  let autoSyncTimer = null;
+
+  if (autoSyncToggle) {
+    autoSyncToggle.checked = readAutoSyncPref();
+    autoSyncToggle.addEventListener('change', () => {
+      writeAutoSyncPref(autoSyncToggle.checked);
+    });
+  }
+
+  function isAutoSyncEnabled() {
+    return autoSyncToggle ? autoSyncToggle.checked : true;
+  }
 
   function setStatus(message, isError = false) {
     if (!syncStatus) return;
@@ -66,53 +106,98 @@ export function initCloudSyncUI({
         setStatus('Connected to Firebase. Ready to sync.');
       }
     } else if (authReady) {
-      setStatus('Sign in with Google to sync prompts, frameworks, portable preferences, and sanitized history.');
+      setStatus('Sign in with Google to sync prompts, versions, variable presets, frameworks, portable preferences, and sanitized history.');
       if (syncCounts) syncCounts.textContent = '';
     }
     setBusy(busy);
   }
 
-  async function runSync(direction) {
+  async function runSync(direction = 'both', { silent = false } = {}) {
     if (!authReady || !currentUser || busy) return;
     setBusy(true);
-    const label = direction === 'pull' ? 'Pulling from cloud…' : direction === 'push' ? 'Pushing to cloud…' : 'Syncing with Firebase…';
+    const label = direction === 'pull'
+      ? 'Pulling from cloud…'
+      : direction === 'push'
+        ? 'Pushing to cloud…'
+        : 'Syncing with Firebase…';
     setStatus(label);
     try {
-      const [settings, library, frameworks, history] = await Promise.all([
+      const [settings, library, frameworks, history, tombstones, presets] = await Promise.all([
         getSettings(),
         getLibrary(),
         getFrameworks(),
-        getHistory()
+        getHistory(),
+        getTombstones ? getTombstones() : Promise.resolve([]),
+        getPresets ? getPresets() : Promise.resolve({})
       ]);
 
+      const preferLocalSettings = localSettingsDirty && direction !== 'pull';
       const report = await firebaseSync.syncAll({
         user: currentUser,
         direction,
-        localState: { settings, library, frameworks, history },
+        localState: { settings, library, frameworks, history, tombstones, presets, preferLocalSettings },
         writeLocal: {
           saveSettings: patch => writeUserData('saveSettings', patch),
           saveLibrary: items => writeUserData('replaceLibrary', items),
           saveFrameworks: items => writeUserData('saveFrameworks', items),
-          saveHistory: items => writeUserData('replaceHistory', items)
+          saveHistory: items => writeUserData('replaceHistory', items),
+          saveTombstones: items => writeUserData('replaceTombstones', items),
+          savePresets: map => writeUserData('replaceAllPresets', map)
         }
       });
 
-      const timeStr = new Date(report.syncedAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+      if (preferLocalSettings || direction === 'pull' || direction === 'push') {
+        localSettingsDirty = false;
+      }
+      lastSyncAt = report.syncedAt || Date.now();
+      const timeStr = new Date(lastSyncAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
       setStatus(`Last synced at ${timeStr}.`);
       if (syncCounts) {
+        const versionsPart = report.counts.versions ? ` (${report.counts.versions} versions)` : '';
+        const presetsPart = report.counts.presets ? ` · ${report.counts.presets} presets` : '';
         syncCounts.textContent =
-          `${report.counts.prompts} saved prompts · ${report.counts.frameworks} frameworks · ${report.counts.history} history entries`;
+          `${report.counts.prompts} saved prompts${versionsPart}${presetsPart} · ${report.counts.frameworks} frameworks · ${report.counts.history} history entries`;
       }
       await onSynced?.(report);
-      toast?.('Cloud sync complete');
+      if (!silent) toast?.('Cloud sync complete');
     } catch (error) {
       const msg = formatFirebaseUserError(error, firebaseSync.firebaseConfig);
       setStatus(msg, true);
-      toast?.(msg, 'danger');
+      if (!silent) toast?.(msg, 'danger');
     } finally {
       setBusy(false);
+      if (queued && authReady && currentUser && isAutoSyncEnabled()) {
+        queued = false;
+        scheduleAutoSync();
+      }
     }
   }
+
+  function scheduleAutoSync(kind = 'edit') {
+    if (kind === 'settings') localSettingsDirty = true;
+    if (!authReady || !currentUser || !isAutoSyncEnabled()) return;
+    if (busy) {
+      queued = true;
+      return;
+    }
+    clearTimeout(autoSyncTimer);
+    autoSyncTimer = setTimeout(() => {
+      autoSyncTimer = null;
+      if (!authReady || !currentUser || !isAutoSyncEnabled()) return;
+      if (busy) {
+        queued = true;
+        return;
+      }
+      runSync('both', { silent: true });
+    }, AUTOSYNC_DEBOUNCE_MS);
+  }
+
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState !== 'visible') return;
+    if (!authReady || !currentUser || busy || !isAutoSyncEnabled()) return;
+    if (Date.now() - lastSyncAt < FOCUS_SYNC_COOLDOWN_MS) return;
+    runSync('both', { silent: true });
+  });
 
   signInBtn.addEventListener('click', async () => {
     if (!authReady || busy) return;
@@ -125,6 +210,11 @@ export function initCloudSyncUI({
         await firebaseSync.ensureUserProfile(cred.user);
         renderAuthState();
         toast?.('Signed in with Google');
+        if (isAutoSyncEnabled()) {
+          setBusy(false);
+          await runSync('both', { silent: true });
+          return;
+        }
       }
     } catch (error) {
       const msg = formatFirebaseUserError(error, firebaseSync.firebaseConfig);
@@ -137,10 +227,12 @@ export function initCloudSyncUI({
 
   signOutBtn?.addEventListener('click', async () => {
     if (!authReady || busy) return;
+    clearTimeout(autoSyncTimer);
     setBusy(true);
     try {
       await firebaseSync.logOut();
       currentUser = null;
+      lastSyncAt = 0;
       renderAuthState();
       toast?.('Signed out of cloud sync', 'neutral');
     } catch (error) {
@@ -164,5 +256,10 @@ export function initCloudSyncUI({
     currentUser = user;
     setBusy(false);
     renderAuthState();
+    if (user && isAutoSyncEnabled() && Date.now() - lastSyncAt >= FOCUS_SYNC_COOLDOWN_MS) {
+      runSync('both', { silent: true });
+    }
   });
+
+  return { scheduleAutoSync, runSync };
 }

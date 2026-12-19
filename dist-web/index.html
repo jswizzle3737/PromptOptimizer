@@ -8,52 +8,44 @@
   <meta property="og:title" content="PromptOptimizer">
   <meta property="og:description" content="Turn rough prompts into structured, high-performance ones with Firebase Cloud Sync for saved prompts, custom frameworks, portable preferences, and sanitized history.">
   <link rel="icon" type="image/png" href="/assets/icon-48-DVYLt6Ni.png">
-  <script type="module" crossorigin src="/assets/index-DmjgCb_W.js"></script>
-  <link rel="stylesheet" crossorigin href="/assets/index-DY2_ScSL.css">
+  <script type="module" crossorigin src="/assets/index-BY1GmSrh.js"></script>
+  <link rel="stylesheet" crossorigin href="/assets/index-B1qLdmaS.css">
 </head>
 <body>
-  <div class="pc-lockup">
-    <img class="pc-lockup__logo" src="/assets/logo-B856S0xY.png" alt="">
-    <span class="pc-lockup__word">yourlegalaid</span>
-  </div>
-
   <header class="pc-appbar">
     <div class="pc-brand">
       <span class="pc-brand__mark" data-icon="wand" data-icon-size="16"></span>
       <span>
         <span class="pc-brand__name">PromptOptimizer</span>
-        <span class="pc-brand__sub">Cloud Sync Workspace</span>
+        <span class="pc-brand__sub">Workspace</span>
       </span>
     </div>
 
     <div class="pc-appbar__actions">
+      <button type="button" id="cmd-palette-btn" class="pc-btn pc-btn--secondary pc-btn--sm pc-cmd-trigger" aria-label="Open command palette" title="Command palette (Ctrl/⌘ + K)">
+        <span data-icon="search" data-icon-size="13"></span>
+        <span>Command palette</span>
+        <kbd class="pc-kbd">⌘K</kbd>
+      </button>
       <label class="pc-theme-select-wrap" for="companion-theme">
         <span class="sr-only">Interface design</span>
         <select id="companion-theme" class="pc-input pc-theme-select" aria-label="Interface design"></select>
       </label>
-      <button type="button" id="header-signin-btn" class="pc-btn pc-btn--secondary pc-btn--sm">
-        <span data-icon="cloud" data-icon-size="14"></span>
-        <span>Sign in</span>
-      </button>
-      <button type="button" id="header-sync-btn" class="pc-btn pc-btn--secondary pc-btn--sm" hidden>
-        <span data-icon="refresh" data-icon-size="14"></span>
-        <span>Sync now</span>
-      </button>
     </div>
   </header>
 
   <div class="pc-shell pc-companion-shell">
     <aside class="pc-sidebar">
       <nav class="pc-nav" role="tablist" aria-label="Workspace sections">
-        <span class="pc-label pc-nav__heading">Cloud Workspace</span>
-        <button type="button" role="tab" id="tab-library" class="pc-nav__item is-active" aria-selected="true" aria-controls="panel-library">
+        <span class="pc-label pc-nav__heading">Workspace</span>
+        <button type="button" role="tab" id="tab-optimizer" class="pc-nav__item is-active" aria-selected="true" aria-controls="panel-optimizer">
+          <span data-icon="wand"></span>
+          <span>Quick optimizer</span>
+        </button>
+        <button type="button" role="tab" id="tab-library" class="pc-nav__item" aria-selected="false" aria-controls="panel-library">
           <span data-icon="bookmark"></span>
           <span>Prompt library</span>
           <span class="pc-nav__count" id="nav-count-library">0</span>
-        </button>
-        <button type="button" role="tab" id="tab-optimizer" class="pc-nav__item" aria-selected="false" aria-controls="panel-optimizer">
-          <span data-icon="wand"></span>
-          <span>Quick optimizer</span>
         </button>
         <button type="button" role="tab" id="tab-frameworks" class="pc-nav__item" aria-selected="false" aria-controls="panel-frameworks">
           <span data-icon="layers"></span>
@@ -73,111 +65,194 @@
     </aside>
 
     <main class="pc-content">
-      <!-- Firebase Account & Sync Banner -->
-      <section class="pc-card pc-cloud-hero" aria-label="Firebase cloud sync account">
-        <div id="sync-signed-out" class="pc-cloud-row">
-          <div class="pc-cloud-copy">
-            <h1 class="pc-companion-title">Firebase Cloud Sync</h1>
-            <p class="pc-field__hint">Sign in with Google to sync your saved prompts, custom frameworks, portable preferences, and sanitized history across Chrome installs. API keys never leave your browser.</p>
-          </div>
-          <div class="pc-btnrow">
-            <button type="button" id="card-signin-btn" class="pc-btn pc-btn--primary pc-btn--md">
-              <span data-icon="cloud" data-icon-size="14"></span>
-              <span>Sign in with Google</span>
-            </button>
+      <!-- Compact single-row Cloud Sync Bar -->
+      <section class="pc-syncbar" aria-label="Firebase cloud sync status">
+        <div class="pc-syncbar__left">
+          <span id="sync-dot" class="pc-syncbar__dot" data-state="local" aria-hidden="true"></span>
+          <img id="account-avatar" class="pc-syncbar__avatar" alt="" hidden>
+          <div class="pc-syncbar__copy">
+            <span id="account-name" class="pc-syncbar__name" hidden></span>
+            <p id="sync-status-text" class="pc-syncbar__status" role="status">Connecting to Firebase…</p>
           </div>
         </div>
 
-        <div id="sync-signed-in" class="pc-cloud-signedin" hidden>
-          <div class="pc-cloud-account">
-            <img id="account-avatar" class="pc-cloud-avatar" alt="" hidden>
-            <div class="pc-cloud-identity">
-              <strong id="account-name"></strong>
-              <span id="account-email" class="pc-field__hint"></span>
-            </div>
-            <div class="pc-btnrow">
-              <button type="button" id="card-sync-btn" class="pc-btn pc-btn--primary pc-btn--sm">
-                <span data-icon="refresh" data-icon-size="13"></span>
-                <span>Sync now</span>
-              </button>
-              <button type="button" id="card-pull-btn" class="pc-btn pc-btn--secondary pc-btn--sm">Pull</button>
-              <button type="button" id="card-push-btn" class="pc-btn pc-btn--secondary pc-btn--sm">Push</button>
-              <button type="button" id="card-signout-btn" class="pc-btn pc-btn--ghost pc-btn--sm">Sign out</button>
-            </div>
-          </div>
+        <div id="sync-signed-out" class="pc-syncbar__actions">
+          <button type="button" id="card-signin-btn" class="pc-btn pc-btn--secondary pc-btn--sm">
+            <span data-icon="cloud" data-icon-size="13"></span>
+            <span>Sign in with Google</span>
+          </button>
         </div>
 
-        <div class="pc-cloud-meta">
-          <p id="sync-status-text" class="pc-field__hint" role="status"></p>
+        <div id="sync-signed-in" class="pc-syncbar__actions" hidden>
+          <label class="pc-syncbar__toggle" for="auto-sync-toggle" title="Automatically sync local changes to Firestore after edits">
+            <input type="checkbox" id="auto-sync-toggle" checked>
+            <span>Auto-sync</span>
+          </label>
+          <button type="button" id="card-sync-btn" class="pc-btn pc-btn--primary pc-btn--sm">
+            <span data-icon="refresh" data-icon-size="13"></span>
+            <span>Sync</span>
+          </button>
+          <button type="button" id="card-pull-btn" class="pc-btn pc-btn--ghost pc-btn--sm">Pull</button>
+          <button type="button" id="card-push-btn" class="pc-btn pc-btn--ghost pc-btn--sm">Push</button>
+          <button type="button" id="card-signout-btn" class="pc-btn pc-btn--ghost pc-btn--sm">Sign out</button>
         </div>
       </section>
 
-      <!-- Tab 1: Prompt Library -->
-      <section class="pc-section" id="panel-library" role="tabpanel" aria-labelledby="tab-library">
+      <!-- Tab 1 (Default): Quick Optimizer -->
+      <section class="pc-section" id="panel-optimizer" role="tabpanel" aria-labelledby="tab-optimizer">
+        <header class="pc-section__head pc-section__head--row">
+          <div>
+            <h1 class="pc-page-title">Quick optimizer</h1>
+            <p>Turn a rough prompt into a sharp, structured instruction with live intent detection, domain checks, and editable output.</p>
+          </div>
+        </header>
+
+        <div class="pc-workbench">
+          <div class="pc-card pc-opt-pane">
+            <div class="pc-grid-3">
+              <label class="pc-field" for="opt-framework">
+                <span class="pc-field__label">Framework</span>
+                <select id="opt-framework" class="pc-input"></select>
+              </label>
+              <label class="pc-field" for="opt-mode">
+                <span class="pc-field__label">Task mode</span>
+                <select id="opt-mode" class="pc-input"></select>
+              </label>
+              <label class="pc-field" for="opt-target">
+                <span class="pc-field__label">Target AI</span>
+                <select id="opt-target" class="pc-input"></select>
+              </label>
+            </div>
+
+            <div class="pc-field">
+              <div class="pc-opt-label-row">
+                <span class="pc-field__label">Your draft</span>
+                <span id="opt-draft-score" class="pc-score-inline" aria-live="polite">Score —</span>
+              </div>
+              <textarea id="opt-draft" class="pc-textarea pc-draft-area" rows="6" placeholder="e.g. Review our vendor NDA for liability caps, confidentiality exclusions, and survival terms. (Ctrl/⌘ + Enter to optimize)"></textarea>
+              <div class="pc-meter" aria-hidden="true"><div id="opt-draft-meter-fill" class="pc-meter__fill"></div></div>
+              <div id="opt-secret-warning" class="pc-inline-alert" role="alert" hidden></div>
+              <div id="opt-intent-bar" class="pc-intent-bar" aria-live="polite" hidden></div>
+              <div id="opt-draft-tips" class="pc-tips-row" aria-live="polite"></div>
+            </div>
+
+            <div class="pc-opt-options">
+              <label class="pc-check-inline" for="opt-deepen-toggle">
+                <input type="checkbox" id="opt-deepen-toggle" checked>
+                <span>Add domain-specific checks</span>
+              </label>
+              <button type="button" id="opt-apply-mode-btn" class="pc-link-btn" hidden></button>
+            </div>
+
+            <div class="pc-btnrow">
+              <button type="button" id="opt-run-btn" class="pc-btn pc-btn--primary pc-btn--md">
+                <span data-icon="wand" data-icon-size="14"></span>
+                <span>Optimize</span>
+              </button>
+              <button type="button" id="opt-clarify-btn" class="pc-btn pc-btn--secondary pc-btn--md">
+                <span data-icon="help" data-icon-size="14"></span>
+                <span>Clarify</span>
+              </button>
+              <button type="button" id="opt-variants-btn" class="pc-btn pc-btn--secondary pc-btn--md">
+                <span data-icon="layers" data-icon-size="14"></span>
+                <span>Compare 3</span>
+              </button>
+            </div>
+
+            <div id="opt-clarify-box" class="pc-clarify-box" hidden>
+              <div class="pc-clarify-head">
+                <strong>Quick clarifying questions</strong>
+                <button type="button" id="opt-clarify-close" class="pc-icon-btn" aria-label="Dismiss clarifying questions">
+                  <span data-icon="close" data-icon-size="14"></span>
+                </button>
+              </div>
+              <div id="opt-clarify-fields" class="pc-clarify-fields"></div>
+              <div class="pc-btnrow">
+                <button type="button" id="opt-clarify-apply" class="pc-btn pc-btn--primary pc-btn--sm">Apply &amp; optimize</button>
+              </div>
+            </div>
+          </div>
+
+          <div class="pc-card pc-opt-pane">
+            <div class="pc-opt-label-row">
+              <div>
+                <span class="pc-field__label">Optimized output</span>
+                <span id="opt-result-meta" class="pc-field__hint pc-meta-inline"></span>
+              </div>
+              <div class="pc-seg" role="group" aria-label="Output view mode">
+                <button type="button" id="opt-view-preview" class="pc-seg__btn is-active" aria-pressed="true">Preview</button>
+                <button type="button" id="opt-view-edit" class="pc-seg__btn" aria-pressed="false" disabled>Edit</button>
+                <button type="button" id="opt-view-diff" class="pc-seg__btn" aria-pressed="false" disabled>Diff</button>
+              </div>
+            </div>
+
+            <div id="opt-variants-box" class="pc-variants-box" role="tablist" aria-label="Alternative rewrites" hidden></div>
+            <div id="opt-changes" class="pc-changes-row" aria-live="polite" hidden></div>
+
+            <pre id="opt-output" class="pc-opt-output" aria-live="polite">Write a draft on the left and click Optimize to generate structured output.</pre>
+            <textarea id="opt-output-edit" class="pc-textarea pc-opt-output-edit" rows="10" aria-label="Edit optimized prompt" hidden></textarea>
+            <div id="opt-diff-view" class="pc-diff-view" aria-live="polite" hidden></div>
+
+            <div class="pc-btnrow pc-opt-output-actions">
+              <button type="button" id="opt-save-btn" class="pc-btn pc-btn--primary pc-btn--sm" disabled>
+                <span data-icon="bookmark" data-icon-size="13"></span>
+                <span>Save to library</span>
+              </button>
+              <button type="button" id="opt-copy-btn" class="pc-btn pc-btn--secondary pc-btn--sm" disabled>
+                <span data-icon="copy" data-icon-size="13"></span>
+                <span>Copy</span>
+              </button>
+              <button type="button" id="opt-clear-btn" class="pc-btn pc-btn--ghost pc-btn--sm" disabled>Clear</button>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- Tab 2: Prompt Library -->
+      <section class="pc-section" id="panel-library" role="tabpanel" aria-labelledby="tab-library" hidden>
         <header class="pc-section__head pc-section__head--row">
           <div>
             <h2>Saved prompt library</h2>
-            <p id="lib-summary">Organize reusable prompts with labels. Changes persist locally and sync to Firestore when signed in.</p>
+            <p id="lib-summary">Organize reusable prompts with pinned favorites, version history, and typed template variables.</p>
           </div>
-          <button type="button" id="new-prompt-btn" class="pc-btn pc-btn--primary pc-btn--md">
-            <span data-icon="plus" data-icon-size="14"></span>
-            <span>New prompt</span>
-          </button>
+          <div class="pc-btnrow">
+            <input type="file" id="lib-import-file" accept=".json,application/json" hidden>
+            <button type="button" id="lib-import-btn" class="pc-btn pc-btn--secondary pc-btn--sm">
+              <span data-icon="upload" data-icon-size="14"></span>
+              <span>Import</span>
+            </button>
+            <button type="button" id="lib-export-btn" class="pc-btn pc-btn--secondary pc-btn--sm">
+              <span data-icon="download" data-icon-size="14"></span>
+              <span>Export</span>
+            </button>
+            <button type="button" id="new-prompt-btn" class="pc-btn pc-btn--primary pc-btn--sm">
+              <span data-icon="plus" data-icon-size="14"></span>
+              <span>New prompt</span>
+            </button>
+          </div>
         </header>
 
-        <div class="pc-card">
-          <div class="pc-searchbox pc-searchbox--tight">
-            <span class="pc-searchbox__icon" data-icon="search" data-icon-size="14"></span>
-            <input type="search" id="lib-search" class="pc-input" placeholder="Search titles, prompt text, and labels" aria-label="Search saved prompts" autocomplete="off">
+        <div class="pc-card pc-lib-card">
+          <div class="pc-lib-toolbar">
+            <div class="pc-searchbox pc-searchbox--tight pc-lib-search-wrap">
+              <span class="pc-searchbox__icon" data-icon="search" data-icon-size="14"></span>
+              <input type="search" id="lib-search" class="pc-input" placeholder="Search titles, prompt text, and labels" aria-label="Search saved prompts" autocomplete="off">
+            </div>
+            <button type="button" id="lib-select-all-btn" class="pc-btn pc-btn--ghost pc-btn--sm">Select all</button>
           </div>
+
+          <div id="lib-bulk-bar" class="pc-bulk-bar" role="region" aria-label="Bulk actions" hidden>
+            <span id="lib-bulk-count" class="pc-bulk-count">0 selected</span>
+            <input type="text" id="lib-bulk-tag-input" class="pc-input pc-bulk-input" placeholder="Tag name…" aria-label="Tag name for bulk action">
+            <button type="button" id="lib-bulk-add-tag" class="pc-btn pc-btn--secondary pc-btn--sm">Add tag</button>
+            <button type="button" id="lib-bulk-rm-tag" class="pc-btn pc-btn--ghost pc-btn--sm">Remove tag</button>
+            <button type="button" id="lib-bulk-pin" class="pc-btn pc-btn--ghost pc-btn--sm">Pin</button>
+            <button type="button" id="lib-bulk-delete" class="pc-btn pc-btn--ghost pc-btn--sm pc-btn--danger-text">Delete</button>
+            <button type="button" id="lib-bulk-clear" class="pc-btn pc-btn--ghost pc-btn--sm">Clear</button>
+          </div>
+
           <div class="pc-library__labels" id="lib-labels" role="group" aria-label="Filter by label"></div>
           <div class="pc-library" id="lib-list"></div>
-        </div>
-      </section>
-
-      <!-- Tab 2: Quick Optimizer -->
-      <section class="pc-section" id="panel-optimizer" role="tabpanel" aria-labelledby="tab-optimizer" hidden>
-        <header class="pc-section__head">
-          <h2>Quick optimizer</h2>
-          <p>Structure a rough draft using PromptOptimizer's offline framework templates, then save it straight to your synced library.</p>
-        </header>
-
-        <div class="pc-card pc-opt-card">
-          <div class="pc-grid-2">
-            <label class="pc-field" for="opt-framework">
-              <span class="pc-field__label">Framework</span>
-              <select id="opt-framework" class="pc-input"></select>
-            </label>
-            <label class="pc-field" for="opt-mode">
-              <span class="pc-field__label">Task mode</span>
-              <select id="opt-mode" class="pc-input"></select>
-            </label>
-          </div>
-
-          <label class="pc-field" for="opt-draft">
-            <span class="pc-field__label">Your draft</span>
-            <textarea id="opt-draft" class="pc-textarea" rows="4" placeholder="e.g. Review our vendor NDA for liability caps, confidentiality exclusions, and survival terms."></textarea>
-          </label>
-
-          <div class="pc-btnrow">
-            <button type="button" id="opt-run-btn" class="pc-btn pc-btn--primary pc-btn--md">
-              <span data-icon="wand" data-icon-size="14"></span>
-              <span>Optimize prompt</span>
-            </button>
-            <button type="button" id="opt-save-btn" class="pc-btn pc-btn--secondary pc-btn--md" disabled>
-              <span data-icon="bookmark" data-icon-size="14"></span>
-              <span>Save to library</span>
-            </button>
-            <button type="button" id="opt-copy-btn" class="pc-btn pc-btn--ghost pc-btn--md" disabled>
-              <span data-icon="copy" data-icon-size="14"></span>
-              <span>Copy</span>
-            </button>
-          </div>
-
-          <div class="pc-field">
-            <span class="pc-field__label">Optimized output</span>
-            <pre id="opt-output" class="pc-opt-output" aria-live="polite">Write a draft above and click Optimize prompt to preview structured output.</pre>
-          </div>
         </div>
       </section>
 
@@ -188,7 +263,7 @@
             <h2>Frameworks</h2>
             <p>Customize built-in prompt structures or create your own reusable optimizer personas.</p>
           </div>
-          <button type="button" id="new-framework-btn" class="pc-btn pc-btn--primary pc-btn--md">
+          <button type="button" id="new-framework-btn" class="pc-btn pc-btn--primary pc-btn--sm">
             <span data-icon="plus" data-icon-size="14"></span>
             <span>New framework</span>
           </button>
@@ -319,7 +394,8 @@
         </div>
         <div class="pc-field">
           <label class="pc-field__label" for="prompt-text-input">Prompt text</label>
-          <textarea id="prompt-text-input" class="pc-textarea" rows="6" maxlength="20000" placeholder="Enter your reusable prompt template…" required></textarea>
+          <textarea id="prompt-text-input" class="pc-textarea" rows="6" maxlength="20000" placeholder="Use {{role=reviewer}}, {{tone:select=Direct|Friendly}}, or {{notes:textarea}} for typed variables…" required></textarea>
+          <span class="pc-field__hint">Supports typed variables: <code>{{name=default}}</code>, <code>{{tone:select=A|B}}</code>, <code>{{n:number=10}}</code>, <code>{{date:date}}</code>, <code>{{ctx:textarea}}</code>.</span>
         </div>
         <p id="prompt-form-error" class="pc-form-error" role="alert" hidden></p>
         <div class="pc-modal__footer">
@@ -363,6 +439,113 @@
           <button type="submit" id="fw-modal-save" class="pc-btn pc-btn--primary pc-btn--md">Save framework</button>
         </div>
       </form>
+    </div>
+  </div>
+
+  <!-- Typed Template Variables & Presets Modal -->
+  <div class="pc-backdrop" id="var-modal-backdrop" hidden>
+    <div class="pc-modal" role="dialog" aria-modal="true" aria-labelledby="var-modal-title">
+      <div class="pc-modal__header">
+        <h3 class="pc-modal__title" id="var-modal-title">Fill template variables</h3>
+        <button type="button" class="pc-icon-btn" id="var-modal-close" aria-label="Close template filler">
+          <span data-icon="close"></span>
+        </button>
+      </div>
+      <form id="var-form" class="pc-modal__body" novalidate>
+        <div class="pc-preset-row">
+          <select id="var-preset-select" class="pc-input pc-preset-select" aria-label="Load saved preset">
+            <option value="">Load preset…</option>
+          </select>
+          <input type="text" id="var-preset-name" class="pc-input pc-preset-input" maxlength="60" placeholder="Preset name…" aria-label="New preset name">
+          <button type="button" id="var-preset-save" class="pc-btn pc-btn--secondary pc-btn--sm">Save preset</button>
+          <button type="button" id="var-preset-delete" class="pc-icon-btn" aria-label="Delete selected preset" title="Delete preset" hidden>
+            <span data-icon="trash" data-icon-size="14"></span>
+          </button>
+        </div>
+        <div id="var-fields" class="pc-var-fields"></div>
+        <div class="pc-field">
+          <span class="pc-field__label">Live preview</span>
+          <pre id="var-preview" class="pc-opt-output pc-var-preview"></pre>
+        </div>
+        <div class="pc-modal__footer">
+          <button type="button" id="var-modal-cancel" class="pc-btn pc-btn--secondary pc-btn--md">Cancel</button>
+          <button type="button" id="var-modal-use" class="pc-btn pc-btn--secondary pc-btn--md">Open in optimizer</button>
+          <button type="submit" id="var-modal-copy" class="pc-btn pc-btn--primary pc-btn--md">Copy filled prompt</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Version History & Rollback Modal -->
+  <div class="pc-backdrop" id="ver-modal-backdrop" hidden>
+    <div class="pc-modal pc-modal--wide" role="dialog" aria-modal="true" aria-labelledby="ver-modal-title">
+      <div class="pc-modal__header">
+        <h3 class="pc-modal__title" id="ver-modal-title">Version history</h3>
+        <button type="button" class="pc-icon-btn" id="ver-modal-close" aria-label="Close version history">
+          <span data-icon="close"></span>
+        </button>
+      </div>
+      <div class="pc-modal__body">
+        <div id="ver-empty" class="pc-library__empty" hidden>
+          <strong>No previous versions yet</strong>
+          Edit this prompt to start capturing version snapshots automatically.
+        </div>
+        <div id="ver-layout" class="pc-ver-layout">
+          <div id="ver-list" class="pc-ver-list" role="listbox" aria-label="Saved versions"></div>
+          <div class="pc-ver-diff-pane">
+            <div class="pc-opt-label-row">
+              <span class="pc-field__label">Diff vs current</span>
+              <span id="ver-diff-meta" class="pc-field__hint"></span>
+            </div>
+            <div id="ver-diff-view" class="pc-diff-view pc-ver-diff"></div>
+          </div>
+        </div>
+        <div class="pc-modal__footer">
+          <button type="button" id="ver-modal-cancel" class="pc-btn pc-btn--secondary pc-btn--md">Close</button>
+          <button type="button" id="ver-restore-btn" class="pc-btn pc-btn--primary pc-btn--md" disabled>Restore selected version</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Backup Import Preview Modal -->
+  <div class="pc-backdrop" id="import-modal-backdrop" hidden>
+    <div class="pc-modal" role="dialog" aria-modal="true" aria-labelledby="import-modal-title">
+      <div class="pc-modal__header">
+        <h3 class="pc-modal__title" id="import-modal-title">Import backup</h3>
+        <button type="button" class="pc-icon-btn" id="import-modal-close" aria-label="Close import dialog">
+          <span data-icon="close"></span>
+        </button>
+      </div>
+      <div class="pc-modal__body">
+        <p id="import-summary" class="pc-field__hint"></p>
+        <p id="import-error" class="pc-form-error" role="alert" hidden></p>
+        <div class="pc-modal__footer">
+          <button type="button" id="import-modal-cancel" class="pc-btn pc-btn--secondary pc-btn--md">Cancel</button>
+          <button type="button" id="import-replace-btn" class="pc-btn pc-btn--secondary pc-btn--md pc-btn--danger-text">Replace library</button>
+          <button type="button" id="import-merge-btn" class="pc-btn pc-btn--primary pc-btn--md">Merge with existing</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Command Palette Modal (⌘K / Ctrl+K) -->
+  <div class="pc-backdrop" id="cmd-modal-backdrop" hidden>
+    <div class="pc-modal pc-cmd-modal" role="dialog" aria-modal="true" aria-label="Command palette">
+      <div class="pc-cmd-head">
+        <span data-icon="search" data-icon-size="15"></span>
+        <input type="search" id="cmd-input" class="pc-cmd-input" placeholder="Search prompts, frameworks, target models, or actions…" aria-label="Filter commands and prompts" autocomplete="off">
+        <button type="button" class="pc-icon-btn" id="cmd-modal-close" aria-label="Close command palette">
+          <span data-icon="close" data-icon-size="14"></span>
+        </button>
+      </div>
+      <div id="cmd-list" class="pc-cmd-list" role="listbox" aria-label="Command results"></div>
+      <div class="pc-cmd-foot">
+        <span><kbd class="pc-kbd">↑↓</kbd> navigate</span>
+        <span><kbd class="pc-kbd">↵</kbd> run</span>
+        <span><kbd class="pc-kbd">/</kbd> library search</span>
+        <span><kbd class="pc-kbd">esc</kbd> close</span>
+      </div>
     </div>
   </div>
 

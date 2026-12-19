@@ -8,7 +8,8 @@
  */
 
 import { hasIcon, isEmoji } from './icons.js';
-import { modeInstructions, RESPONSE_STYLE } from './modes.js';
+import { modeInstructions, recommendMode, resolveMode, RESPONSE_STYLE } from './modes.js';
+import { concise } from './action-engine.js';
 
 const LEGACY_DEFAULT_FRAMEWORKS = [
   {
@@ -554,9 +555,8 @@ export function analyzePromptSignals(trimmed) {
  * @param {string} [options.targetNote] - Target-model formatting note (from
  *   target-profiles.js) appended as a final section when present.
  */
-import { concise } from './action-engine.js';
 export function generateOfflineOptimization(rawPrompt, frameworkId = 'smart-expand', customFrameworks = null, options = {}) {
-  const trimmed = rawPrompt.trim();
+  const trimmed = String(rawPrompt ?? '').trim();
   if (!trimmed) return '';
 
   const frameworks = customFrameworks || DEFAULT_FRAMEWORKS;
@@ -568,12 +568,14 @@ export function generateOfflineOptimization(rawPrompt, frameworkId = 'smart-expa
   // over the template with a function replacer: a string replacement would
   // interpret `$&` / `$'` in the user's text, and chained passes would
   // re-substitute any `{{persona}}` the user typed.
-  // General guidance is already covered by the default task and response rules.
-  const mode = options.modeId && options.modeId !== 'general' ? modeInstructions(options.modeId) : '';
+  // Resolve 'auto' task mode locally so Auto actually applies task-specific guidance.
+  const resolvedModeId = options.modeId ? resolveMode(options.modeId, trimmed) : 'general';
+  const mode = resolvedModeId && resolvedModeId !== 'general' ? modeInstructions(resolvedModeId) : '';
   const responseSection = '\n\n### Response\n- ' + (mode ? mode + '\n- ' : '') + RESPONSE_STYLE;
-  const targetSection = responseSection + (options.targetNote
+  const taskTargetSection = responseSection + (options.targetNote
     ? `\n\n**Target model note:**\n${options.targetNote}`
     : '');
+  const deepenNote = options.deepen ? buildDeepenNote(trimmed, frameworkId) : '';
 
   if (fw.template && typeof fw.template === 'string') {
     const values = { prompt: trimmed, persona, audience, deliverable };
@@ -583,19 +585,141 @@ export function generateOfflineOptimization(rawPrompt, frameworkId = 'smart-expa
     if (fw.isDefault && fw.template === REFRESHED_DEFAULTS[fw.id]?.template) {
       const note = options.targetNote ? '**Target model note:** ' + options.targetNote : '';
       const guidance = [mode, RESPONSE_STYLE.replaceAll('\n- ', ' '), note].filter(Boolean).join(' ');
-      if (fw.id === 'expert-brief') return task.trimEnd() + ' ' + guidance;
-      if (['rtf', 'gc-review'].includes(fw.id)) return task + '\n- ' + guidance;
+      if (fw.id === 'expert-brief') {
+        return task.trimEnd() + ' ' + guidance + (deepenNote ? ' ' + deepenNote.replace(/^- /gm, '').replace(/\n+/g, ' ') : '');
+      }
+      if (['rtf', 'gc-review'].includes(fw.id)) {
+        return task + '\n- ' + guidance + (deepenNote ? '\n' + deepenNote : '');
+      }
       if (fw.id === 'concise') return concise(task);
     }
-    return task + targetSection;
+    return task + (deepenNote ? '\n\n### Domain checks\n' + deepenNote : '') + taskTargetSection;
   }
 
   // Never invent an audience or deliverable for a template-free custom framework.
-  return [trimmed, fw.tagline].filter(Boolean).join('\n\n') + targetSection;
+  return [trimmed, fw.tagline].filter(Boolean).join('\n\n')
+    + (deepenNote ? '\n\n### Domain checks\n' + deepenNote : '')
+    + taskTargetSection;
+}
+
+const INTENT_RULES = [
+  { intent: 'summarize', framework: 'concise', mode: 'general', label: 'condense or summarize', re: /\b(shorten|concise|briefly|terse|summari[sz]e|tl;dr|cut down|condense|digest|resume|résume|kurz|zusammenfassen|riassumi|resuma)\b|简短|总结|要約|요약/iu },
+  { intent: 'review', framework: 'gc-review', mode: 'reasoning', label: 'review or audit', re: /\b(contract|clause|legal|statute|liability|litigation|jurisdiction|compliance|nda|indemnit\w*|governing law|contrat|vertrag|contrato|privacy policy)\b|合同|契約|계약/iu },
+  { intent: 'debug', framework: 'chain-of-thought', mode: 'coding', label: 'diagnose or debug', re: /\b(debug|troubleshoot|diagnose|root cause|stack trace|exception|regression|postmortem|incident|failover)\b|診断/iu },
+  { intent: 'compare', framework: 'chain-of-thought', mode: 'reasoning', label: 'compare or evaluate trade-offs', re: /\b(compare|trade-?offs?|pros and cons|vs\.?|versus|decision|evaluate|analy[sz]e|investigate|comparer|analizar|analysieren)\b|分析|比较|분석/iu },
+  { intent: 'review', framework: 'expert-brief', mode: 'reasoning', label: 'expert review or architecture brief', re: /\b(review|audit|strategy|design doc|architecture|proposal|recommend|rfc|migration|threat model|security review|revue|revisión)\b|审查|監査|검토/iu },
+  { intent: 'extract', framework: 'rtf', mode: 'extraction', label: 'structured data or exact format', re: /\b(csv|json|yaml|table|schema|extract|parse|fields?)\b/iu },
+  { intent: 'draft', framework: 'rtf', mode: 'writing', label: 'message or formatted draft', re: /\b(email|e-mail|reply|letter|memo|slack|announcement|brief|courriel|correo)\b|邮件|メール|이메일/iu },
+  { intent: 'plan', framework: 'create', mode: 'general', label: 'plan or product spec', re: /\b(plan|roadmap|spec|prd|onboarding|checklist|rollout|strategy)\b/iu },
+  { intent: 'create', framework: 'create', mode: 'coding', label: 'build or create deliverable', re: /\b(build|implement|create|design|develop|generate|construire|erstelle|desarrollar)\b|构建|作成|구현/iu },
+  { intent: 'explain', framework: 'smart-expand', mode: 'general', label: 'explain clearly', re: /\b(explain|teach|walk through|how does|what is|why does)\b/iu }
+];
+
+const HAS_CONSTRAINTS_RE = /\b(must|must not|do not|don't|never|only|limit|at most|at least|max|min|exclude|except|avoid|preserve|keep|within|under \d+|no more than)\b/i;
+const HAS_FORMAT_RE = /\b(json|yaml|csv|table|markdown|bullet|numbered|list|heading|paragraph|sentence|word|page|slide|schema|email|memo|rfc|checklist)\b/i;
+const HAS_AUDIENCE_RE = /\b(for (?:executives?|engineers?|developers?|customers?|clients?|beginners?|stakeholders?|leadership|legal|sales|users?|non-technical|a \w+ audience)|audience|reader)\b/i;
+
+function buildDeepenNote(text, frameworkId) {
+  if (frameworkId === 'concise') return '';
+  const { signal } = analyzePromptSignals(text);
+  const { intent } = detectPromptIntent(text);
+  const bullets = [];
+  if (signal === 'legal') {
+    bullets.push('- Preserve defined terms, dates, and stated jurisdiction; flag missing governing law or evidence instead of assuming it.');
+  } else if (signal === 'security') {
+    bullets.push('- Separate exploitable findings from hardening suggestions and tie each risk to its affected surface and concrete mitigation.');
+  } else if (signal === 'code') {
+    bullets.push('- Distinguish observed behavior from root cause; include edge cases and verification checks without inventing unseen APIs.');
+  } else if (signal === 'analysis' || intent === 'compare') {
+    bullets.push('- Evaluate every option against the same explicit criteria and distinguish supplied data from inference.');
+  } else if (signal === 'product') {
+    bullets.push('- Keep scope boundaries, non-goals, and observable acceptance criteria explicit.');
+  } else if (signal === 'research') {
+    bullets.push('- Separate primary evidence from interpretation and flag decision-critical gaps.');
+  }
+  if (intent === 'debug' && signal !== 'code') {
+    bullets.push('- Ask for a discriminating check that confirms or rules out the leading explanation.');
+  }
+  if (intent === 'plan' && !bullets.length) {
+    bullets.push('- Order steps by dependency and call out blocking unknowns or rollback triggers.');
+  }
+  return bullets.join('\n');
+}
+
+/**
+ * Analyze intent, domain signal, structural completeness, and complexity of a draft prompt.
+ * Pure, deterministic, and safe to run live on every keystroke.
+ */
+export function detectPromptIntent(text, frameworks = DEFAULT_FRAMEWORKS, fallback = 'smart-expand') {
+  const trimmed = String(text ?? '').trim();
+  const { signal, persona, audience, deliverable } = analyzePromptSignals(trimmed);
+  const list = Array.isArray(frameworks) && frameworks.length ? frameworks : DEFAULT_FRAMEWORKS;
+  const matched = INTENT_RULES.filter(r => r.re.test(trimmed));
+  const primary = matched[0] || null;
+  const words = trimmed ? trimmed.split(/\s+/).length : 0;
+  const hasConstraints = HAS_CONSTRAINTS_RE.test(trimmed);
+  const hasFormat = HAS_FORMAT_RE.test(trimmed);
+  const hasAudience = HAS_AUDIENCE_RE.test(trimmed);
+
+  const complexity = words >= 55 || (hasConstraints && hasFormat && trimmed.includes('\n'))
+    ? 'complex'
+    : words >= 18 || hasConstraints || hasFormat
+      ? 'moderate'
+      : 'simple';
+
+  const recommendedFramework = chooseFramework(trimmed, list, fallback);
+  const lexicalMode = recommendMode(trimmed);
+  const recommendedMode = lexicalMode !== 'general'
+    ? lexicalMode
+    : (primary?.mode || (
+      signal === 'code' || signal === 'security' ? 'coding'
+        : signal === 'legal' || signal === 'analysis' ? 'reasoning'
+          : signal === 'research' ? 'research'
+            : signal === 'writing' ? 'writing'
+              : 'general'
+    ));
+
+  const reasons = [];
+  if (primary) reasons.push(`Intent: ${primary.label}`);
+  if (signal) reasons.push(`Domain: ${signal}`);
+  if (complexity === 'complex') reasons.push('Multi-part draft');
+  if (!hasFormat && trimmed) reasons.push('No output format specified');
+  if (!hasConstraints && trimmed && complexity !== 'simple') reasons.push('Consider adding constraints');
+
+  return {
+    intent: primary?.intent || 'draft',
+    signal,
+    persona,
+    audience,
+    deliverable,
+    complexity,
+    hasConstraints,
+    hasFormat,
+    hasAudience,
+    recommendedFramework,
+    recommendedMode,
+    confidence: primary ? (matched.length > 1 ? 'high' : 'medium') : (signal ? 'medium' : 'low'),
+    reasons
+  };
+}
+
+/**
+ * Recommend the best available framework with confidence and concise rationale.
+ */
+export function recommendFramework(text, frameworks = DEFAULT_FRAMEWORKS, fallback = 'smart-expand') {
+  const analysis = detectPromptIntent(text, frameworks, fallback);
+  return {
+    frameworkId: analysis.recommendedFramework,
+    confidence: analysis.confidence,
+    intent: analysis.intent,
+    modeId: analysis.recommendedMode,
+    reasons: analysis.reasons
+  };
 }
 
 // Deterministic, local and overridable. Respect deleted built-ins.
 export function chooseFramework(text, frameworks, fallback) {
+  const input = String(text ?? '');
   const rules = [
     ['concise', /\b(shorten|concise|briefly|terse|summari[sz]e|tl;dr|cut down|condense|resume|résume|kurz|zusammenfassen|riassumi|resuma)\b|简短|总结|要約|요약/iu],
     ['gc-review', /\b(contract|clause|legal|statute|liability|litigation|jurisdiction|compliance|nda|indemnit\w*|governing law|contrat|vertrag|contrato|privacy policy)\b|合同|契約|계약/iu],
@@ -604,5 +728,5 @@ export function chooseFramework(text, frameworks, fallback) {
     ['rtf', /\b(email|e-mail|reply|letter|memo|csv|json|table|format|schema|courriel|correo|brief)\b|邮件|メール|이메일/iu],
     ['create', /\b(build|implement|create|design|develop|generate|plan|spec|prd|onboarding|roadmap|construire|erstelle|desarrollar)\b|构建|作成|구현/iu]
   ];
-  return rules.find(([id,re]) => frameworks.some(f => f.id === id) && re.test(text))?.[0] || fallback;
+  return rules.find(([id, re]) => frameworks.some(f => f.id === id) && re.test(input))?.[0] || fallback;
 }

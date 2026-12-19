@@ -5,12 +5,12 @@ import { STATS, discoverModels, safeModel } from '../shared/local-tools.js';
 import {
   getSettings, getHistory, getSites, takePendingPrompt, PROVIDER_DEFAULTS, isFreeOpenRouterModel
 } from '../shared/storage.js';
-import { getFrameworks } from '../shared/frameworks.js';
+import { getFrameworks, detectPromptIntent } from '../shared/frameworks.js';
 import { createSelect, escapeHtml } from '../shared/select.js';
 import { createThemeMenu, applyTheme, watchTheme, getTheme } from '../shared/theme-picker.js';
 import { isEmoji, icon, hydrateIcons } from '../shared/icons.js';
 import { engineOptions, ENGINE_LABELS, DEFAULT_ENGINE } from '../shared/engines.js';
-import { getLibrary, collectLabels, deriveTitle } from '../shared/library.js';
+import { getLibrary, getPresets, collectLabels, deriveTitle } from '../shared/library.js';
 import { createSaveSheet } from '../shared/save-sheet.js';
 import { startRun, writeUserData } from '../shared/run-client.js';
 import { withAnswers } from '../shared/clarify.js';
@@ -76,6 +76,8 @@ document.addEventListener('DOMContentLoaded', async () => {
     libraryToggle: document.getElementById('library-toggle-btn'),
     librarySlot: document.getElementById('library-slot'),
     contextToggle: document.getElementById('context-toggle'),
+    deepenToggle: document.getElementById('deepen-toggle'),
+    intentBar: document.getElementById('intent-bar'),
     askFirstBtn: document.getElementById('ask-first-btn'),
     secretSlot: document.getElementById('secret-slot'),
     clarifySlot: document.getElementById('clarify-slot'),
@@ -538,6 +540,26 @@ document.addEventListener('DOMContentLoaded', async () => {
   });
 
   /* ------------------------------------------------------- Input feedback */
+  function updateIntentBar() {
+    if (!el.intentBar) return;
+    const text = el.rawPrompt.value.trim();
+    if (text.length < 8) {
+      el.intentBar.hidden = true;
+      el.intentBar.textContent = '';
+      return;
+    }
+    const analysis = detectPromptIntent(text, frameworks.filter(f => f.id !== 'auto'));
+    const recFw = frameworks.find(f => f.id === analysis.recommendedFramework);
+    const parts = [
+      `Intent: ${analysis.intent}`,
+      `Complexity: ${analysis.complexity}`,
+      analysis.signal ? `Domain: ${analysis.signal}` : '',
+      recFw ? `Suggested: ${recFw.name}` : ''
+    ].filter(Boolean);
+    el.intentBar.innerHTML = parts.map(p => `<span class="pc-badge pc-badge--mono">${escapeHtml(p)}</span>`).join('');
+    el.intentBar.hidden = false;
+  }
+
   let draftRevision = 0;
   el.rawPrompt.addEventListener('input', () => {
     draftRevision++;
@@ -548,6 +570,7 @@ document.addEventListener('DOMContentLoaded', async () => {
       setStatus('Draft changed. Optimize again.', 'neutral');
     }
     el.charCounter.textContent = String(el.rawPrompt.value.length);
+    updateIntentBar();
     scheduleSessionSave();
   });
 
@@ -586,6 +609,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     sessionSaveTimer = null;
     el.rawPrompt.value = '';
     el.charCounter.textContent = '0';
+    updateIntentBar();
     resetOutput();
     updateClearDraftVisibility();
     setStatus('Ready', 'neutral');
@@ -1230,7 +1254,8 @@ document.addEventListener('DOMContentLoaded', async () => {
     await runRequest({
       ...plan(), ...(task?{quickAction:task,variantCount:1}:{}),
       action: 'optimize',text,host,
-      context
+      context,
+      deepen: el.deepenToggle ? el.deepenToggle.checked : true
     });
   }
 
@@ -1319,9 +1344,18 @@ document.addEventListener('DOMContentLoaded', async () => {
     getEntries: async () => {
       const entries=await getLibrary();
       if (!favoritesOnly) return entries;
-      const favorites=entries.filter(e=>e.labels?.some(l=>/^favou?rites?$/i.test(l)));
-      if (!favorites.length) toast('Save a prompt with the label Favorite to find it here.');
+      const favorites=entries.filter(e=>e.pinned || e.labels?.some(l=>/^favou?rites?$/i.test(l)));
+      if (!favorites.length) toast('Pin a prompt or label it Favorite to find it here.');
       return favorites;
+    },
+    getPresets: () => getPresets(),
+    onSavePreset: async (promptId, name, values) => {
+      await writeUserData('savePreset', { promptId, name, values });
+      toast(`Saved preset "${name}"`, 'success');
+    },
+    onDeletePreset: async (promptId, presetId) => {
+      await writeUserData('deletePreset', { promptId, presetId });
+      toast('Preset removed', 'neutral');
     },
     onClose: () => {
       el.libraryToggle.setAttribute('aria-pressed', 'false');
@@ -1622,12 +1656,14 @@ document.addEventListener('DOMContentLoaded', async () => {
   if (incoming!==undefined || pending?.text) {
     el.rawPrompt.value = incoming ?? pending.text;
     el.charCounter.textContent = String(el.rawPrompt.value.length);
+    updateIntentBar();
     updateClearDraftVisibility();
     scheduleSessionSave();
     el.rawPrompt.focus();
     if (!fromChat && pending?.autoRun) el.optimizeBtn.click();
   } else {
     await restoreSession();matchDraft();
+    updateIntentBar();
     el.rawPrompt.focus();
   }
   updateResultTabs();

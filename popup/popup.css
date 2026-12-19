@@ -558,3 +558,41 @@ body[data-view="simple"] #raw-prompt { height: 106px; }
   .pc-main { padding-inline: var(--space-3); }
   .pc-controls .pc-btn--primary { flex-grow: 1; }
 }
+
+.pc-intent-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1);
+  margin-top: var(--space-1);
+}
+.pc-intent-bar[hidden] { display: none; }
+
+.pc-libpick__presets {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1);
+  margin-bottom: var(--space-2);
+}
+.pc-libpick__presets[hidden],
+.pc-libpick__preset-save[hidden] { display: none; }
+.pc-libpick__preset-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding-right: 2px;
+  background: var(--bg-sunken);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-sm);
+}
+.pc-libpick__preset-save {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  margin-top: var(--space-2);
+}
+.pc-libpick__preset-save .pc-input {
+  flex: 1;
+  min-width: 0;
+  height: 30px;
+}
+
