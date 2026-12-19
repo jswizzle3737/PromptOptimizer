@@ -55,6 +55,12 @@ export function createFirebaseSync(sdk) {
     auth,
     firebaseConfig,
     signInWithGoogle,
+    signUpWithEmail,
+    signInWithEmail,
+    sendPasswordReset,
+    resendVerificationEmail,
+    refreshEmailVerification,
+    supportsGoogleSignIn = typeof signInWithGoogle === 'function',
     logOut,
     subscribeAuth,
     onConnectionStateChange,
@@ -136,7 +142,7 @@ export function createFirebaseSync(sdk) {
 
   function requireUid(user) {
     const active = auth.currentUser;
-    if (!active?.uid) throw new Error('Sign in with Google to use cloud sync.');
+    if (!active?.uid) throw new Error('Sign in to use cloud sync.');
     if (active.uid !== user?.uid) throw new Error('Account changed. Restart cloud sync.');
     if (active.emailVerified !== true || user.emailVerified !== true) {
       throw new Error('auth/email-not-verified');
@@ -961,8 +967,15 @@ export function createFirebaseSync(sdk) {
   }
 
   return {
+    auth,
     firebaseConfig,
     signInWithGoogle,
+    supportsGoogleSignIn: Boolean(supportsGoogleSignIn),
+    signUpWithEmail,
+    signInWithEmail,
+    sendPasswordReset,
+    resendVerificationEmail,
+    refreshEmailVerification,
     logOut,
     subscribeAuth,
     onConnectionStateChange,

@@ -1601,8 +1601,8 @@ async function runTests() {
       throw new Error(`Options emitted uncaught errors: ${JSON.stringify(optionsHardErrors)}`);
     }
     if (
-      shellCheck.result.value.sections !== 12 ||
-      shellCheck.result.value.navItems !== 12 ||
+      shellCheck.result.value.sections !== 13 ||
+      shellCheck.result.value.navItems !== 13 ||
       !shellCheck.result.value.cloudSync ||
       !shellCheck.result.value.allLinked ||
       shellCheck.result.value.designs !== 15 ||

@@ -8,7 +8,6 @@
  * masks upstream errors with fabricated heuristic output.
  */
 
-import { GoogleGenAI } from '@google/genai';
 import { MODES } from '../shared/modes.js';
 import { TARGET_PROFILES } from '../shared/target-profiles.js';
 import { detectSecrets, gatewayKey, redactCredentialLiterals } from '../shared/secrets.js';
@@ -240,7 +239,8 @@ export interface GeminiClientLike {
   };
 }
 
-export function createGeminiClient(apiKey: string): GeminiClientLike {
+export async function createGeminiClient(apiKey: string): Promise<GeminiClientLike> {
+  const { GoogleGenAI } = await import('@google/genai');
   return new GoogleGenAI({
     apiKey,
     httpOptions: {
@@ -263,7 +263,7 @@ export async function executeGeminiOptimize(
     };
   }
 
-  const client = opts.client ?? createGeminiClient(apiKey);
+  const client = opts.client ?? await createGeminiClient(apiKey);
   const { systemInstruction, userInput } = buildGeminiOptimizeInstructions(input);
 
   try {
