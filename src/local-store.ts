@@ -171,7 +171,8 @@ export function loadLibrary(): SavedPromptItem[] {
 }
 
 export function saveLocalLibrary(entries: SavedPromptItem[]): SavedPromptItem[] {
-  const sorted = (sortLibraryEntries(entries) as SavedPromptItem[]).slice(0, LIBRARY_LIMITS.entries);
+  if (entries.length > LIBRARY_LIMITS.entries) throw new Error(`The library holds up to ${LIBRARY_LIMITS.entries} prompts. Make room and retry.`);
+  const sorted = sortLibraryEntries(entries) as SavedPromptItem[];
   writeJson(KEYS.library, sorted);
   return sorted;
 }
@@ -307,9 +308,10 @@ export function restoreDeletedPrompts(entries: SavedPromptItem[]): SavedPromptIt
   const now = Date.now();
   for (const item of entries) {
     byId.set(item.id, { ...item, updatedAt: Math.max(now, (Number(item.updatedAt) || 0) + 1) });
-    removeLocalTombstone('prompt', item.id);
   }
-  return saveLocalLibrary([...byId.values()]);
+  const saved = saveLocalLibrary([...byId.values()]);
+  for (const item of entries) removeLocalTombstone('prompt', item.id);
+  return saved;
 }
 
 export function loadFrameworks(): FrameworkItem[] {
@@ -515,6 +517,7 @@ export function deletePresetForPrompt(promptId: string, presetId: string): void 
 export function applyBackupImport(validated: ReturnType<typeof validateBackupPayload>, mode: 'merge' | 'replace' = 'merge') {
   let addedPrompts = 0;
   let updatedPrompts = 0;
+  let skipped = new Set<string>();
   const revived: Array<{ entityType: 'prompt' | 'framework' | 'history' | 'preset'; entityId: string }> = [];
 
   if (validated.library.length || mode === 'replace') {
@@ -522,8 +525,9 @@ export function applyBackupImport(validated: ReturnType<typeof validateBackupPay
     saveLocalLibrary(res.entries as SavedPromptItem[]);
     addedPrompts = res.added;
     updatedPrompts = res.updated;
+    skipped = res.skipped ?? skipped;
     for (const item of validated.library) {
-      revived.push({ entityType: 'prompt', entityId: item.id });
+      if (!skipped.has(item.id)) revived.push({ entityType: 'prompt', entityId: item.id });
     }
   }
   if (validated.frameworks.length) {
@@ -543,9 +547,10 @@ export function applyBackupImport(validated: ReturnType<typeof validateBackupPay
     saveLocalSettings(validated.preferences);
   }
   if (validated.presets) {
-    const nextPresets = mergeImportedPresets(loadAllPresets(), validated.presets, mode);
+    const presets = Object.fromEntries(Object.entries(validated.presets).filter(([id]) => !skipped.has(id)));
+    const nextPresets = mergeImportedPresets(loadAllPresets(), presets, mode);
     writeJson(KEYS.presets, nextPresets);
-    for (const list of Object.values(validated.presets)) {
+    for (const list of Object.values(presets)) {
       if (!Array.isArray(list)) continue;
       for (const pre of list) {
         if (pre?.id) revived.push({ entityType: 'preset', entityId: pre.id });
@@ -553,5 +558,5 @@ export function applyBackupImport(validated: ReturnType<typeof validateBackupPay
     }
   }
   clearImportedTombstones(revived);
-  return { addedPrompts, updatedPrompts, frameworksCount: validated.frameworks.length };
+  return { addedPrompts, updatedPrompts, skippedPrompts: skipped.size, frameworksCount: validated.frameworks.length };
 }

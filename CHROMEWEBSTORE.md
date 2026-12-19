@@ -1,6 +1,6 @@
 # Chrome Web Store Listing — PromptOptimizer
 
-> Unsubmitted draft for PromptOptimizer 3.0.3 · Manifest V3
+> Unsubmitted draft for PromptOptimizer 3.1.0 · Manifest V3
 >
 > Items marked **TODO (you supply)** need a real value before submission. They are placeholders on purpose; the review team checks them.
 
@@ -16,6 +16,7 @@ Rewrite prompts in ChatGPT, Claude and Gemini with editable frameworks, offline 
 PromptOptimizer rewrites rough, ambiguous drafts into structured prompts built for clearer, more accurate answers from AI chat assistants.
 
 Features:
+- Build coding prompts from local files or a public GitHub repository. Review the combined prompt before copying.
 - Start offline for free. Switch between Simple actions and Advanced controls.
 - Compare individual changes, restore a version or replace a selection without sending the chat.
 - Customize profiles, favorite actions and workflows. Review estimated usage before provider requests.

@@ -1,5 +1,5 @@
 import { estimateTokens } from './estimate.js';
-import { redactCredentials } from './secrets.js';
+import { redactCredentialLiterals, detectSecrets } from './secrets.js';
 
 export const MAX_FILES = 12;
 export const MAX_BYTES = 96 * 1024;
@@ -37,6 +37,7 @@ export function repositoryName(value) {
 // Resolve a ref once. Read only blobs from this tree, even if the branch moves.
 export async function githubSnapshot(repository, ref, signal) {
   const name = repositoryName(repository);
+  if (detectSecrets(name + ' ' + ref).length) throw Error('Remove credentials from the repository or branch name.');
   async function get(path, limit, raw = false) {
     const res = await fetch('https://api.github.com/repos/' + name + path, {
       credentials: 'omit', redirect: 'error', cache: 'no-store',
@@ -92,11 +93,15 @@ export async function readSource(snapshot, path) {
 
 function scrub(text) {
   // Cover quoted config keys, multiline values and embedded URL credentials too.
-  return redactCredentials(text
+  return redactCredentialLiterals(text
     .replace(/-----BEGIN (?:[A-Z]+ )*PRIVATE KEY(?: BLOCK)?-----[\s\S]*?(?:-----END (?:[A-Z]+ )*PRIVATE KEY(?: BLOCK)?-----|$)/g, '[REDACTED]')
     .replace(/\b(?:gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{22,}|[rs]k_(?:live|test)_[A-Za-z0-9]{16,})\b/g, '[REDACTED]')
+    .replace(/(\b(?:proxy-)?authorization["']?\s*[:=]\s*["']?Basic\s+)[a-z0-9+/]+=*/gi, '$1[REDACTED]')
     .replace(/(\b[\w-]{0,80}(?:password|passwd|secret|token|api[_-]?key|access[_-]?key|auth[_-]?key|private[_-]?key|pwd)["']?\s*[:=](?![=>])\s*)(["'`])(?:\\[\s\S]|(?!\2)[^\\])*\2/gi, '$1$2[REDACTED]$2')
-    .replace(/(\b[\w-]{0,80}(?:password|passwd|secret|token|api[_-]?key|access[_-]?key|auth[_-]?key|private[_-]?key|pwd)["']?\s*[:=](?![=>])\s*)[^\s"'`,;]+/gi, '$1[REDACTED]')
+    .replace(/(\b[\w-]{0,80}(?:password|passwd|secret|token|api[_-]?key|access[_-]?key|auth[_-]?key|private[_-]?key|pwd)["']?\s*[:=](?![=>])\s*)([^\s"'`,;]+)/gi,
+      (match, key, value) => /^(?:process\.env\.[\w$]+|import\.meta\.env\.[\w$]+|await|[\w$.]+\(\))$/.test(value) ||
+        (key.trimEnd().endsWith(':') && /^(?:string|boolean|number|undefined|null)$/.test(value))
+        ? match : key + '[REDACTED]')
     .replace(/(\b[a-z][\w+.-]*:\/\/)[^\s/]+@/gi, '$1[REDACTED]@')
     .replace(/\bBearer\s+[\w.~+\/-]+=*/gi, 'Bearer [REDACTED]'));
 }

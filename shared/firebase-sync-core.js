@@ -11,6 +11,7 @@
  * - Never syncs API keys or provider credentials.
  */
 
+import { LIMITS as LIBRARY_LIMITS } from './library.js';
 import { OperationType, handleFirestoreError, formatFirebaseUserError } from './firebase-errors.js';
 import {
   SCHEMA_LIMITS,
@@ -71,9 +72,13 @@ export function createFirebaseSync(sdk) {
   } = sdk;
 
   function requireUid(user) {
-    const uid = user?.uid || auth?.currentUser?.uid;
-    if (!uid) throw new Error('Sign in with Google to use cloud sync.');
-    return sanitizeDocId(uid, 'user');
+    const active = auth.currentUser;
+    if (!active?.uid) throw new Error('Sign in with Google to use cloud sync.');
+    if (active.uid !== user?.uid) throw new Error('Account changed. Restart cloud sync.');
+    if (active.emailVerified !== true || user.emailVerified !== true) {
+      throw new Error('auth/email-not-verified');
+    }
+    return sanitizeDocId(active.uid, 'user');
   }
 
   /**
@@ -92,6 +97,7 @@ export function createFirebaseSync(sdk) {
       handleFirestoreError(error, OperationType.GET, path, auth);
     }
 
+    requireUid(user);
     if (!snap.exists()) {
       const payload = buildUserProfilePayload(user, { isNew: true, serverTime: serverTimestamp() });
       try {
@@ -485,9 +491,24 @@ export function createFirebaseSync(sdk) {
       }
       return true;
     });
-    if (writeLocal?.saveTombstones) {
-      await writeLocal.saveTombstones(mergedTombstones);
+    // Resolve deletions before checking capacity. Never evict existing local work.
+    const cloudPromptMap = new Map(cloud.prompts.map(p => [p.id, p]));
+    const cloudVersionIds = new Set((cloud.promptVersions || []).map(v => sanitizeDocId(v.id, 'ver')));
+    const rawMergedPrompts = direction === 'push'
+      ? localPrompts.slice()
+      : mergePromptVersions(mergeSavedPrompts(localPrompts, cloud.prompts), cloud.promptVersions || []);
+
+    const { prompts: mergedPrompts } = applyTombstones({ prompts: rawMergedPrompts, tombstones: mergedTombstones });
+    if (mergedPrompts.length > LIBRARY_LIMITS.entries) {
+      throw new Error(`Sync would exceed the ${LIBRARY_LIMITS.entries}-prompt limit. Make room in your library and retry.`);
     }
+
+    // The user can sign out or switch accounts while a cloud read is pending.
+    async function saveLocal(method, data) {
+      requireUid(user);
+      await writeLocal?.[method]?.(data);
+    }
+    await saveLocal('saveTombstones', mergedTombstones);
 
     let pushedTombstones = 0;
     if (direction === 'push' || direction === 'both') {
@@ -510,12 +531,12 @@ export function createFirebaseSync(sdk) {
     let nextPreferences = localSettings;
     if (direction === 'pull' && cloud.preferences) {
       const patch = extractPortablePatch(cloud.preferences);
-      if (writeLocal?.saveSettings) await writeLocal.saveSettings(patch);
+      await saveLocal('saveSettings', patch);
       nextPreferences = { ...localSettings, ...patch };
     } else if (direction === 'push' || direction === 'both') {
       if (direction === 'both' && cloud.preferences && !localState.preferLocalSettings) {
         const patch = extractPortablePatch(cloud.preferences);
-        if (writeLocal?.saveSettings) await writeLocal.saveSettings(patch);
+        await saveLocal('saveSettings', patch);
         nextPreferences = { ...localSettings, ...patch };
       }
       const prefsUnchanged = Boolean(cloud.preferences) && portablePreferencesEqual(nextPreferences, cloud.preferences);
@@ -523,13 +544,6 @@ export function createFirebaseSync(sdk) {
         await pushPreferences(nextPreferences, user, { knownExisting: Boolean(cloud.preferences), skipProfileCheck: true });
       }
     }
-
-    // 2. Saved Prompts Library + Version History (respecting tombstones)
-    const cloudPromptMap = new Map(cloud.prompts.map(p => [p.id, p]));
-    const cloudVersionIds = new Set((cloud.promptVersions || []).map(v => sanitizeDocId(v.id, 'ver')));
-    const rawMergedPrompts = direction === 'push'
-      ? localPrompts.slice()
-      : mergePromptVersions(mergeSavedPrompts(localPrompts, cloud.prompts), cloud.promptVersions || []);
 
     // 3. Custom / Edited Frameworks (respecting tombstones & newer local edits)
     const cloudFrameworkMap = new Map(cloud.frameworks.map(f => [f.id, f]));
@@ -551,22 +565,20 @@ export function createFirebaseSync(sdk) {
       : mergeVariablePresets(localPresets, cloud.presets || []);
 
     const applied = applyTombstones({
-      prompts: rawMergedPrompts,
       frameworks: rawMergedFrameworks,
       history: rawMergedHistory,
       presets: rawMergedPresets,
       tombstones: mergedTombstones
     });
-    const mergedPrompts = applied.prompts;
     const mergedFrameworks = applied.frameworks;
     const mergedHistory = applied.history;
     const mergedPresets = applied.presets;
 
     if (direction === 'pull' || direction === 'both') {
-      if (writeLocal?.saveLibrary) await writeLocal.saveLibrary(mergedPrompts);
-      if (writeLocal?.saveFrameworks) await writeLocal.saveFrameworks(mergedFrameworks);
-      if (writeLocal?.saveHistory) await writeLocal.saveHistory(mergedHistory);
-      if (writeLocal?.savePresets) await writeLocal.savePresets(mergedPresets);
+      await saveLocal('saveLibrary', mergedPrompts);
+      await saveLocal('saveFrameworks', mergedFrameworks);
+      await saveLocal('saveHistory', mergedHistory);
+      await saveLocal('savePresets', mergedPresets);
     }
 
     // Remove shadowed cloud docs (prompts, orphaned versions, frameworks, history, presets)
@@ -692,6 +704,7 @@ export function createFirebaseSync(sdk) {
       }
     }
 
+    requireUid(user);
     const totalVersions = mergedPrompts.reduce((sum, p) => sum + (Array.isArray(p.versions) ? p.versions.length : 0), 0);
     const totalPresets = Object.values(mergedPresets).reduce((sum, list) => sum + (Array.isArray(list) ? list.length : 0), 0);
 

@@ -2,7 +2,7 @@ import { test, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { installChromeStub } from './helpers.mjs';
 import {
-  LIBRARY_KEY, LIMITS, normalizeLabels, deriveTitle, getLibrary, saveToLibrary,
+  LIBRARY_KEY, LIMITS, restoreDeletedLibraryEntries, recordTombstone, getTombstones, normalizeLabels, deriveTitle, getLibrary, saveToLibrary,
   updateLibraryEntry, deleteLibraryEntry, collectLabels, filterLibrary
 } from '../shared/library.js';
 
@@ -200,4 +200,13 @@ test('saveToLibrary caps framework and engine ids', async () => {
   const entry = await saveToLibrary({ text: 'Saved prompt', framework: 'f'.repeat(500), engine: 'e'.repeat(500) });
   assert.equal(entry.framework.length, 64);
   assert.equal(entry.engine.length, 64);
+});
+
+test('undo at capacity leaves saved prompts and deletion records unchanged', async () => {
+  const full = Array.from({length: LIMITS.entries}, (_, i) => ({id: String(i), text: 'saved'}));
+  stub[LIBRARY_KEY] = full;
+  await recordTombstone('prompt', 'removed');
+  await assert.rejects(restoreDeletedLibraryEntries([{ id: 'removed', text: 'old' }]), /Make room/);
+  assert.deepEqual(stub[LIBRARY_KEY], full);
+  assert.equal((await getTombstones())[0].entityId, 'removed');
 });

@@ -153,7 +153,12 @@ export function appendVersion(versions, snapshot, maxVersions = VERSION_LIMIT) {
   return [snapshot, ...list].slice(0, maxVersions);
 }
 
-/** Add and/or remove normalized labels across a selected subset of entries. */
+/**
+ * Add or remove labels across selected entries.
+ * @param {Array} entries
+ * @param {string[]} ids
+ * @param {{add?: string|string[], remove?: string|string[]}} [options]
+ */
 export function applyBulkLabels(entries, ids, { add = [], remove = [] } = {}) {
   const idSet = new Set(Array.isArray(ids) ? ids : []);
   const addList = normalizeLabels(add);
@@ -484,10 +489,11 @@ export async function restoreDeletedLibraryEntries(restored = []) {
   const now = Date.now();
   for (const item of incoming) {
     byId.set(item.id, { ...item, updatedAt: Math.max(now, (Number(item.updatedAt) || 0) + 1) });
-    await removeTombstone('prompt', item.id);
   }
-  const merged = sortLibraryEntries([...byId.values()]).slice(0, LIMITS.entries);
+  if (byId.size > LIMITS.entries) throw new Error(`Make room in your library before restoring prompts (limit ${LIMITS.entries}).`);
+  const merged = sortLibraryEntries([...byId.values()]);
   await writeAll(merged);
+  for (const item of incoming) await removeTombstone('prompt', item.id);
   return merged;
 }
 

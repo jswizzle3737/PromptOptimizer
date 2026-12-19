@@ -1,6 +1,11 @@
 # PromptOptimizer changes
 
-## Unreleased
+## 3.1.0
+
+- **Code context** lets you find files in a local folder or a public GitHub snapshot. Review the optimized task with selected files, check the token estimate and copy the combined prompt. Code stays out of rewrite requests and saved history.
+- **Credential filtering** recognizes HTTP Basic credentials and checks the GitHub branch field for pasted keys. Review the preview for anything the filter missed.
+- **Library protection** keeps saved prompts when imports, undo or sync would exceed 500 entries. Sync checks for a verified account and stops if the account changes.
+- **Side panel** keeps selected text scoped to the current tab. Settings preserve unsaved edits and offline rewrites respect built-in profiles.
 
 - **Smarter optimization & routing**: Added legal, security, product, and research persona signals; expanded automatic framework selection for engineering workflows (RFCs, postmortems, migrations) and multilingual drafts (French, Spanish, German, Italian, Portuguese, Chinese, Japanese, Korean).
 - **Actionable quality feedback**: Added pure `suggestImprovements`, `summarizeChanges`, `computeLineDiff`, and `compareTokenCounts` helpers, and preserved `score.missed` diagnostics on offline and degraded cloud fallback results.

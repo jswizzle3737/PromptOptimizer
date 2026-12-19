@@ -5,7 +5,7 @@
  * warning means something. A miss is possible; a false alarm should be rare.
  */
 
-const PATTERNS = [
+const LITERALS = [
   ['a FreeLLMAPI key', /\bfreellmapi-[A-Za-z0-9_-]{20,}/i],
   ['an AI provider API key (OpenAI, Anthropic, OpenRouter)', /\bsk-(?:ant-|proj-|or-v1-)?[A-Za-z0-9_-]{20,}/],
   ['an AWS access key', /\b(?:AKIA|ASIA)[0-9A-Z]{16}\b/],
@@ -22,8 +22,11 @@ const PATTERNS = [
   ['a SendGrid API key', /\bSG\.[A-Za-z0-9_-]{20,}\.[A-Za-z0-9_-]{20,}\b/],
   ['an npm token', /\bnpm_[A-Za-z0-9]{36}\b/],
   ['a database URL with credentials', /\b(?:postgres(?:ql)?|mysql|mongodb(?:\+srv)?|redis):\/\/[^:\s/]+:[^@\s]+@[^\s]+/i],
-  ['a password', /\b(?:password|passwd|pwd)\s*[:=]\s*\S{6,}/i]
+  ['an HTTP Basic credential', /\b(?:proxy-)?authorization["']?\s*[:=]\s*["']?Basic\s+[A-Za-z0-9+/]{4,}={0,2}(?=\s|["'`;,]|$)/i]
 ];
+
+const PASSWORD = /\b(?:password|passwd|pwd)\s*[:=]\s*\S{6,}/i;
+const PATTERNS = [...LITERALS, ['a password', PASSWORD]];
 
 /** Labels of the credential kinds found in `text`, in a stable order. */
 export function detectSecrets(text) {
@@ -31,11 +34,18 @@ export function detectSecrets(text) {
   return PATTERNS.filter(([, re]) => re.test(s)).map(([label]) => label);
 }
 
-export function redactCredentials(original) {
+// Source files handle assignments separately to preserve identifiers and quotes.
+export function redactCredentialLiterals(original) {
   let text = original.replace(/-----BEGIN (?:[A-Z]+ )*PRIVATE KEY-----[\s\S]*?(?:-----END (?:[A-Z]+ )*PRIVATE KEY-----|$)/g, '[REDACTED]');
-  for (const [, pattern] of PATTERNS) {
+  for (const [, pattern] of LITERALS) {
     text = text.replace(new RegExp(pattern.source, pattern.flags + 'g'), '[REDACTED]');
   }
+  return text;
+}
+
+export function redactCredentials(original) {
+  let text = redactCredentialLiterals(original);
+  text = text.replace(new RegExp(PASSWORD.source, 'gi'), '[REDACTED]');
   text = text.replace(/\b(?:authorization\s*:\s*bearer\s+|(?:api[_-]?key|access[_-]?token|client[_-]?secret)\s*[:=]\s*)[^\s<>,;]{6,}/gi, '[REDACTED]');
   return text;
 }

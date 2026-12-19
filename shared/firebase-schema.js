@@ -5,7 +5,7 @@
  */
 
 import { privateHistoryText } from './secrets.js';
-import { normalizeLabels, deriveTitle, LIMITS as LIBRARY_LIMITS, VERSION_LIMIT } from './library.js';
+import { normalizeLabels, deriveTitle, VERSION_LIMIT } from './library.js';
 import { QUICK_ACTIONS, PROMPT_LANGUAGES } from './preferences.js';
 import { THEMES, DEFAULT_THEME, migrateTheme } from './theme-picker.js';
 import { MODES, DEFAULT_MODE } from './modes.js';
@@ -326,8 +326,7 @@ export function mergeSavedPrompts(localEntries = [], cloudEntries = []) {
     }
   }
   return [...byId.values()]
-    .sort((a, b) => (Number(Boolean(b.pinned)) - Number(Boolean(a.pinned))) || ((Number(b.updatedAt) || 0) - (Number(a.updatedAt) || 0)))
-    .slice(0, LIBRARY_LIMITS.entries);
+    .sort((a, b) => (Number(Boolean(b.pinned)) - Number(Boolean(a.pinned))) || ((Number(b.updatedAt) || 0) - (Number(a.updatedAt) || 0)));
 }
 
 /**
