@@ -110,3 +110,19 @@ test('GitHub rate limits and truncated trees fail closed', async t => {
   await assert.rejects(githubSnapshot('me/repo', '', signal), /limited/);
   await assert.rejects(githubSnapshot('me/repo', '', signal), /incomplete/);
 });
+
+test('redaction preserves source structure while removing literal assignments and Basic credentials', async () => {
+  const code = [
+    'const API_KEY = "fake value";', 'const token = await fetchToken();',
+    'const secret = process.env.SECRET;', 'type Auth = { token: string; };',
+    'headers = { "Authorization": "Basic ZHVtbXk6ZmFrZQ==" };'
+  ].join('\n');
+  const { content } = await read(code);
+  assert.equal(content, code.replace('fake value', '[REDACTED]').replace('ZHVtbXk6ZmFrZQ==', '[REDACTED]'));
+});
+
+test('a pasted key in the branch field never leaves the panel', async t => {
+  const request = t.mock.method(globalThis, 'fetch', () => { throw Error('unexpected request'); });
+  await assert.rejects(githubSnapshot('me/repo', 'ghp_' + 'S'.repeat(40), new AbortController().signal), /credentials/);
+  assert.equal(request.mock.callCount(), 0);
+});
