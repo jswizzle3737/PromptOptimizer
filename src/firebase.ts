@@ -69,14 +69,21 @@ export async function testConnection(): Promise<boolean> {
     setConnectionState('connected');
     return true;
   } catch (error) {
-    if (error instanceof Error && error.message.includes('the client is offline')) {
+    const code = (error as { code?: string })?.code ?? '';
+    const message = error instanceof Error ? error.message : String(error);
+    if (code === 'permission-denied') {
+      // Permission denied on /test/connection confirms live reachability to Firestore rules.
+      setConnectionState('connected');
+      return true;
+    }
+    if (message.includes('the client is offline') || code === 'unavailable') {
       console.error('Please check your Firebase configuration.');
       setConnectionState('offline');
       return false;
     }
-    // Permission denied on /test/connection confirms live reachability to Firestore rules.
-    setConnectionState('connected');
-    return true;
+    console.error('Firestore connectivity check failed:', error);
+    setConnectionState('offline');
+    return false;
   }
 }
 
