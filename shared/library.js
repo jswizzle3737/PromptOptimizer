@@ -319,9 +319,15 @@ export function mergeImportedLibrary(existing = [], incoming = [], mode = 'merge
   const byId = new Map(existing.map(item => [item.id, { ...item }]));
   let added = 0;
   let updated = 0;
+  const skipped = new Set();
   for (const item of incoming) {
     const prev = byId.get(item.id);
     if (!prev) {
+      // Sorting before checking capacity can evict an existing saved prompt.
+      if (byId.size >= LIMITS.entries) {
+        skipped.add(item.id);
+        continue;
+      }
       byId.set(item.id, { ...item });
       added++;
     } else if ((Number(item.updatedAt) || 0) >= (Number(prev.updatedAt) || 0)) {
@@ -332,7 +338,8 @@ export function mergeImportedLibrary(existing = [], incoming = [], mode = 'merge
   return {
     entries: sortLibraryEntries([...byId.values()]).slice(0, LIMITS.entries),
     added,
-    updated
+    updated,
+    skipped
   };
 }
 
