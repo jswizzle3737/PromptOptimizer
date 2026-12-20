@@ -2954,10 +2954,15 @@ async function runTests() {
       // Same-document navigation must not attach the old modal to a new route.
       await pageClient.send('Runtime.evaluate', {expression:"history.pushState({}, '', '/other-conversation');"});
       await waitForDraft(() => draftUI("return !shadow.querySelector('.pc-backdrop').classList.contains('is-open');"), 'SPA route change did not close old modal');
-      const differentRoute = await evalInIsolated(`chrome.runtime.sendMessage({type:'DRAFT_LOAD',page:location.origin+location.pathname})`,true);
-      if (differentRoute.result.value?.success !== true || differentRoute.result.value?.snapshot !== null) {
-        throw Error('Draft crossed same-tab SPA route');
-      }
+      let newRouteStatus = 'no response';
+      await waitForDraft(async () => {
+        const differentRoute = await evalInIsolated(`chrome.runtime.sendMessage({type:'DRAFT_LOAD',page:location.origin+location.pathname})`,true);
+        const reply = differentRoute.result.value;
+        newRouteStatus = reply?.reason || (reply?.success ? 'accepted' : 'no success');
+        if (reply?.snapshot != null) throw Error('Draft crossed same-tab SPA route');
+        return reply?.success === true && reply.snapshot === null;
+      }, 'new SPA route was never authorized').catch(error => { throw Error(error.message + ' (last reply: ' + newRouteStatus + ')'); });
+      console.log('✓ Live SPA route authorized after same-document navigation:', newRouteStatus);
       const hiddenDraft = await pageClient.send('Runtime.evaluate', {
         expression: "document.getElementById('promptcraft-root-host').shadowRoot.querySelector('#pc-raw-input').value",
         returnByValue:true

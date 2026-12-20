@@ -28,12 +28,24 @@ export function buildDraftKey(tabId, page) {
   return prefix && route ? prefix + route : null;
 }
 
-// Use Chrome-provided sender metadata, never a caller-provided tab ID or key.
-export function senderDraftKey(sender, runtimeId, page) {
-  if (!runtimeId || sender?.id !== runtimeId || sender.frameId !== 0 || sender.tab?.incognito) return null;
-  const route = draftPage(sender.url);
-  if (!route || draftPage(sender.tab?.url) !== route || page !== route) return null;
-  return buildDraftKey(sender.tab.id, route);
+// A history.pushState navigation can retain the original document URL in
+// MessageSender. Authorize the extension frame and its origin first; the live
+// tabs.get result, not the sender's cached pathname, selects the draft route.
+export function authorizedDraftSender(sender, runtimeId, page) {
+  if (!runtimeId || sender?.id !== runtimeId || sender.frameId !== 0 ||
+      !tabPrefix(sender.tab?.id) || sender.tab.incognito ||
+      (sender.documentLifecycle !== undefined && sender.documentLifecycle !== 'active')) return false;
+  if (typeof page !== 'string' || draftPage(page) !== page || !draftPage(sender.url) ||
+      !draftPage(sender.tab.url)) return false;
+  const origin = new URL(page).origin;
+  return new URL(sender.url).origin === origin && new URL(sender.tab.url).origin === origin &&
+    (sender.origin === undefined || sender.origin === origin);
+}
+
+export function senderDraftKey(sender, runtimeId, page, liveTab) {
+  if (!authorizedDraftSender(sender, runtimeId, page) || !liveTab ||
+      liveTab.id !== sender.tab.id || liveTab.incognito || draftPage(liveTab.url) !== page) return null;
+  return buildDraftKey(liveTab.id, draftPage(liveTab.url));
 }
 
 export async function clearDraftSnapshot(storage, key) {

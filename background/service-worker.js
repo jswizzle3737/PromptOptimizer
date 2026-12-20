@@ -20,7 +20,7 @@ import { isEngine } from '../shared/engines.js';
 import { detectSecrets, privateHistoryText } from '../shared/secrets.js';
 import { validateReplyContext, allowedReplySender } from '../shared/suggested-replies.js';
 import { createSuggestedRepliesWorker } from './suggested-replies.js';
-import { draftPage, senderDraftKey, saveDraftSnapshot, loadDraftSnapshot,
+import { authorizedDraftSender, senderDraftKey, saveDraftSnapshot, loadDraftSnapshot,
   clearDraftSnapshot, clearTabDraftSnapshots, clearExpiredDraftSnapshots } from '../shared/draft-recovery.js';
 import {
   protectHistory, getHistory, addHistoryEntry, removeHistoryEntry, clearHistory, saveSettings, getSettings, getSites, optimizationPatch, setPendingPrompt, clearPendingPrompt, SITES_KEY, migrateTheme, isFreeOpenRouterModel, MAX_HISTORY_MAX, HISTORY_TEXT_LIMIT
@@ -73,14 +73,16 @@ function queueDraftOperation(operation) {
   return result;
 }
 function handleDraftMessage(message, sender) {
-  const key = senderDraftKey(sender, chrome.runtime.id, message.page);
-  if (!key || chrome.extension?.inIncognitoContext) return Promise.resolve({ success: false, reason: 'unavailable' });
+  if (!authorizedDraftSender(sender, chrome.runtime.id, message.page) || chrome.extension?.inIncognitoContext) {
+    return Promise.resolve({ success: false, reason: 'unavailable' });
+  }
   if (message.type === 'DRAFT_SAVE' && typeof message.text !== 'string') return Promise.resolve({ success: false, reason: 'invalid-draft' });
   return queueDraftOperation(async () => {
     await requireStorageIsolation();
     if (!(await draftStorageReady)) return { success: false, reason: 'private-storage-unavailable' };
     const tab = await chrome.tabs.get(sender.tab.id);
-    if (!tab || tab.incognito || draftPage(tab.url) !== message.page) return { success: false, reason: 'route-changed' };
+    const key = senderDraftKey(sender, chrome.runtime.id, message.page, tab);
+    if (!key) return { success: false, reason: 'route-changed' };
     const storage = chrome.storage.session;
     if (message.type === 'DRAFT_LOAD') {
       // Expiry still applies to the requested entry if a best-effort sweep fails.

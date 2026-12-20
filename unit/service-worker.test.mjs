@@ -220,7 +220,8 @@ test('draft save/load is extension-session only, scoped to tab and route', async
   const pageTwo = 'https://chatgpt.com/c/two';
   behaviour.getTab = async id => ({ id, url: pageTwo, incognito: false });
   assert.equal((await draft('DRAFT_LOAD', draftSender(7, pageTwo), { page: pageTwo })).snapshot, null);
-  assert.equal((await draft('DRAFT_LOAD', draftSender(), { page: pageTwo })).success, false);
+  // MessageSender can retain the original document URL across same-document navigation.
+  assert.deepEqual(await draft('DRAFT_LOAD', draftSender(), { page: pageTwo }), {success:true,snapshot:null});
   // Original-route data must also be unavailable while the real tab is elsewhere.
   assert.equal((await draft('DRAFT_LOAD', draftSender())).success, false);
 });
@@ -237,6 +238,23 @@ test('draft load sweeps expired snapshots without deleting unrelated session dat
   assert.equal(stub.__session[expired], undefined);
   assert.equal(stub.__session[live].text, 'live');
   assert.deepEqual(stub.__session.unrelated_fixture, {savedAt:0});
+});
+
+test('same-document SPA may retain sender URL while live tab route controls recovery', async () => {
+  const pageTwo = 'https://chatgpt.com/c/two';
+  const staleSender = {...draftSender(), origin:'https://chatgpt.com', documentLifecycle:'active'};
+  assert.equal((await draft('DRAFT_SAVE', staleSender, {text:'old conversation'})).success, true);
+  behaviour.getTab = async id => ({id, url:pageTwo, incognito:false});
+  const current = await draft('DRAFT_LOAD', staleSender, {page:pageTwo});
+  assert.deepEqual(current, {success:true,snapshot:null});
+  assert.equal((await draft('DRAFT_SAVE', staleSender, {page:pageTwo,text:'new conversation'})).success,true);
+  assert.equal((await draft('DRAFT_LOAD', staleSender)).success,false);
+  assert.equal((await draft('DRAFT_LOAD', {...staleSender, origin:'https://example.com'}, {page:pageTwo})).success,false);
+  assert.equal((await draft('DRAFT_LOAD', {...staleSender, documentLifecycle:'cached'}, {page:pageTwo})).success,false);
+  assert.equal((await draft('DRAFT_LOAD', staleSender, {page:pageTwo})).snapshot.text,'new conversation');
+  behaviour.getTab = async id => ({id,url:'https://example.com/c/two',incognito:false});
+  assert.equal((await draft('DRAFT_LOAD', staleSender, {page:'https://example.com/c/two'})).success,false);
+  assert.equal((await draft('DRAFT_LOAD', staleSender, {page:pageTwo})).success,false);
 });
 
 test('draft rejects missing or foreign sender, subframe, incognito, and page spoofing', async () => {

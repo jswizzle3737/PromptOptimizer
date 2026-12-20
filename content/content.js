@@ -1626,9 +1626,17 @@
       const generation = recoveryGeneration;
       const revision = draftRevision;
       const page = draftScope;
-      const res = await sendDraftMessage('DRAFT_LOAD');
-      if (!isModalOpen || generation !== recoveryGeneration || revision !== draftRevision ||
-          draftScope !== page || dr.draftPage(location.href) !== page) return;
+      let res = await sendDraftMessage('DRAFT_LOAD');
+      const stillCurrent = () => isModalOpen && generation === recoveryGeneration && revision === draftRevision &&
+        draftScope === page && dr.draftPage(location.href) === page;
+      // Chrome's live tab URL can briefly lag history.pushState. Retry only a
+      // route mismatch, and only if this exact recovery offer is still current.
+      for (let i = 0; res?.reason === 'route-changed' && i < 2 && stillCurrent(); i++) {
+        await new Promise(resolve => setTimeout(resolve, 100));
+        if (!stillCurrent()) return;
+        res = await sendDraftMessage('DRAFT_LOAD');
+      }
+      if (!stillCurrent()) return;
       const snap = res?.success ? res.snapshot : null;
       if (!dr.isFreshDraft(snap) || !dr.isRecoverableDraft(snap, rawInput.value)) return;
       pendingRecovery = snap;
