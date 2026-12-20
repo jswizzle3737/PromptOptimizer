@@ -1,0 +1,11 @@
+{
+  "firestore": {
+    "database": "ai-studio-promptoptimizer-7b5ca39e-dae5-4d56-857a-49ceb1c3df47",
+    "rules": "firestore.rules"
+  },
+  "auth": {
+    "providers": {
+      "emailPassword": true
+    }
+  }
+}

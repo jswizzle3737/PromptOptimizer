@@ -899,6 +899,9 @@ body {
 .pc-cloud-avatar { width:36px; height:36px; border-radius:var(--radius-full); object-fit:cover; border:1px solid var(--border-default); flex-shrink:0; }
 .pc-cloud-identity { display:grid; gap:2px; flex:1 1 180px; min-width:0; }
 .pc-cloud-identity strong { font-size:var(--text-sm); color:var(--text-primary); }
+.pc-cloud-signedout { display:grid; gap:var(--space-4); }
+.pc-cloud-form { display:grid; gap:var(--space-3); max-width:420px; }
+.pc-cloud-field { display:grid; gap:var(--space-1); min-width:0; }
 .pc-cloud-meta { display:grid; gap:var(--space-1); padding-top:var(--space-3); border-top:1px solid var(--border-subtle); }
 .pc-cloud-meta p { margin:0; }
 .pc-cloud-meta p:empty { display:none; }
