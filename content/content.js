@@ -425,6 +425,10 @@
     #pc-secret-slot:not(:has(> :not([hidden]))),#pc-clarify-slot:not(:has(> :not([hidden]))),#pc-library-slot:not(:has(> :not([hidden]))) { display:none; }
     #pc-raw-input,#pc-answer-preview,.pc-modal__outtext { font-size:14px; line-height:1.55; }
     #pc-raw-input { min-height:86px; max-height:35vh; padding:12px; }
+    .pc-draft-recovery { display:flex; align-items:center; justify-content:space-between; gap:8px; margin-top:8px; padding:8px 10px; border:1px solid var(--border); border-radius:var(--radius-md, 8px); background:var(--bg-subtle, transparent); font-size:12px; color:var(--text-secondary); }
+    .pc-draft-recovery[hidden] { display:none; }
+    .pc-draft-recovery__label { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+    .pc-draft-recovery__actions { display:flex; align-items:center; gap:6px; flex-shrink:0; }
     #pc-answer-slot label { display:flex; gap:8px; align-items:center; cursor:pointer; font-size:13px; color:var(--text-secondary); }
     #pc-answer-slot input { width:16px; height:16px; accent-color:var(--accent); margin:0; }
     #pc-answer-preview { margin-top:8px; }
@@ -501,7 +505,7 @@
 
   async function loadModules() {
     try {
-      const [icons, select, themePicker, engines, saveSheet, library, runClient, assist, clarify, scorer, targetProfiles, pcoControls, preferences, estimate] = await Promise.all([
+      const [icons, select, themePicker, engines, saveSheet, library, runClient, assist, clarify, scorer, targetProfiles, pcoControls, preferences, estimate, draftRecovery] = await Promise.all([
         import(SHARED + 'icons.js'),
         import(SHARED + 'select.js'),
         import(SHARED + 'theme-picker.js'),
@@ -514,9 +518,10 @@
         import(SHARED + 'scorer.js'),
         import(SHARED + 'target-profiles.js'),
         import(SHARED + 'pco-controls.js'),
-        import(SHARED + 'preferences.js'), import(SHARED + 'estimate.js')
+        import(SHARED + 'preferences.js'), import(SHARED + 'estimate.js'),
+        import(SHARED + 'draft-recovery.js')
       ]);
-      return { icons, select, themePicker, engines, saveSheet, library, runClient, assist, clarify, scorer, targetProfiles, pcoControls, preferences, estimate };
+      return { icons, select, themePicker, engines, saveSheet, library, runClient, assist, clarify, scorer, targetProfiles, pcoControls, preferences, estimate, draftRecovery };
     } catch (err) {
       console.warn('[PromptOptimizer] enhanced controls unavailable, falling back:', err);
       return null;
@@ -612,6 +617,13 @@
             </div>
             <textarea id="pc-raw-input" class="pc-textarea" rows="4"
               placeholder="Describe the task and what a good answer should include…"></textarea>
+            <div id="pc-draft-recovery" class="pc-draft-recovery" role="status" aria-live="polite" hidden>
+              <span id="pc-draft-recovery-label" class="pc-draft-recovery__label"></span>
+              <div class="pc-draft-recovery__actions">
+                <button type="button" class="pc-btn pc-btn--ghost pc-btn--sm" id="pc-draft-restore-btn">Restore</button>
+                <button type="button" class="pc-btn pc-btn--ghost pc-btn--sm" id="pc-draft-dismiss-btn">Dismiss</button>
+              </div>
+            </div>
           </div>
 
           <div class="pc-assist-row" id="pc-assist-row">
@@ -735,6 +747,10 @@
     const engineSlot = $('#pc-engine-slot');
     const rawInput = $('#pc-raw-input');
     const charCount = $('#pc-char-count');
+    const draftRecoveryBar = $('#pc-draft-recovery');
+    const draftRecoveryLabel = $('#pc-draft-recovery-label');
+    const draftRestoreBtn = $('#pc-draft-restore-btn');
+    const draftDismissBtn = $('#pc-draft-dismiss-btn');
     const optimizeBtn = $('#pc-optimize-btn');
     const resultText = $('#pc-result-text');
     const placeholder = $('#pc-placeholder');
@@ -1382,7 +1398,8 @@
         rawInput.value = editSession?.selection?.text || editSession?.before || '';
       }
 
-      if (priorDraft !== rawInput.value) draftChanged();
+      if (priorDraft !== rawInput.value) draftChanged({ persist: false });
+      checkDraftRecovery();
       configureTools(settings);
       updateCharCount();
       rawInput.focus();
@@ -1392,6 +1409,8 @@
     function closeModal({ insertedTarget = null } = {}) {
       clearTimeout(insertCloseTimer);
       insertCloseTimer = null;
+      if (draftSaveTimer) { cancelDraftSaveTimer(); if (!insertedTarget) persistDraftNow(rawInput.value); }
+      hideDraftRecovery();
       stopWaitTimer();
       insertBtn.innerHTML = `${ICON('insert', 13)}<span>Insert</span>`;
       saveSheet?.close();
@@ -1520,11 +1539,87 @@
       charCount.textContent = String(rawInput.value.length);
     }
     syncOutputButtons();
+    let draftSaveTimer = null;
+    let pendingRecovery = null;
+    let draftSaveWarned = false;
+    function getDraftKey() {
+      return ds?.draftRecovery?.buildDraftKey(location.origin, location.pathname) || null;
+    }
+    function hideDraftRecovery() {
+      pendingRecovery = null;
+      draftRecoveryBar.hidden = true;
+      draftRecoveryLabel.textContent = '';
+    }
+    function cancelDraftSaveTimer() {
+      clearTimeout(draftSaveTimer);
+      draftSaveTimer = null;
+    }
+    function getSessionStorage() {
+      try { return window.sessionStorage; } catch { return null; }
+    }
+    function persistDraftNow(text) {
+      const dr = ds?.draftRecovery;
+      const key = getDraftKey();
+      const store = getSessionStorage();
+      if (!dr || !key || !store) return;
+      const res = dr.saveDraftSnapshot(store, key, text);
+      if (!res.ok && !draftSaveWarned) {
+        draftSaveWarned = true;
+        console.warn('[PromptOptimizer] draft snapshot skipped:', res.reason);
+      }
+    }
+    function scheduleDraftSave() {
+      if (!isModalOpen || !ds?.draftRecovery) return;
+      cancelDraftSaveTimer();
+      const delay = ds.draftRecovery.DRAFT_SAVE_DEBOUNCE_MS ?? 400;
+      draftSaveTimer = setTimeout(() => {
+        draftSaveTimer = null;
+        persistDraftNow(rawInput.value);
+      }, delay);
+    }
+    function clearPersistedDraft() {
+      cancelDraftSaveTimer();
+      hideDraftRecovery();
+      const dr = ds?.draftRecovery;
+      const key = getDraftKey();
+      const store = getSessionStorage();
+      if (dr && key && store) dr.clearDraftSnapshot(store, key);
+    }
+    function checkDraftRecovery() {
+      const dr = ds?.draftRecovery;
+      const key = getDraftKey();
+      const store = getSessionStorage();
+      if (!dr || !key || !store) return hideDraftRecovery();
+      const snap = dr.loadDraftSnapshot(store, key);
+      if (!dr.isRecoverableDraft(snap, rawInput.value)) return hideDraftRecovery();
+      pendingRecovery = snap;
+      draftRecoveryLabel.textContent = `Unsaved draft from ${dr.formatDraftAge(snap.savedAt)}`;
+      draftRecoveryBar.hidden = false;
+    }
+    draftRestoreBtn.addEventListener('click', () => {
+      if (!pendingRecovery) return;
+      const restored = pendingRecovery.text;
+      hideDraftRecovery();
+      rawInput.value = restored;
+      draftChanged({ persist: false });
+      persistDraftNow(restored);
+      setStatus('Draft restored.', 'neutral');
+      rawInput.focus();
+    });
+    draftDismissBtn.addEventListener('click', () => {
+      clearPersistedDraft();
+      setStatus('Saved draft dismissed.', 'neutral');
+    });
+
     let draftRevision = 0;
-    function draftChanged() {
+    function draftChanged({ persist = true } = {}) {
       draftRevision++;
       review?.clear();generated='';
       updateCharCount();
+      if (persist) {
+        if (pendingRecovery) hideDraftRecovery();
+        scheduleDraftSave();
+      }
       if (!busy && !latest && !lastData) return;
       (currentRun || clarifyRun)?.cancel();
       stopWaitTimer();
@@ -1544,7 +1639,7 @@
       resultActions?.update({ visible:false });
       setStatus('Draft changed. Optimize again.', 'neutral');
     }
-    rawInput.addEventListener('input', draftChanged);
+    rawInput.addEventListener('input', () => draftChanged({ persist: true }));
 
     /* While a request runs, Optimize becomes Cancel (streaming builds only). */
     function setBusy(next) {
@@ -2794,6 +2889,7 @@
       }
       const {target, before:previous} = session;
       if (applyEdit(session, latest)) {
+        clearPersistedDraft();
         recordAcceptance();
         currentTargetElement = target;
         editSession = null;

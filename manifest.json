@@ -90,6 +90,7 @@
         "shared/modes.js",
         "shared/intensity.js",
         "shared/pco-controls.js",
+        "shared/draft-recovery.js",
         "assets/logo.png"
       ],
       "matches": [
