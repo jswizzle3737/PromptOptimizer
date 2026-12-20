@@ -558,6 +558,19 @@
     shadow.appendChild(root);
 
     const ds = await loadModules();
+    // Old versions wrote these drafts into host-owned storage. Remove our legacy
+    // keys without reading or migrating their potentially host-modified contents.
+    try {
+      const prefix = ds?.draftRecovery?.LEGACY_DRAFT_KEY_PREFIX;
+      if (prefix) {
+        const legacy = window.sessionStorage;
+        const scopedPrefix = prefix + location.origin + '/';
+        for (let i = legacy.length - 1; i >= 0; i--) {
+          const key = legacy.key(i);
+          if (key?.startsWith(scopedPrefix)) legacy.removeItem(key);
+        }
+      }
+    } catch { /* host Web Storage may be unavailable */ }
     let suggestedReplies = null;
     if (builtInSite && window.top === window && ['chatgpt.com','chat.openai.com','gemini.google.com','claude.ai'].includes(location.hostname)) {
       try { suggestedReplies = await import(SHARED + 'suggested-replies-ui.js'); } catch { /* optional feature fails closed */ }
@@ -1370,6 +1383,12 @@
       if (isQuickBusy()) {
         cancelQuickRun({ preserveRevert: Boolean(quickState.hasAppliedStep1) });
       }
+      if (draftSaveTimer) {
+        cancelDraftSaveTimer();
+        if (isModalOpen) void persistDraftNow(rawInput.value);
+      }
+      draftScope = ds?.draftRecovery?.draftPage(location.href) || null;
+      hideDraftRecovery();
       isModalOpen = true;
       ensureHost();
       backdrop.classList.add('is-open');
@@ -1422,6 +1441,11 @@
       resetAnswer();
       editSession = null;
       isModalOpen = false;
+      // A hidden shadow-DOM textarea is still readable by the host page.
+      // The save above has captured its text; retain only the private snapshot.
+      rawInput.value = '';
+      draftScope = null;
+      updateCharCount();
       backdrop.classList.remove('is-open');
       const focusTarget = (insertedTarget?.isConnected && insertedTarget)
         || (returnFocusTo?.isConnected && returnFocusTo)
@@ -1542,10 +1566,10 @@
     let draftSaveTimer = null;
     let pendingRecovery = null;
     let draftSaveWarned = false;
-    function getDraftKey() {
-      return ds?.draftRecovery?.buildDraftKey(location.origin, location.pathname) || null;
-    }
+    let draftScope = null;
+    let recoveryGeneration = 0;
     function hideDraftRecovery() {
+      recoveryGeneration++;
       pendingRecovery = null;
       draftRecoveryBar.hidden = true;
       draftRecoveryLabel.textContent = '';
@@ -1554,18 +1578,20 @@
       clearTimeout(draftSaveTimer);
       draftSaveTimer = null;
     }
-    function getSessionStorage() {
-      try { return window.sessionStorage; } catch { return null; }
+    async function sendDraftMessage(type, text) {
+      const page = draftScope;
+      if (!page || ds?.draftRecovery?.draftPage(location.href) !== page) return { success: false, reason: 'route-changed' };
+      try {
+        return await chrome.runtime.sendMessage({ type, page, ...(type === 'DRAFT_SAVE' ? { text } : {}) });
+      } catch {
+        return { success: false, reason: 'storage-error' };
+      }
     }
-    function persistDraftNow(text) {
-      const dr = ds?.draftRecovery;
-      const key = getDraftKey();
-      const store = getSessionStorage();
-      if (!dr || !key || !store) return;
-      const res = dr.saveDraftSnapshot(store, key, text);
-      if (!res.ok && !draftSaveWarned) {
+    async function persistDraftNow(text) {
+      const res = await sendDraftMessage('DRAFT_SAVE', text);
+      if (!res?.success && !draftSaveWarned) {
         draftSaveWarned = true;
-        console.warn('[PromptOptimizer] draft snapshot skipped:', res.reason);
+        console.warn('[PromptOptimizer] private draft snapshot skipped:', res?.reason || 'unavailable');
       }
     }
     function scheduleDraftSave() {
@@ -1574,41 +1600,43 @@
       const delay = ds.draftRecovery.DRAFT_SAVE_DEBOUNCE_MS ?? 400;
       draftSaveTimer = setTimeout(() => {
         draftSaveTimer = null;
-        persistDraftNow(rawInput.value);
+        void persistDraftNow(rawInput.value);
       }, delay);
     }
-    function clearPersistedDraft() {
+    async function clearPersistedDraft() {
       cancelDraftSaveTimer();
       hideDraftRecovery();
-      const dr = ds?.draftRecovery;
-      const key = getDraftKey();
-      const store = getSessionStorage();
-      if (dr && key && store) dr.clearDraftSnapshot(store, key);
+      return sendDraftMessage('DRAFT_CLEAR');
     }
-    function checkDraftRecovery() {
+    async function checkDraftRecovery() {
       const dr = ds?.draftRecovery;
-      const key = getDraftKey();
-      const store = getSessionStorage();
-      if (!dr || !key || !store) return hideDraftRecovery();
-      const snap = dr.loadDraftSnapshot(store, key);
-      if (!dr.isRecoverableDraft(snap, rawInput.value)) return hideDraftRecovery();
+      hideDraftRecovery();
+      if (!dr || !draftScope) return;
+      const generation = recoveryGeneration;
+      const revision = draftRevision;
+      const page = draftScope;
+      const res = await sendDraftMessage('DRAFT_LOAD');
+      if (!isModalOpen || generation !== recoveryGeneration || revision !== draftRevision ||
+          draftScope !== page || dr.draftPage(location.href) !== page) return;
+      const snap = res?.success ? res.snapshot : null;
+      if (!dr.isRecoverableDraft(snap, rawInput.value)) return;
       pendingRecovery = snap;
       draftRecoveryLabel.textContent = `Unsaved draft from ${dr.formatDraftAge(snap.savedAt)}`;
       draftRecoveryBar.hidden = false;
     }
     draftRestoreBtn.addEventListener('click', () => {
-      if (!pendingRecovery) return;
+      if (!pendingRecovery || ds?.draftRecovery?.draftPage(location.href) !== draftScope) return hideDraftRecovery();
       const restored = pendingRecovery.text;
       hideDraftRecovery();
       rawInput.value = restored;
       draftChanged({ persist: false });
-      persistDraftNow(restored);
+      void persistDraftNow(restored);
       setStatus('Draft restored.', 'neutral');
       rawInput.focus();
     });
-    draftDismissBtn.addEventListener('click', () => {
-      clearPersistedDraft();
-      setStatus('Saved draft dismissed.', 'neutral');
+    draftDismissBtn.addEventListener('click', async () => {
+      const res = await clearPersistedDraft();
+      setStatus(res?.success ? 'Saved draft dismissed.' : 'Could not dismiss saved draft.', 'neutral');
     });
 
     let draftRevision = 0;

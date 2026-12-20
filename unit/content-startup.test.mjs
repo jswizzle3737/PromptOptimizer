@@ -84,3 +84,19 @@ test('revoking an optional site while startup is pending cancels the open withou
   assert.equal((await response).superseded, true);
   assert.equal(f.opened(), 0);
 });
+
+test('draft recovery uses worker messages; no page Web Storage payload reads or writes', () => {
+  const section = src.slice(src.indexOf('let draftSaveTimer = null'), src.indexOf('let draftRevision = 0'));
+  assert.match(section, /DRAFT_SAVE/);
+  assert.match(section, /DRAFT_LOAD/);
+  assert.match(section, /DRAFT_CLEAR/);
+  assert.doesNotMatch(section, /sessionStorage|localStorage/);
+});
+
+test('closing draft modal removes hidden raw input after requesting any pending save', () => {
+  const close = src.slice(src.indexOf('function closeModal('), src.indexOf("closeBtn.addEventListener('click'"));
+  const save = close.indexOf('persistDraftNow(rawInput.value)');
+  const clear = close.indexOf("rawInput.value = ''");
+  assert.ok(save >= 0 && clear > save, 'clear raw input only after snapshot request');
+  assert.match(close, /draftScope = null/);
+});

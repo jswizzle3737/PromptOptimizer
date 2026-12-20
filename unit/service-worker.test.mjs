@@ -20,7 +20,8 @@ function resetBehaviour() {
     executeScript: async () => undefined,
     openPanel: async () => undefined,
     contains: async () => true,
-    queryTabs: async () => [{ id: 7 }]
+    queryTabs: async () => [{ id: 7 }],
+    getTab: async id => ({ id, url: 'https://chatgpt.com/c/one', incognito: false })
   });
 }
 resetBehaviour();
@@ -28,8 +29,12 @@ resetBehaviour();
 const stub = installChromeStub();
 let storageAccessLevel;
 chrome.storage.local.setAccessLevel = async options => { storageAccessLevel = options.accessLevel; };
+let sessionAccessLevel;
+chrome.storage.session.setAccessLevel = async options => { sessionAccessLevel = options.accessLevel; };
+chrome.storage.session.getKeys = async () => Object.keys(stub.__session);
 Object.assign(globalThis.chrome, {
   runtime: {
+    id: 'fixture',
     getURL: path => 'chrome-extension://fixture/' + path,
     onInstalled: on('installed'),
     onStartup: on('startup'),
@@ -50,6 +55,7 @@ Object.assign(globalThis.chrome, {
   commands: { onCommand: on('command') },
   tabs: {
     onRemoved: on('tabRemoved'),
+    get: id => behaviour.getTab(id),
     sendMessage: async (id, msg) => { calls.push(['sendMessage', id, msg]); return behaviour.sendMessage(id, msg); },
     query: async q => { calls.push(['query', q]); return behaviour.queryTabs(q); }
   },
@@ -197,6 +203,69 @@ test('install recreates the menu from scratch and migrates stored settings', asy
 const send = (message, sender = { url: 'chrome-extension://fixture/options/options.html' }) => new Promise(resolve => {
   const [listener] = listeners.message;
   listener(message, sender, resolve);
+});
+
+/* Private, sender-scoped recovery; never the host page's Web Storage. */
+const draftSender = (id = 7, page = 'https://chatgpt.com/c/one') => ({
+  id: chrome.runtime.id, tab: { id, url: page, incognito: false }, frameId: 0, url: page
+});
+const pageOne = 'https://chatgpt.com/c/one';
+const draft = (type, sender, message = {}) => send({ type, page: pageOne, ...message }, sender);
+test('draft save/load is extension-session only, scoped to tab and route', async () => {
+  assert.equal((await draft('DRAFT_SAVE', draftSender(), { text: 'synthetic unsent draft' })).success, true);
+  assert.equal(sessionAccessLevel, 'TRUSTED_CONTEXTS');
+  assert.deepEqual((await draft('DRAFT_LOAD', draftSender())).snapshot?.text, 'synthetic unsent draft');
+  assert.equal((await draft('DRAFT_LOAD', draftSender(8))).snapshot, null);
+  assert.equal(JSON.stringify(stub.promptcraft_settings ?? {}).includes('synthetic unsent draft'), false);
+  const pageTwo = 'https://chatgpt.com/c/two';
+  behaviour.getTab = async id => ({ id, url: pageTwo, incognito: false });
+  assert.equal((await draft('DRAFT_LOAD', draftSender(7, pageTwo), { page: pageTwo })).snapshot, null);
+  assert.equal((await draft('DRAFT_LOAD', draftSender(), { page: pageTwo })).success, false);
+  // Original-route data must also be unavailable while the real tab is elsewhere.
+  assert.equal((await draft('DRAFT_LOAD', draftSender())).success, false);
+});
+
+test('draft rejects missing or foreign sender, subframe, incognito, and page spoofing', async () => {
+  const sender = draftSender();
+  for (const bad of [
+    { ...sender, id: 'not-the-extension' },
+    { ...sender, id: undefined },
+    { ...sender, frameId: 2 },
+    { ...sender, tab: { ...sender.tab, incognito: true } },
+    { ...sender, tab: undefined },
+    { ...sender, url: 'https://example.com/c/one' },
+    { ...sender, url: 'chrome-extension://fixture/options/options.html' }
+  ]) assert.equal((await draft('DRAFT_SAVE', bad, { text: 'reject me' })).success, false);
+  assert.equal((await draft('DRAFT_SAVE', sender, { page: 'https://example.com/', text: 'reject me' })).success, false);
+  assert.equal((await draft('DRAFT_SAVE', sender, { text: { arbitrary: true } })).success, false);
+  assert.deepEqual(Object.keys(stub.__session), []);
+});
+
+test('draft dismiss and tab close delete private drafts, not another tab or user-data keys', async () => {
+  await draft('DRAFT_SAVE', draftSender(), { text: 'tab seven' });
+  await draft('DRAFT_SAVE', draftSender(8), { text: 'tab eight' });
+  assert.equal((await draft('DRAFT_CLEAR', draftSender())).success, true);
+  assert.equal((await draft('DRAFT_LOAD', draftSender())).snapshot, null);
+  await draft('DRAFT_SAVE', draftSender(), { text: 'tab seven again' });
+  await fire('tabRemoved', 7);
+  assert.equal((await draft('DRAFT_LOAD', draftSender())).snapshot, null);
+  assert.equal((await draft('DRAFT_LOAD', draftSender(8))).snapshot?.text, 'tab eight');
+});
+
+test('draft save and clear serialize so a slow older write cannot resurrect a dismissed draft', async t => {
+  let release, started;
+  const held = new Promise(resolve => { release = resolve; });
+  const begin = new Promise(resolve => { started = resolve; });
+  const realSet = chrome.storage.session.set;
+  t.mock.method(chrome.storage.session, 'set', async obj => { started(); await held; return realSet(obj); });
+  const saving = draft('DRAFT_SAVE', draftSender(), { text: 'slow' });
+  const ready = await Promise.race([begin.then(() => true), saving.then(() => false)]);
+  assert.equal(ready, true, 'save must reach private session storage');
+  const clearing = draft('DRAFT_CLEAR', draftSender());
+  release();
+  assert.equal((await saving).success, true);
+  assert.equal((await clearing).success, true);
+  assert.equal((await draft('DRAFT_LOAD', draftSender())).snapshot, null);
 });
 
 test('a web page cannot enable a site', async () => {
