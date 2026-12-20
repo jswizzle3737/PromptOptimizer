@@ -21,7 +21,7 @@ import { detectSecrets, privateHistoryText } from '../shared/secrets.js';
 import { validateReplyContext, allowedReplySender } from '../shared/suggested-replies.js';
 import { createSuggestedRepliesWorker } from './suggested-replies.js';
 import { draftPage, senderDraftKey, saveDraftSnapshot, loadDraftSnapshot,
-  clearDraftSnapshot, clearTabDraftSnapshots } from '../shared/draft-recovery.js';
+  clearDraftSnapshot, clearTabDraftSnapshots, clearExpiredDraftSnapshots } from '../shared/draft-recovery.js';
 import {
   protectHistory, getHistory, addHistoryEntry, removeHistoryEntry, clearHistory, saveSettings, getSettings, getSites, optimizationPatch, setPendingPrompt, clearPendingPrompt, SITES_KEY, migrateTheme, isFreeOpenRouterModel, MAX_HISTORY_MAX, HISTORY_TEXT_LIMIT
 } from '../shared/storage.js';
@@ -82,7 +82,11 @@ function handleDraftMessage(message, sender) {
     const tab = await chrome.tabs.get(sender.tab.id);
     if (!tab || tab.incognito || draftPage(tab.url) !== message.page) return { success: false, reason: 'route-changed' };
     const storage = chrome.storage.session;
-    if (message.type === 'DRAFT_LOAD') return { success: true, snapshot: await loadDraftSnapshot(storage, key) };
+    if (message.type === 'DRAFT_LOAD') {
+      // Expiry still applies to the requested entry if a best-effort sweep fails.
+      try { await clearExpiredDraftSnapshots(storage); } catch {}
+      return { success: true, snapshot: await loadDraftSnapshot(storage, key) };
+    }
     const result = message.type === 'DRAFT_SAVE'
       ? await saveDraftSnapshot(storage, key, message.text)
       : await clearDraftSnapshot(storage, key);

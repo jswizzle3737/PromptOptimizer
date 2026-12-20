@@ -95,8 +95,23 @@ test('draft recovery uses worker messages; no page Web Storage payload reads or 
 
 test('closing draft modal removes hidden raw input after requesting any pending save', () => {
   const close = src.slice(src.indexOf('function closeModal('), src.indexOf("closeBtn.addEventListener('click'"));
-  const save = close.indexOf('persistDraftNow(rawInput.value)');
+  const save = close.indexOf('flushPendingDraft()');
   const clear = close.indexOf("rawInput.value = ''");
   assert.ok(save >= 0 && clear > save, 'clear raw input only after snapshot request');
   assert.match(close, /draftScope = null/);
+});
+
+test('draft recovery restore and dismiss reject host-dispatched click events', () => {
+  const restore = src.slice(src.indexOf("draftRestoreBtn.addEventListener"), src.indexOf("draftDismissBtn.addEventListener"));
+  const dismiss = src.slice(src.indexOf("draftDismissBtn.addEventListener"), src.indexOf('let draftRevision = 0'));
+  for (const handler of [restore, dismiss]) assert.match(handler, /if \(!event\.isTrusted\) return/);
+  assert.match(restore, /isFreshDraft\(pendingRecovery\)/);
+});
+
+test('snapshot text is captured on trusted edits, before debounce or host DOM mutation', () => {
+  assert.match(src, /rawInput\.addEventListener\('input', event => draftChanged\(\{ persist: event\.isTrusted \}\)\)/);
+  const section = src.slice(src.indexOf('function flushPendingDraft()'), src.indexOf('async function clearPersistedDraft()'));
+  assert.match(section, /pendingDraftText = rawInput\.value/);
+  assert.match(section, /const text = pendingDraftText/);
+  assert.doesNotMatch(section, /persistDraftNow\(rawInput\.value\)/);
 });

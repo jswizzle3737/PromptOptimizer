@@ -11,6 +11,7 @@ import {
   loadDraftSnapshot,
   clearDraftSnapshot,
   isRecoverableDraft,
+  isFreshDraft,
   formatDraftAge
 } from '../shared/draft-recovery.js';
 
@@ -180,4 +181,12 @@ test('tab cleanup never removes similarly prefixed tabs or other session keys', 
   await storage.set({ [a]: 1, [b]: 2, [c]: 3, unrelated: 4 });
   await clearTabDraftSnapshots(storage, 7);
   assert.deepEqual(await storage.getKeys(), [b, 'unrelated']);
+});
+
+test('an already displayed recovery offer cannot be restored after its TTL', () => {
+  const snapshot = { text: 'synthetic', savedAt: 1000 };
+  assert.equal(isFreshDraft(snapshot, 1000 + DRAFT_TTL_MS), true);
+  assert.equal(isFreshDraft(snapshot, 1000 + DRAFT_TTL_MS + 1), false);
+  assert.equal(isFreshDraft({ savedAt: Infinity }, 1000), false);
+  assert.equal(isFreshDraft(null, 1000), false);
 });

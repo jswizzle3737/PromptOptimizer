@@ -73,6 +73,23 @@ export async function saveDraftSnapshot(storage, key, text, now = Date.now()) {
   }
 }
 
+// Validate the timestamp again when a user accepts an already displayed offer.
+export function isFreshDraft(snapshot, now = Date.now()) {
+  const savedAt = snapshot?.savedAt;
+  return typeof savedAt === 'number' && Number.isFinite(savedAt) &&
+    now - savedAt <= DRAFT_TTL_MS && savedAt <= now + FUTURE_SKEW_MS;
+}
+
+// Opportunistic cleanup on opening recovery, without a new alarm permission.
+// Browser restart and tab-close cleanup are the remaining deletion boundaries.
+export async function clearExpiredDraftSnapshots(storage, now = Date.now()) {
+  const keys = (await storage.getKeys()).filter(key => key.startsWith(DRAFT_KEY_PREFIX));
+  if (!keys.length) return;
+  const values = await storage.get(keys);
+  const expired = keys.filter(key => Object.hasOwn(values, key) && !isFreshDraft(values[key], now));
+  if (expired.length) await storage.remove(expired);
+}
+
 export async function loadDraftSnapshot(storage, key, now = Date.now()) {
   if (!storage || !key) return null;
   const parsed = (await storage.get(key))[key];
@@ -83,10 +100,7 @@ export async function loadDraftSnapshot(storage, key, now = Date.now()) {
     typeof parsed.text !== 'string' ||
     !parsed.text.trim() ||
     encoder.encode(parsed.text).length > DRAFT_MAX_BYTES ||
-    typeof parsed.savedAt !== 'number' ||
-    !Number.isFinite(parsed.savedAt) ||
-    now - parsed.savedAt > DRAFT_TTL_MS ||
-    parsed.savedAt > now + FUTURE_SKEW_MS
+    !isFreshDraft(parsed, now)
   ) {
     await clearDraftSnapshot(storage, key);
     return null;

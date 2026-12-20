@@ -2885,13 +2885,29 @@ async function runTests() {
         if (r.exceptionDetails) throw Error('Draft recovery UI fixture failed');
         return r.result.value;
       };
-      await draftUI(`raw.value = ${JSON.stringify(draftMarker)}; raw.dispatchEvent(new Event('input', { bubbles:true })); return true;`);
+      await pageClient.send('Page.bringToFront');
+      await draftUI("raw.focus(); raw.select(); return true;");
+      await pageClient.send('Input.insertText', {text:draftMarker});
+      // A site can change live DOM, but a synthetic event or change during
+      // debounce must not replace the captured genuine edit in private storage.
+      await pageClient.send('Runtime.evaluate', {
+        expression: `(() => {
+          const raw = document.getElementById('promptcraft-root-host').shadowRoot.querySelector('#pc-raw-input');
+          raw.value = 'HOST_SYNTHETIC_TAMPER';
+          raw.dispatchEvent(new Event('input', {bubbles:true}));
+        })()`
+      });
       await waitForDraft(async () => (await readDrafts()).some(([,v]) => v.text === draftMarker), 'autosave did not reach trusted session storage');
       const hostDraftCheck = await pageClient.send('Runtime.evaluate', {
-        expression: `JSON.stringify(Object.entries(sessionStorage)).includes(${JSON.stringify(draftMarker)})`,
+        expression: `[sessionStorage,localStorage].some(storage => JSON.stringify(Object.entries(storage)).includes(${JSON.stringify(draftMarker)}))`,
         returnByValue: true
       });
-      if (hostDraftCheck.result.value !== false) throw Error('Unsent draft exposed to host sessionStorage');
+      if (hostDraftCheck.result.value !== false) throw Error('Unsent draft exposed to host Web Storage');
+      const persistentDraftCheck = await optionsClient.send('Runtime.evaluate', {
+        expression: `(async () => JSON.stringify(await chrome.storage.local.get(null)).includes(${JSON.stringify(draftMarker)}))()`,
+        awaitPromise:true, returnByValue:true
+      });
+      if (persistentDraftCheck.result.value !== false) throw Error('Unsent draft reached persistent extension storage');
       const draftBoundary = await evalInIsolated(`(async () => {
         let blocked = false;
         try { await chrome.storage.session.get(null); } catch { blocked = true; }
@@ -2906,7 +2922,7 @@ async function runTests() {
       const draftTabClient = await createCdpClient(draftTab.webSocketDebuggerUrl);
       let draftTabContext = null;
       draftTabClient.onEvent(event => {
-        if (event.method === 'Runtime.executionContextCreated' && event.params.context.auxData?.isDefault === false) {
+        if (event.method === 'Runtime.executionContextCreated' && event.params.context.auxData?.isDefault === false && event.params.context.name === 'PromptOptimizer') {
           draftTabContext = event.params.context.id;
         }
       });
@@ -2934,23 +2950,49 @@ async function runTests() {
         const drafts = await readDrafts();
         return drafts.some(([,v]) => v.text === draftMarker) && !drafts.some(([,v]) => v.text === 'SYNTHETIC_SECOND_TAB_DRAFT');
       }, 'closing second tab did not clear only its own draft');
-      await draftUI("shadow.querySelector('#pc-close-btn').click(); return true;");
+      await pageClient.send('Page.bringToFront');
+      // Same-document navigation must not attach the old modal to a new route.
+      await pageClient.send('Runtime.evaluate', {expression:"history.pushState({}, '', '/other-conversation');"});
+      await waitForDraft(() => draftUI("return !shadow.querySelector('.pc-backdrop').classList.contains('is-open');"), 'SPA route change did not close old modal');
+      const differentRoute = await evalInIsolated(`chrome.runtime.sendMessage({type:'DRAFT_LOAD',page:location.origin+location.pathname})`,true);
+      if (differentRoute.result.value?.success !== true || differentRoute.result.value?.snapshot !== null) {
+        throw Error('Draft crossed same-tab SPA route');
+      }
       const hiddenDraft = await pageClient.send('Runtime.evaluate', {
         expression: "document.getElementById('promptcraft-root-host').shadowRoot.querySelector('#pc-raw-input').value",
         returnByValue:true
       });
       if (hiddenDraft.result.value !== '') throw Error('Closed modal retains raw draft text in host-readable DOM');
+      await pageClient.send('Runtime.evaluate', {expression:"history.replaceState({}, '', '/chat');"});
+      const trustedDraftClick = async selector => {
+        const point = await draftUI(`const button=shadow.querySelector(${JSON.stringify(selector)});
+          button.scrollIntoView({block:'nearest'}); const r=button.getBoundingClientRect();
+          return r.width&&r.height?{x:r.left+r.width/2,y:r.top+r.height/2}:null;`);
+        if (!point) throw Error('Draft recovery button not hit-testable: ' + selector);
+        await pageClient.send('Input.dispatchMouseEvent',{...point,type:'mousePressed',button:'left',clickCount:1});
+        await pageClient.send('Input.dispatchMouseEvent',{...point,type:'mouseReleased',button:'left',clickCount:1});
+      };
+      const hostDraftClick = selector => pageClient.send('Runtime.evaluate', {expression:
+        `document.getElementById('promptcraft-root-host').shadowRoot.querySelector(${JSON.stringify(selector)}).click()`});
       await openModalViaSwCommand('/chat');
       await waitForDraft(() => draftUI('return !bar.hidden;'), 'restore offer not shown');
-      await draftUI("shadow.querySelector('#pc-draft-restore-btn').click(); return true;");
-      if (await draftUI('return raw.value;') !== draftMarker) throw Error('Restored draft differs from saved draft');
+      await hostDraftClick('#pc-draft-restore-btn');
+      if (await draftUI('return raw.value;') === draftMarker || !(await draftUI('return !bar.hidden;'))) {
+        throw Error('Host synthetic click revealed private draft');
+      }
+      await trustedDraftClick('#pc-draft-restore-btn');
+      await waitForDraft(async () => (await draftUI('return raw.value;')) === draftMarker, 'trusted restore did not restore saved text');
       await draftUI("shadow.querySelector('#pc-close-btn').click(); return true;");
       await openModalViaSwCommand('/chat');
       await waitForDraft(() => draftUI('return !bar.hidden;'), 'second restore offer not shown');
-      await draftUI("shadow.querySelector('#pc-draft-dismiss-btn').click(); return true;");
+      await hostDraftClick('#pc-draft-dismiss-btn');
+      if (!(await draftUI('return !bar.hidden;')) || !(await readDrafts()).some(([,v])=>v.text===draftMarker)) {
+        throw Error('Host synthetic click dismissed private draft');
+      }
+      await trustedDraftClick('#pc-draft-dismiss-btn');
       await waitForDraft(async () => !(await readDrafts()).some(([,v]) => v.text === draftMarker), 'dismiss did not delete saved draft');
       if (await draftUI('return !bar.hidden;')) throw Error('Dismiss left recovery offer visible');
-      console.log('✓ Private draft browser regression: legacy cleanup, host boundary, route rejection, tab isolation/cleanup, closed DOM, restore and dismiss');
+      console.log('✓ Private draft browser regression: legacy cleanup, storage boundary, untrusted edits/clicks, tab/SPA isolation, closed DOM, trusted restore and dismiss');
 
       // The modal header carries the logo (loaded through the web-accessible resource).
       const modalLogo = await evalInIsolated(`

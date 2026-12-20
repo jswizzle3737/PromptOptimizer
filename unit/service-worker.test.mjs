@@ -216,13 +216,27 @@ test('draft save/load is extension-session only, scoped to tab and route', async
   assert.equal(sessionAccessLevel, 'TRUSTED_CONTEXTS');
   assert.deepEqual((await draft('DRAFT_LOAD', draftSender())).snapshot?.text, 'synthetic unsent draft');
   assert.equal((await draft('DRAFT_LOAD', draftSender(8))).snapshot, null);
-  assert.equal(JSON.stringify(stub.promptcraft_settings ?? {}).includes('synthetic unsent draft'), false);
+  assert.equal(JSON.stringify(Object.fromEntries(Object.entries(stub).filter(([key]) => key !== '__session'))).includes('synthetic unsent draft'), false);
   const pageTwo = 'https://chatgpt.com/c/two';
   behaviour.getTab = async id => ({ id, url: pageTwo, incognito: false });
   assert.equal((await draft('DRAFT_LOAD', draftSender(7, pageTwo), { page: pageTwo })).snapshot, null);
   assert.equal((await draft('DRAFT_LOAD', draftSender(), { page: pageTwo })).success, false);
   // Original-route data must also be unavailable while the real tab is elsewhere.
   assert.equal((await draft('DRAFT_LOAD', draftSender())).success, false);
+});
+
+test('draft load sweeps expired snapshots without deleting unrelated session data', async () => {
+  const expired = 'pc_private_draft_v1:92:https://chatgpt.com/c/old';
+  const live = 'pc_private_draft_v1:93:https://chatgpt.com/c/live';
+  await chrome.storage.session.set({
+    [expired]: {v:1,text:'expired',savedAt:Date.now()-25*60*60*1000},
+    [live]: {v:1,text:'live',savedAt:Date.now()},
+    unrelated_fixture: {savedAt:0}
+  });
+  assert.equal((await draft('DRAFT_LOAD', draftSender())).success, true);
+  assert.equal(stub.__session[expired], undefined);
+  assert.equal(stub.__session[live].text, 'live');
+  assert.deepEqual(stub.__session.unrelated_fixture, {savedAt:0});
 });
 
 test('draft rejects missing or foreign sender, subframe, incognito, and page spoofing', async () => {

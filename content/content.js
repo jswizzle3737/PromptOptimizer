@@ -491,6 +491,7 @@
 
   let currentTargetElement = null;
   let isModalOpen = false;
+  let modalGeneration = 0;
 
   async function loadSharedCss() {
     const names = ['theme.css', 'base.css', 'components.css'];
@@ -1359,6 +1360,7 @@
     }
 
     async function openModal(initialText = '', autoRun = false, { fromContextMenu = false, session, selected = false } = {}) {
+      const generation = ++modalGeneration;
       // Capture where focus was before the modal takes it, to hand it back on close.
       const active = getDeepActiveElement();
       const protectedField = isFieldLike(active) && !isEligibleField(active);
@@ -1384,8 +1386,8 @@
         cancelQuickRun({ preserveRevert: Boolean(quickState.hasAppliedStep1) });
       }
       if (draftSaveTimer) {
-        cancelDraftSaveTimer();
-        if (isModalOpen) void persistDraftNow(rawInput.value);
+        if (isModalOpen) flushPendingDraft();
+        else cancelDraftSaveTimer();
       }
       draftScope = ds?.draftRecovery?.draftPage(location.href) || null;
       hideDraftRecovery();
@@ -1399,7 +1401,7 @@
       try {
         stored = await readPageState(['settings', 'frameworks']);
       } catch {}
-      if (!isModalOpen) return;
+      if (!isModalOpen || generation !== modalGeneration || guardDraftRoute()) return;
       const settings = stored.promptcraft_settings || {};
       closeQuickMenu();
       setTheme(settings.theme || 'dark');
@@ -1408,7 +1410,7 @@
       applyAdvanced(settings);
       contextToggle.checked = Boolean(settings.includePageContext);
       await renderFrameworkTabs({ frameworks: stored.promptcraft_frameworks, settings });
-      if (!isModalOpen) return;
+      if (!isModalOpen || generation !== modalGeneration || guardDraftRoute()) return;
 
       const priorDraft = rawInput.value;
       if (initialText) {
@@ -1425,10 +1427,14 @@
       if (autoRun && rawInput.value.trim()) runOptimization();
     }
 
-    function closeModal({ insertedTarget = null } = {}) {
+    function closeModal({ insertedTarget = null, routeChanged = false } = {}) {
+      modalGeneration++;
       clearTimeout(insertCloseTimer);
       insertCloseTimer = null;
-      if (draftSaveTimer) { cancelDraftSaveTimer(); if (!insertedTarget) persistDraftNow(rawInput.value); }
+      if (draftSaveTimer) {
+        if (insertedTarget || routeChanged) cancelDraftSaveTimer();
+        else flushPendingDraft();
+      }
       hideDraftRecovery();
       stopWaitTimer();
       insertBtn.innerHTML = `${ICON('insert', 13)}<span>Insert</span>`;
@@ -1447,9 +1453,8 @@
       draftScope = null;
       updateCharCount();
       backdrop.classList.remove('is-open');
-      const focusTarget = (insertedTarget?.isConnected && insertedTarget)
-        || (returnFocusTo?.isConnected && returnFocusTo)
-        || null;
+      const focusTarget = routeChanged ? null : ((insertedTarget?.isConnected && insertedTarget)
+        || (returnFocusTo?.isConnected && returnFocusTo) || null);
       if (focusTarget) {
         focusTarget.focus?.({ preventScroll: true });
         if (insertedTarget && insertedTarget.isContentEditable) {
@@ -1564,6 +1569,7 @@
     }
     syncOutputButtons();
     let draftSaveTimer = null;
+    let pendingDraftText = null;
     let pendingRecovery = null;
     let draftSaveWarned = false;
     let draftScope = null;
@@ -1577,6 +1583,12 @@
     function cancelDraftSaveTimer() {
       clearTimeout(draftSaveTimer);
       draftSaveTimer = null;
+      pendingDraftText = null;
+    }
+    function flushPendingDraft() {
+      const text = pendingDraftText;
+      cancelDraftSaveTimer();
+      if (text !== null) void persistDraftNow(text);
     }
     async function sendDraftMessage(type, text) {
       const page = draftScope;
@@ -1597,11 +1609,10 @@
     function scheduleDraftSave() {
       if (!isModalOpen || !ds?.draftRecovery) return;
       cancelDraftSaveTimer();
+      // Capture the trusted edit now, not a host-modifiable DOM value later.
+      pendingDraftText = rawInput.value;
       const delay = ds.draftRecovery.DRAFT_SAVE_DEBOUNCE_MS ?? 400;
-      draftSaveTimer = setTimeout(() => {
-        draftSaveTimer = null;
-        void persistDraftNow(rawInput.value);
-      }, delay);
+      draftSaveTimer = setTimeout(flushPendingDraft, delay);
     }
     async function clearPersistedDraft() {
       cancelDraftSaveTimer();
@@ -1619,13 +1630,21 @@
       if (!isModalOpen || generation !== recoveryGeneration || revision !== draftRevision ||
           draftScope !== page || dr.draftPage(location.href) !== page) return;
       const snap = res?.success ? res.snapshot : null;
-      if (!dr.isRecoverableDraft(snap, rawInput.value)) return;
+      if (!dr.isFreshDraft(snap) || !dr.isRecoverableDraft(snap, rawInput.value)) return;
       pendingRecovery = snap;
       draftRecoveryLabel.textContent = `Unsaved draft from ${dr.formatDraftAge(snap.savedAt)}`;
       draftRecoveryBar.hidden = false;
     }
-    draftRestoreBtn.addEventListener('click', () => {
-      if (!pendingRecovery || ds?.draftRecovery?.draftPage(location.href) !== draftScope) return hideDraftRecovery();
+    draftRestoreBtn.addEventListener('click', event => {
+      if (!event.isTrusted) return;
+      const dr = ds?.draftRecovery;
+      if (!isModalOpen || draftRecoveryBar.hidden || !pendingRecovery || dr?.draftPage(location.href) !== draftScope) return hideDraftRecovery();
+      if (!dr.isFreshDraft(pendingRecovery)) {
+        hideDraftRecovery();
+        void sendDraftMessage('DRAFT_LOAD'); // lazily purge the expired entry
+        setStatus('Saved draft expired.', 'neutral');
+        return;
+      }
       const restored = pendingRecovery.text;
       hideDraftRecovery();
       rawInput.value = restored;
@@ -1634,9 +1653,12 @@
       setStatus('Draft restored.', 'neutral');
       rawInput.focus();
     });
-    draftDismissBtn.addEventListener('click', async () => {
+    draftDismissBtn.addEventListener('click', async event => {
+      if (!event.isTrusted) return;
+      if (!isModalOpen || draftRecoveryBar.hidden || !pendingRecovery || ds?.draftRecovery?.draftPage(location.href) !== draftScope) return hideDraftRecovery();
+      const generation = modalGeneration;
       const res = await clearPersistedDraft();
-      setStatus(res?.success ? 'Saved draft dismissed.' : 'Could not dismiss saved draft.', 'neutral');
+      if (isModalOpen && generation === modalGeneration) setStatus(res?.success ? 'Saved draft dismissed.' : 'Could not dismiss saved draft.', 'neutral');
     });
 
     let draftRevision = 0;
@@ -1667,7 +1689,14 @@
       resultActions?.update({ visible:false });
       setStatus('Draft changed. Optimize again.', 'neutral');
     }
-    rawInput.addEventListener('input', () => draftChanged({ persist: true }));
+    rawInput.addEventListener('input', event => draftChanged({ persist: event.isTrusted }));
+    function guardDraftRoute() {
+      if (isModalOpen && draftScope && ds?.draftRecovery?.draftPage(location.href) !== draftScope) {
+        closeModal({ routeChanged: true });
+        return true;
+      }
+      return false;
+    }
 
     /* While a request runs, Optimize becomes Cancel (streaming builds only). */
     function setBusy(next) {
@@ -2917,7 +2946,9 @@
       }
       const {target, before:previous} = session;
       if (applyEdit(session, latest)) {
-        clearPersistedDraft();
+        void clearPersistedDraft().then(res => {
+          if (!res?.success) toast('Inserted, but the saved draft could not be cleared.', 'danger');
+        });
         recordAcceptance();
         currentTargetElement = target;
         editSession = null;
@@ -3705,6 +3736,7 @@
       scanTimer = setTimeout(() => {
         scanTimer = 0;
         if (!siteAvailable && !isModalOpen) return;
+        guardDraftRoute();
         ensureHost();
         syncQuickResetWatchers();
         if (!currentTargetElement?.isConnected || !isEligibleField(currentTargetElement) || !isVisibleElement(currentTargetElement)) {
@@ -3854,6 +3886,9 @@
     window.addEventListener('scroll', reposition, { capture: true, passive: true });
     window.addEventListener('resize', reposition, { passive: true });
     window.addEventListener('popstate', syncQuickResetWatchers);
+    window.addEventListener('popstate', guardDraftRoute);
+    window.addEventListener('pageshow', guardDraftRoute);
+    window.navigation?.addEventListener('currententrychange', guardDraftRoute);
     window.addEventListener('hashchange', syncQuickResetWatchers);
 
     chrome.runtime.onMessage.addListener(message => {
