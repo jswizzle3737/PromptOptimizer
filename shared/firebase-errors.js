@@ -126,7 +126,7 @@ export function getFirebaseAuthHelp(error, config = {}) {
  * Convert a raw or JSON-serialized Firestore/Auth error into a concise user-facing message.
  *
  * @param {unknown} error
- * @param {{ projectId?: string, firestoreDatabaseId?: string, hostname?: string, inIframe?: boolean }} [config]
+ * @param {{ projectId?: string, firestoreDatabaseId?: string, hostname?: string, inIframe?: boolean, authProvider?: 'google' | 'password' }} [config]
  * @returns {string}
  */
 export function formatFirebaseUserError(error, config = {}) {
@@ -138,8 +138,43 @@ export function formatFirebaseUserError(error, config = {}) {
   if (/Quota exceeded/i.test(message)) {
     return 'Firestore daily quota exceeded. Quotas reset at midnight Pacific time.';
   }
+  // ── Email/password sign-in ──────────────────────────────────────────
+  if (/PASSWORD_LOGIN_DISABLED/i.test(combined) ||
+      (config.authProvider === 'password' && /auth\/operation-not-allowed/i.test(combined))) {
+    return 'Email and password sign-in is turned off for this Firebase project. Enable it under Authentication → Sign-in method.';
+  }
+  if (/auth\/operation-not-supported-in-extension/i.test(combined)) {
+    return 'Google sign-in is not available inside the extension. Use email and password instead.';
+  }
   if (/auth\/email-not-verified/i.test(combined)) {
-    return 'Verify your email address before syncing, then sign in again.';
+    return 'Verify your email address first. Open the link we sent you, then choose "I\'ve verified".';
+  }
+  if (/auth\/email-already-in-use/i.test(combined)) {
+    return 'An account already exists for this email. Sign in instead, or reset your password.';
+  }
+  if (/auth\/invalid-credential|auth\/wrong-password|auth\/user-not-found|auth\/invalid-login-credentials|INVALID_LOGIN_CREDENTIALS/i.test(combined)) {
+    return 'That email and password do not match an account.';
+  }
+  if (/auth\/invalid-email|auth\/missing-email/i.test(combined)) {
+    return 'Enter a valid email address.';
+  }
+  if (/auth\/missing-password/i.test(combined)) {
+    return 'Enter your password.';
+  }
+  if (/auth\/weak-password|auth\/password-does-not-meet-requirements/i.test(combined)) {
+    return 'Use a password of at least 8 characters.';
+  }
+  if (/auth\/user-disabled/i.test(combined)) {
+    return 'This account has been disabled.';
+  }
+  if (/auth\/too-many-requests/i.test(combined)) {
+    return 'Too many attempts. Wait a few minutes and try again.';
+  }
+  if (/auth\/requires-recent-login/i.test(combined)) {
+    return 'For security, sign out and sign back in, then try again.';
+  }
+  if (/auth\/no-current-user/i.test(combined)) {
+    return 'Sign in first.';
   }
   if (/auth\/extension-popup-unsupported/i.test(combined)) {
     return 'Google Sign-In popups are blocked on Chrome extension pages (MV3 CSP). Sign in from the PromptOptimizer web workspace instead.';
@@ -188,7 +223,7 @@ export function formatFirebaseUserError(error, config = {}) {
     return 'Unable to reach Firebase right now. Check your network connection and try again.';
   }
   if (/Missing or insufficient permissions/i.test(message)) {
-    return 'Permission denied by Firestore security rules. Make sure you are signed in with a verified Google account.';
+    return 'Permission denied by Firestore security rules. Make sure you are signed in with a verified email address.';
   }
   return message || 'Cloud sync operation failed.';
 }

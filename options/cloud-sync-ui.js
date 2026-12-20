@@ -1,8 +1,11 @@
 /**
  * Cloud Sync section controller for PromptOptimizer Settings (options/options.html).
- * Handles Google Sign-In, auth readiness gating, bidirectional Firestore sync
- * (including tombstones, prompt versions, and variable presets), auto-sync on edits,
- * and throttled background sync on tab focus without ever touching API keys.
+ * Handles email/password sign-in, account creation, password reset, email verification,
+ * auth readiness gating, bidirectional Firestore sync, and clean error reporting without
+ * exposing API keys or credentials.
+ *
+ * Google popup sign-in is not offered here: Manifest V3 extension pages cannot load the
+ * remotely hosted scripts it needs. The bundled SDK is firebase/auth/web-extension.
  */
 
 import { firebaseSync, formatFirebaseUserError } from '../shared/firebase-sync.js';
@@ -41,7 +44,22 @@ export function initCloudSyncUI({
   const $ = id => document.getElementById(id);
   const signedOutBox = $('cloud-signed-out');
   const signedInBox = $('cloud-signed-in');
-  const signInBtn = $('cloud-signin-btn');
+  const verifyBox = $('cloud-verify');
+  const authForm = $('cloud-auth-form');
+  const authTitle = $('cloud-auth-title');
+  const nameField = $('cloud-name-field');
+  const nameInput = $('cloud-name');
+  const emailInput = $('cloud-email');
+  const passwordInput = $('cloud-password');
+  const passwordHint = $('cloud-password-hint');
+  const submitBtn = $('cloud-signin-btn');
+  const submitLabel = $('cloud-submit-label');
+  const modeBtn = $('cloud-mode-btn');
+  const resetBtn = $('cloud-reset-btn');
+  const verifyEmail = $('cloud-verify-email');
+  const verifyCheckBtn = $('cloud-verify-check-btn');
+  const verifyResendBtn = $('cloud-verify-resend-btn');
+  const verifySignOutBtn = $('cloud-verify-signout-btn');
   const signOutBtn = $('cloud-signout-btn');
   const syncNowBtn = $('cloud-sync-btn');
   const pullBtn = $('cloud-pull-btn');
@@ -53,10 +71,11 @@ export function initCloudSyncUI({
   const syncStatus = $('cloud-sync-status');
   const syncCounts = $('cloud-sync-counts');
 
-  if (!signedOutBox || !signedInBox || !signInBtn) {
+  if (!signedOutBox || !signedInBox || !authForm || !submitBtn) {
     return { scheduleAutoSync: () => {}, runSync: async () => {} };
   }
 
+  let mode = 'signin';
   let currentUser = null;
   let authReady = false;
   let busy = false;
@@ -82,22 +101,54 @@ export function initCloudSyncUI({
     syncStatus.dataset.state = isError ? 'error' : 'ok';
   }
 
+  const allButtons = [
+    submitBtn, modeBtn, resetBtn, verifyCheckBtn, verifyResendBtn, verifySignOutBtn,
+    signOutBtn, syncNowBtn, pullBtn, pushBtn
+  ];
+
+  function reportError(error) {
+    const msg = formatFirebaseUserError(error, { ...firebaseSync.firebaseConfig, authProvider: 'password' });
+    setStatus(msg, true);
+    toast?.(msg, 'danger');
+  }
+
   function setBusy(nextBusy) {
     busy = nextBusy;
-    for (const btn of [signInBtn, signOutBtn, syncNowBtn, pullBtn, pushBtn]) {
+    for (const btn of allButtons) {
       if (btn) btn.disabled = nextBusy || !authReady;
     }
+    for (const input of [nameInput, emailInput, passwordInput]) {
+      if (input) input.disabled = nextBusy || !authReady;
+    }
+  }
+
+  function isVerified(user) {
+    return Boolean(user?.emailVerified === true);
+  }
+
+  function setMode(nextMode) {
+    mode = nextMode;
+    const signup = mode === 'signup';
+    if (authTitle) authTitle.textContent = signup ? 'Create your account' : 'Sign in to sync';
+    if (nameField) nameField.hidden = !signup;
+    if (passwordHint) passwordHint.hidden = !signup;
+    if (passwordInput) passwordInput.autocomplete = signup ? 'new-password' : 'current-password';
+    if (submitLabel) submitLabel.textContent = signup ? 'Create account' : 'Sign in';
+    if (modeBtn) modeBtn.textContent = signup ? 'I already have an account' : 'Create an account';
+    if (resetBtn) resetBtn.hidden = signup;
   }
 
   function renderAuthState() {
     const signedIn = Boolean(authReady && currentUser);
+    const verified = signedIn && isVerified(currentUser);
     signedOutBox.hidden = signedIn;
-    signedInBox.hidden = !signedIn;
+    if (verifyBox) verifyBox.hidden = !signedIn || verified;
+    signedInBox.hidden = !verified;
 
-    if (signedIn) {
+    if (verified) {
       userName.textContent = currentUser.displayName || 'Signed in';
       userEmail.textContent = currentUser.email || '';
-      if (currentUser.photoURL) {
+      if (/^https:\/\//i.test(currentUser.photoURL || '')) {
         userAvatar.src = currentUser.photoURL;
         userAvatar.hidden = false;
       } else {
@@ -106,15 +157,30 @@ export function initCloudSyncUI({
       if (!syncStatus.textContent || syncStatus.textContent === 'Checking Firebase session…') {
         setStatus('Connected to Firebase. Ready to sync.');
       }
+    } else if (signedIn) {
+      if (verifyEmail) verifyEmail.textContent = currentUser.email || 'your email address';
     } else if (authReady) {
-      setStatus('Sign in with Google to sync prompts, versions, variable presets, frameworks, portable preferences, and sanitized history.');
+      setStatus('Sign in with your email to sync prompts, versions, variable presets, frameworks, portable preferences, and sanitized history.');
       if (syncCounts) syncCounts.textContent = '';
     }
     setBusy(busy);
   }
 
+  async function afterSignIn(user, message) {
+    currentUser = user;
+    if (isVerified(user)) {
+      await firebaseSync.ensureUserProfile(user);
+      setStatus('Connected to Firebase. Ready to sync.');
+    } else {
+      setStatus('Check your inbox to confirm your email address.');
+    }
+    if (passwordInput) passwordInput.value = '';
+    renderAuthState();
+    toast?.(message);
+  }
+
   async function runSync(direction = 'both', { silent = false } = {}) {
-    if (!authReady || !currentUser || busy) return;
+    if (!authReady || !isVerified(currentUser) || busy) return;
     setBusy(true);
     const label = direction === 'pull'
       ? 'Pulling from cloud…'
@@ -179,7 +245,7 @@ export function initCloudSyncUI({
 
   function scheduleAutoSync(kind = 'edit') {
     if (kind === 'settings') localSettingsDirty = true;
-    if (!authReady || !currentUser || !isAutoSyncEnabled()) return;
+    if (!authReady || !isVerified(currentUser) || !isAutoSyncEnabled()) return;
     if (busy) {
       queued = true;
       return;
@@ -187,7 +253,7 @@ export function initCloudSyncUI({
     clearTimeout(autoSyncTimer);
     autoSyncTimer = setTimeout(() => {
       autoSyncTimer = null;
-      if (!authReady || !currentUser || !isAutoSyncEnabled()) return;
+      if (!authReady || !isVerified(currentUser) || !isAutoSyncEnabled()) return;
       if (busy) {
         queued = true;
         return;
@@ -198,97 +264,142 @@ export function initCloudSyncUI({
 
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState !== 'visible') return;
-    if (!authReady || !currentUser || busy || !isAutoSyncEnabled()) return;
+    if (!authReady || !isVerified(currentUser) || busy || !isAutoSyncEnabled()) return;
     if (Date.now() - lastSyncAt < FOCUS_SYNC_COOLDOWN_MS) return;
     runSync('both', { silent: true });
   });
 
-  let signInInProgress = false;
+  let signingIn = false;
 
-  signInBtn.addEventListener('click', async () => {
+  authForm.addEventListener('submit', async event => {
+    event.preventDefault();
     if (!authReady || busy) return;
-    signInInProgress = true;
+    signingIn = true;
+    const email = emailInput?.value ?? '';
+    const password = passwordInput?.value ?? '';
     setBusy(true);
-    setStatus('Opening Google sign-in…');
-    let signedInUser = null;
+    setStatus(mode === 'signup' ? 'Creating your account…' : 'Signing in…');
     try {
-      const cred = await firebaseSync.signInWithGoogle();
-      signedInUser = cred?.user ?? null;
-    } catch (error) {
-      const msg = formatFirebaseUserError(error, firebaseSync.firebaseConfig);
-      setStatus(msg, true);
-      toast?.(msg, 'danger');
-      signInInProgress = false;
-      setBusy(false);
-      return;
-    }
-
-    if (!signedInUser) {
-      signInInProgress = false;
-      setBusy(false);
-      return;
-    }
-
-    currentUser = signedInUser;
-    renderAuthState();
-    try {
-      await firebaseSync.ensureUserProfile(signedInUser);
-      toast?.('Signed in with Google');
-      signInInProgress = false;
-      setBusy(false);
-      if (isAutoSyncEnabled()) {
-        await runSync('both', { silent: true });
+      if (mode === 'signup') {
+        const cred = await firebaseSync.signUpWithEmail(email, password, nameInput?.value ?? '');
+        await afterSignIn(cred.user, 'Account created. Check your inbox to confirm your email.');
+      } else {
+        const cred = await firebaseSync.signInWithEmail(email, password);
+        await afterSignIn(cred.user, 'Signed in');
       }
     } catch (error) {
-      const msg = formatFirebaseUserError(error, firebaseSync.firebaseConfig);
-      signInInProgress = false;
+      reportError(error);
+    } finally {
+      if (passwordInput) passwordInput.value = '';
+      signingIn = false;
       setBusy(false);
-      setStatus(`Signed in, but initial sync failed: ${msg}`, true);
-      toast?.(msg, 'danger');
     }
   });
 
-  signOutBtn?.addEventListener('click', async () => {
+  modeBtn?.addEventListener('click', () => {
+    setMode(mode === 'signup' ? 'signin' : 'signup');
+    setStatus(mode === 'signup'
+      ? 'Create an account with your email. We will send a link to confirm it.'
+      : 'Sign in with your email to sync prompts, frameworks, portable preferences, and sanitized history.');
+    emailInput?.focus();
+  });
+
+  resetBtn?.addEventListener('click', async () => {
     if (!authReady || busy) return;
-    clearTimeout(autoSyncTimer);
+    const email = (emailInput?.value ?? '').trim();
+    if (!email) {
+      setStatus('Enter your email above, then choose "Forgot password?" again.', true);
+      emailInput?.focus();
+      return;
+    }
     setBusy(true);
     try {
-      await firebaseSync.logOut();
-      currentUser = null;
-      lastSyncAt = 0;
-      renderAuthState();
-      toast?.('Signed out of cloud sync', 'neutral');
+      await firebaseSync.sendPasswordReset(email);
+      // Same message whether or not the account exists, so the form cannot be used to probe emails.
+      setStatus(`If an account exists for ${email}, a reset link is on its way.`);
+      toast?.('Password reset email sent');
     } catch (error) {
-      const msg = formatFirebaseUserError(error, firebaseSync.firebaseConfig);
-      setStatus(msg, true);
-      toast?.(msg, 'danger');
+      reportError(error);
     } finally {
       setBusy(false);
     }
   });
 
+  verifyCheckBtn?.addEventListener('click', async () => {
+    if (!authReady || busy || !currentUser) return;
+    setBusy(true);
+    try {
+      const verified = await firebaseSync.refreshEmailVerification();
+      if (verified) {
+        await afterSignIn(firebaseSync.auth?.currentUser || currentUser, 'Email confirmed');
+      } else {
+        setStatus('Your email is not confirmed yet. Open the link in the email we sent, then try again.', true);
+      }
+    } catch (error) {
+      reportError(error);
+    } finally {
+      setBusy(false);
+    }
+  });
+
+  verifyResendBtn?.addEventListener('click', async () => {
+    if (!authReady || busy || !currentUser) return;
+    setBusy(true);
+    try {
+      await firebaseSync.resendVerificationEmail();
+      setStatus(`Sent a new confirmation link to ${currentUser.email || 'your email'}.`);
+      toast?.('Confirmation email sent');
+    } catch (error) {
+      reportError(error);
+    } finally {
+      setBusy(false);
+    }
+  });
+
+  async function signOut() {
+    if (!authReady || busy) return;
+    setBusy(true);
+    clearTimeout(autoSyncTimer);
+    queued = false;
+    try {
+      await firebaseSync.logOut();
+      currentUser = null;
+      lastSyncAt = 0;
+      setMode('signin');
+      renderAuthState();
+      toast?.('Signed out of cloud sync', 'neutral');
+    } catch (error) {
+      reportError(error);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  signOutBtn?.addEventListener('click', signOut);
+  verifySignOutBtn?.addEventListener('click', signOut);
   syncNowBtn?.addEventListener('click', () => runSync('both'));
   pullBtn?.addEventListener('click', () => runSync('pull'));
   pushBtn?.addEventListener('click', () => runSync('push'));
 
+  setMode('signin');
   setStatus('Checking Firebase session…');
   setBusy(true);
 
   firebaseSync.subscribeAuth(user => {
     authReady = true;
     currentUser = user;
-    if (signInInProgress) {
+    if (signingIn) {
       renderAuthState();
       return;
     }
     if (!busy) setBusy(false);
     renderAuthState();
-    if (user && isAutoSyncEnabled() && Date.now() - lastSyncAt >= FOCUS_SYNC_COOLDOWN_MS) {
+    if (isVerified(user) && isAutoSyncEnabled() && Date.now() - lastSyncAt >= FOCUS_SYNC_COOLDOWN_MS) {
       runSync('both', { silent: true });
     }
   }, error => {
     authReady = true;
-    signInInProgress = false;
+    signingIn = false;
     setBusy(false);
     setStatus(formatFirebaseUserError(error, firebaseSync.firebaseConfig), true);
   });

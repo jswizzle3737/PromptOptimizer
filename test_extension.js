@@ -1194,13 +1194,29 @@ async function runTests() {
         const out = {};
 
         // 1. No FreeLLMAPI in this browser and no key: the setup card says so.
-        const engines=$('engine-slot');
-        for(const id of ['offline','freellmapi']){
-          engines.querySelector('.pc-select__trigger').click();
-          await wait(180);
-          engines.querySelector('.pc-select__option[data-value="'+id+'"]').click();
-          await wait(200);
+        const engines = $('engine-slot');
+        async function saveSettings(patch) {
+          const response = await chrome.runtime.sendMessage({ type: 'WRITE_USER_DATA', operation: 'saveSettings', payload: patch });
+          if (!response?.success) throw Error('Could not save setup fixture settings');
         }
+        async function selectEngine(id) {
+          const menu = engines.querySelector('.pc-select');
+          if (menu.dataset.value !== id) {
+            menu.querySelector('.pc-select__trigger').click();
+            const option = menu.querySelector('.pc-select__option[data-value="'+id+'"]');
+            if (!option) throw Error('Missing engine option: ' + id);
+            option.click();
+          }
+          if (!(await until(() => menu.dataset.value === id &&
+              (id === 'offline' ? $('setup-card').hidden :
+                !$('setup-card').hidden &&
+                $('setup-provider-slot').querySelector('.pc-select').dataset.value === id)))) {
+            throw Error('Setup did not follow engine ' + id);
+          }
+        }
+        await saveSettings({ setupDismissed: false, freellmapiApiKey: '', openaiApiKey: '' });
+        await selectEngine('offline');
+        await selectEngine('freellmapi');
         out.setupVisible = !(await until(() => !$('setup-card').hidden) === null);
         out.setupText = $('setup-text').textContent.slice(0, 60);
         const picker = $('setup-provider-slot');
@@ -1217,20 +1233,10 @@ async function runTests() {
         // An unrelated provider's key must never suppress setup for the active engine.
         const savedSetup = (await chrome.storage.local.get('promptcraft_settings')).promptcraft_settings;
         try {
-          await chrome.storage.local.set({ promptcraft_settings: { ...savedSetup, geminiApiKey: 'fixture-only' } });
-          for (const id of ['offline', 'openai', 'freellmapi']) {
-            const slot = $('engine-slot');
-            slot.querySelector('.pc-select__trigger').click();
-            await wait(180);
-            slot.querySelector('.pc-select__option[data-value="'+id+'"]').click();
-            const matches = await until(() => id === 'offline' ? $('setup-card').hidden :
-              !$('setup-card').hidden && picker.querySelector('.pc-select').dataset.value === id);
-            if (!matches) throw Error('Setup did not follow engine ' + id);
-            await wait(200);
-          }
+          await saveSettings({ geminiApiKey: 'fixture-only' });
+          for (const id of ['offline', 'openai', 'freellmapi']) await selectEngine(id);
         } finally {
-          if (savedSetup) await chrome.storage.local.set({ promptcraft_settings: savedSetup });
-          else await chrome.storage.local.remove('promptcraft_settings');
+          await saveSettings({ geminiApiKey: savedSetup?.geminiApiKey || '' });
         }
 
         // 2. Offline fallback results offer no refinements.
@@ -1295,7 +1301,10 @@ async function runTests() {
         return out;
       })()`
     });
-    const assist = assistRes.result.value || assistRes.result;
+    if (assistRes.exceptionDetails) {
+      throw new Error('Popup setup checks: ' + (assistRes.exceptionDetails.exception?.description || assistRes.exceptionDetails.text));
+    }
+    const assist = assistRes.result.value;
     console.log('  assist:', JSON.stringify(assist));
     if (!assist.setupVisible) throw new Error('Setup card should show when FreeLLMAPI is missing and no key is saved: ' + JSON.stringify(assist));
     if (!assist.keyCleared) throw Error('Provider isolation check failed');
