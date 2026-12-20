@@ -14,7 +14,8 @@
   if (!document.body) return; // An early injection may be retried when a body exists.
   window.__promptcraft_loaded = true;
 
-  const SHARED = chrome.runtime.getURL('shared/');
+  // Resolve each web-accessible file so Chrome can return its session-specific URL.
+  const sharedUrl = name => chrome.runtime.getURL('shared/' + name);
   const LOGO_URL = chrome.runtime.getURL('assets/logo.png');
 
   /* The service worker injects this script on demand (context menu, keyboard
@@ -495,7 +496,7 @@
   async function loadSharedCss() {
     const names = ['theme.css', 'base.css', 'components.css'];
     const parts = await Promise.all(
-      names.map(n => fetch(SHARED + n).then(r => {
+      names.map(n => fetch(sharedUrl(n)).then(r => {
         if (!r.ok) throw new Error(`${n}: HTTP ${r.status}`);
         return r.text();
       }))
@@ -506,20 +507,20 @@
   async function loadModules() {
     try {
       const [icons, select, themePicker, engines, saveSheet, library, runClient, assist, clarify, scorer, targetProfiles, pcoControls, preferences, estimate, draftRecovery] = await Promise.all([
-        import(SHARED + 'icons.js'),
-        import(SHARED + 'select.js'),
-        import(SHARED + 'theme-picker.js'),
-        import(SHARED + 'engines.js'),
-        import(SHARED + 'save-sheet.js'),
-        import(SHARED + 'library.js'),
-        import(SHARED + 'run-client.js'),
-        import(SHARED + 'assist.js'),
-        import(SHARED + 'clarify.js'),
-        import(SHARED + 'scorer.js'),
-        import(SHARED + 'target-profiles.js'),
-        import(SHARED + 'pco-controls.js'),
-        import(SHARED + 'preferences.js'), import(SHARED + 'estimate.js'),
-        import(SHARED + 'draft-recovery.js')
+        import(sharedUrl('icons.js')),
+        import(sharedUrl('select.js')),
+        import(sharedUrl('theme-picker.js')),
+        import(sharedUrl('engines.js')),
+        import(sharedUrl('save-sheet.js')),
+        import(sharedUrl('library.js')),
+        import(sharedUrl('run-client.js')),
+        import(sharedUrl('assist.js')),
+        import(sharedUrl('clarify.js')),
+        import(sharedUrl('scorer.js')),
+        import(sharedUrl('target-profiles.js')),
+        import(sharedUrl('pco-controls.js')),
+        import(sharedUrl('preferences.js')), import(sharedUrl('estimate.js')),
+        import(sharedUrl('draft-recovery.js'))
       ]);
       return { icons, select, themePicker, engines, saveSheet, library, runClient, assist, clarify, scorer, targetProfiles, pcoControls, preferences, estimate, draftRecovery };
     } catch (err) {
@@ -560,7 +561,7 @@
     const ds = await loadModules();
     let suggestedReplies = null;
     if (builtInSite && window.top === window && ['chatgpt.com','chat.openai.com','gemini.google.com','claude.ai'].includes(location.hostname)) {
-      try { suggestedReplies = await import(SHARED + 'suggested-replies-ui.js'); } catch { /* optional feature fails closed */ }
+      try { suggestedReplies = await import(sharedUrl('suggested-replies-ui.js')); } catch { /* optional feature fails closed */ }
     }
     await wire({ root, ds, suggestedReplies });
   }
