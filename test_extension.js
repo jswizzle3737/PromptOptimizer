@@ -210,7 +210,7 @@ async function verifyProjectMemory(extensionId) {
     }
     const result=await client.send('Runtime.evaluate',{awaitPromise:true,returnByValue:true,
       expression:'('+ (async()=>{
-        const memory=await import(chrome.runtime.getURL('shared/memory.js'));
+        const memory=await import(new URL('../shared/memory.js', location.href).href);
         const $=id=>document.getElementById(id);
         const wait=async (check,name)=>{
           for(let i=0;i<80;i++) {
@@ -333,7 +333,7 @@ async function verifyProjectMemory(extensionId) {
         // A separate module instance simulates another extension window.
         $('draft').value='deleted project draft marker';
         $('draft').dispatchEvent(new Event('input'));
-        const remote=await import(chrome.runtime.getURL('shared/memory.js')+'?external-delete');
+        const remote=await import(new URL('../shared/memory.js?external-delete', location.href).href);
         const latest=await memory.snapshot(one.id);
         // Use the local fixture gateway only. No real credentials or cloud fallback.
         const settingsKey='promptcraft_settings';
@@ -1283,7 +1283,7 @@ async function runTests() {
         await wait(300);
 
         // 5. A saved template asks for its blank, then fills it in.
-        const lib = await import(chrome.runtime.getURL('shared/library.js'));
+        const lib = await import(new URL('../shared/library.js', location.href).href);
         const tpl = await lib.saveToLibrary({ title: 'Status email', text: 'Write a status email to {{audience}} about the launch.', labels: ['email'] });
         $('library-toggle-btn').click();
         const item = await until(() => [...document.querySelectorAll('.pc-libpick__item')].find(b => b.textContent.includes('Status email')));
