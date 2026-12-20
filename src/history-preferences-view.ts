@@ -8,8 +8,10 @@ import { escapeHtml } from '../shared/select.js';
 import { PROMPT_LANGUAGES } from '../shared/preferences.js';
 import { CUSTOM_LLM_PRESETS, normalizeCustomLlmBaseUrl } from '../shared/llm-prompt.js';
 import {
+  loadFrameworks,
   loadHistory,
   saveLocalHistory,
+  restoreDeletedHistory,
   recordLocalTombstone,
   recordLocalTombstonesBatch,
   loadSettings,
@@ -26,6 +28,7 @@ import {
   fetchServerCustomLlmModels,
   testCustomLlmConnection
 } from './ui-helpers';
+import { getFrameworkDisplayName } from './prompt-ux';
 
 export interface HistoryPreferencesDeps {
   onCountChanged: () => void;
@@ -77,12 +80,18 @@ export function initHistoryPreferencesView(deps: HistoryPreferencesDeps): Histor
     };
   }
 
+  function setLlmDirty(dirty: boolean) {
+    const badge = $('llm-dirty-badge');
+    if (badge) badge.hidden = !dirty;
+  }
+
   function renderCustomLlm() {
     const cfg = loadCustomLlmConfig();
     $<HTMLSelectElement>('llm-mode').value = cfg.mode;
     $<HTMLInputElement>('llm-name').value = cfg.name;
     $<HTMLInputElement>('llm-base-url').value = cfg.baseUrl;
     $<HTMLInputElement>('llm-model').value = cfg.model;
+    setLlmDirty(false);
     updateLlmModeVisibility();
   }
 
@@ -102,15 +111,23 @@ export function initHistoryPreferencesView(deps: HistoryPreferencesDeps): Histor
       return;
     }
 
+    const frameworks = loadFrameworks();
+
     for (const item of entries) {
       const card = document.createElement('article');
       card.className = 'pc-saved';
       const timeStr = new Date(item.timestamp).toLocaleString();
+      const fwLabel = getFrameworkDisplayName(item.framework || 'smart-expand', frameworks);
+      const engineLabel = item.engine === 'gemini'
+        ? 'Gemini AI'
+        : item.engine === 'custom'
+          ? 'Custom AI'
+          : 'Instant';
       card.innerHTML = `
         <div class="pc-saved__head">
           <div class="pc-history-entry__meta">
-            <span class="pc-badge pc-badge--accent pc-badge--mono">${escapeHtml(item.framework || 'smart-expand')}</span>
-            <span class="pc-badge pc-badge--mono">${escapeHtml(item.engine || 'offline')}</span>
+            <span class="pc-badge pc-badge--accent">${escapeHtml(fwLabel)}</span>
+            <span class="pc-badge">${escapeHtml(engineLabel)}</span>
             <span class="pc-saved__meta">${escapeHtml(timeStr)}</span>
           </div>
           <div class="pc-saved__actions">
@@ -135,10 +152,19 @@ export function initHistoryPreferencesView(deps: HistoryPreferencesDeps): Histor
         deps.onReuseHistory(item.original, item.optimized, item.framework || 'smart-expand', item.engine || 'offline');
       });
       card.querySelector('[data-act="delete"]')!.addEventListener('click', () => {
+        const deletedCopy = { ...item };
         saveLocalHistory(loadHistory().filter(h => h.id !== item.id));
         recordLocalTombstone('history', item.id);
         renderHistory();
-        toast('History entry removed', 'neutral');
+        toast('History entry removed', 'neutral', {
+          actionLabel: 'Undo',
+          onAction: () => {
+            restoreDeletedHistory([deletedCopy]);
+            renderHistory();
+            toast('Restored history entry');
+            deps.scheduleAutoSync('history restore');
+          }
+        });
         deps.scheduleAutoSync('history deletion');
       });
       listEl.appendChild(card);
@@ -167,29 +193,60 @@ export function initHistoryPreferencesView(deps: HistoryPreferencesDeps): Histor
   $('clear-hist-btn').addEventListener('click', () => {
     const current = loadHistory();
     if (!current.length) return;
-    recordLocalTombstonesBatch('history', current.map(item => item.id));
+    const deletedEntries = current.map(item => ({ ...item }));
+    recordLocalTombstonesBatch('history', deletedEntries.map(item => item.id));
     saveLocalHistory([]);
     renderHistory();
-    toast('History cleared', 'neutral');
+    toast(`Cleared ${deletedEntries.length} history entr${deletedEntries.length === 1 ? 'y' : 'ies'}`, 'neutral', {
+      actionLabel: 'Undo',
+      onAction: () => {
+        restoreDeletedHistory(deletedEntries);
+        renderHistory();
+        toast('Restored history');
+        deps.scheduleAutoSync('history restore');
+      }
+    });
     deps.scheduleAutoSync('history clear');
   });
 
-  $('pref-save-btn').addEventListener('click', () => {
+  function persistPreferences(showToast = false) {
+    const rawMax = Number($<HTMLInputElement>('pref-max-history').value);
+    const maxHistoryItems = Number.isFinite(rawMax) ? Math.min(100, Math.max(5, Math.round(rawMax))) : 20;
+    $<HTMLInputElement>('pref-max-history').value = String(maxHistoryItems);
     saveLocalSettings({
       uiMode: $<HTMLSelectElement>('pref-ui-mode').value,
       optimizationIntensity: $<HTMLSelectElement>('pref-intensity').value,
       outputLanguage: $<HTMLSelectElement>('pref-language').value,
       replyTone: $<HTMLSelectElement>('pref-reply-tone').value,
       variantCount: Number($<HTMLSelectElement>('pref-variant-count').value),
-      maxHistoryItems: Number($<HTMLInputElement>('pref-max-history').value),
+      maxHistoryItems,
       enableFloatingWidget: $<HTMLInputElement>('pref-floating-widget').checked,
       suggestedRepliesEnabled: $<HTMLInputElement>('pref-suggested-replies').checked,
       recordHistory: $<HTMLInputElement>('pref-record-history').checked
     });
     deps.onSettingsDirty();
-    renderPreferences();
-    toast('Preferences saved');
+    const statusEl = $('pref-save-status');
+    if (statusEl) {
+      statusEl.textContent = 'Saved just now';
+    }
+    if (showToast) toast('Settings saved');
     deps.scheduleAutoSync('preferences');
+  }
+
+  $('pref-save-btn').addEventListener('click', () => persistPreferences(true));
+
+  [
+    'pref-intensity',
+    'pref-language',
+    'pref-max-history',
+    'pref-record-history',
+    'pref-ui-mode',
+    'pref-reply-tone',
+    'pref-variant-count',
+    'pref-floating-widget',
+    'pref-suggested-replies'
+  ].forEach(id => {
+    $(id)?.addEventListener('change', () => persistPreferences(false));
   });
 
   // Custom LLM / FreeLLMAPI controls
@@ -197,6 +254,11 @@ export function initHistoryPreferencesView(deps: HistoryPreferencesDeps): Histor
     $('llm-models-row').hidden = true;
     setLlmStatus('');
     updateLlmModeVisibility();
+    setLlmDirty(true);
+  });
+
+  ['llm-name', 'llm-base-url', 'llm-model'].forEach(id => {
+    $(id)?.addEventListener('input', () => setLlmDirty(true));
   });
 
   document.querySelectorAll<HTMLButtonElement>('[data-llm-preset]').forEach(btn => {
@@ -208,13 +270,17 @@ export function initHistoryPreferencesView(deps: HistoryPreferencesDeps): Histor
       $<HTMLInputElement>('llm-base-url').value = preset.baseUrl;
       $<HTMLInputElement>('llm-model').value = preset.model;
       updateLlmModeVisibility();
+      setLlmDirty(true);
       setLlmStatus(`Preset loaded: ${preset.hint}. Click Save connection or Test connection.`, 'neutral');
     });
   });
 
   $('llm-models-select').addEventListener('change', () => {
     const val = $<HTMLSelectElement>('llm-models-select').value;
-    if (val) $<HTMLInputElement>('llm-model').value = val;
+    if (val) {
+      $<HTMLInputElement>('llm-model').value = val;
+      setLlmDirty(true);
+    }
   });
 
   $('llm-fetch-models-btn').addEventListener('click', async () => {

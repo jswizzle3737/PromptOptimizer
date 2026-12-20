@@ -8,6 +8,8 @@
  * masks upstream errors with fabricated heuristic output.
  */
 
+import dns from 'node:dns/promises';
+import { GoogleGenAI } from '@google/genai';
 import { MODES } from '../shared/modes.js';
 import { TARGET_PROFILES } from '../shared/target-profiles.js';
 import { detectSecrets, gatewayKey, redactCredentialLiterals } from '../shared/secrets.js';
@@ -28,7 +30,8 @@ export const OPTIMIZE_LIMITS = Object.freeze({
   TARGET_ID_MAX: 24,
   LANGUAGE_MAX: 32,
   RATE_WINDOW_MS: 60_000,
-  RATE_MAX_REQUESTS: 30
+  RATE_MAX_REQUESTS: 30,
+  MAX_OUTPUT_TOKENS: 4096
 });
 
 export const GEMINI_MODEL = 'gemini-helium';
@@ -96,10 +99,10 @@ export function validateOptimizeRequest(body: unknown): OptimizeValidationResult
   }
 
   const frameworkId = typeof raw.frameworkId === 'string'
-    ? raw.frameworkId.trim().slice(0, OPTIMIZE_LIMITS.FRAMEWORK_ID_MAX)
+    ? raw.frameworkId.replace(/[\r\n\t\x00-\x1f\x7f]+/g, ' ').trim().slice(0, OPTIMIZE_LIMITS.FRAMEWORK_ID_MAX)
     : 'smart-expand';
   const frameworkName = typeof raw.frameworkName === 'string'
-    ? raw.frameworkName.trim().slice(0, 80)
+    ? raw.frameworkName.replace(/[\r\n\t\x00-\x1f\x7f]+/g, ' ').trim().slice(0, 80)
     : frameworkId;
   const systemPrompt = typeof raw.systemPrompt === 'string'
     ? raw.systemPrompt.trim().slice(0, OPTIMIZE_LIMITS.SYSTEM_PROMPT_MAX)
@@ -115,7 +118,7 @@ export function validateOptimizeRequest(body: unknown): OptimizeValidationResult
   const intensity = ALLOWED_INTENSITIES.has(rawIntensity) ? rawIntensity : 'balanced';
 
   const outputLanguage = typeof raw.outputLanguage === 'string'
-    ? raw.outputLanguage.trim().slice(0, OPTIMIZE_LIMITS.LANGUAGE_MAX) || 'Auto'
+    ? raw.outputLanguage.replace(/[\r\n\t\x00-\x1f\x7f]+/g, ' ').trim().slice(0, OPTIMIZE_LIMITS.LANGUAGE_MAX) || 'Auto'
     : 'Auto';
 
   const deepen = raw.deepen === true;
@@ -158,8 +161,45 @@ export function buildGeminiOptimizeInstructions(input: Omit<OptimizeRequestInput
   return buildOptimizePromptMessages(input);
 }
 
+function isBlockedIpv4(ipv4: string): boolean {
+  const parts = ipv4.split('.').map(Number);
+  if (parts.length !== 4 || parts.some(n => !Number.isInteger(n) || n < 0 || n > 255)) {
+    return false;
+  }
+  const [a, b] = parts;
+  // 0.0.0.0/8 (unspecified)
+  if (a === 0) return true;
+  // 10.0.0.0/8 (RFC1918 private)
+  if (a === 10) return true;
+  // 100.64.0.0/10 (CGNAT / Alibaba metadata 100.100.100.200)
+  if (a === 100 && b >= 64 && b <= 127) return true;
+  // 169.254.0.0/16 (link-local & cloud metadata)
+  if (a === 169 && b === 254) return true;
+  // 172.16.0.0/12 (RFC1918 private)
+  if (a === 172 && b >= 16 && b <= 31) return true;
+  // 192.168.0.0/16 (RFC1918 private)
+  if (a === 192 && b === 168) return true;
+  // 224.0.0.0/4+ (multicast/reserved)
+  if (a >= 224) return true;
+  return false;
+}
+
+function decodeIpv4MappedIpv6(host: string): string | null {
+  const dotted = host.match(/^::ffff:(\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3})$/i);
+  if (dotted) return dotted[1];
+  const hex = host.match(/^::ffff:([0-9a-f]{1,4}):([0-9a-f]{1,4})$/i);
+  if (hex) {
+    const hi = parseInt(hex[1], 16);
+    const lo = parseInt(hex[2], 16);
+    return `${(hi >> 8) & 0xff}.${hi & 0xff}.${(lo >> 8) & 0xff}.${lo & 0xff}`;
+  }
+  return null;
+}
+
 /**
- * Validate server-configured CUSTOM_LLM_BASE_URL to prevent cloud metadata / link-local SSRF.
+ * Validate server-configured CUSTOM_LLM_BASE_URL to prevent cloud metadata, link-local,
+ * IPv4-mapped IPv6, and private-network SSRF while still permitting local loopback gateways
+ * (e.g. FreeLLMAPI on 127.0.0.1:31415 or Ollama on localhost:11434).
  * Only reads from server env (never client-supplied URLs).
  */
 export function validateServerCustomLlmUrl(raw: string): { ok: true; baseUrl: string } | { ok: false; reason: string } {
@@ -169,20 +209,49 @@ export function validateServerCustomLlmUrl(raw: string): { ok: true; baseUrl: st
   }
   const parsed = new URL(normalized);
   const host = parsed.hostname.toLowerCase().replace(/^\[|\]$/g, '');
+  const mappedIpv4 = decodeIpv4MappedIpv6(host);
   if (
     host === 'metadata.google.internal'
     || host === 'metadata'
-    || host === '169.254.169.254'
-    || host.startsWith('169.254.')
-    || host === '0.0.0.0'
+    || host.endsWith('.internal')
     || host === '::'
     || host.startsWith('fe80:')
     || host.startsWith('fc')
     || host.startsWith('fd')
+    || isBlockedIpv4(host)
+    || (mappedIpv4 !== null && isBlockedIpv4(mappedIpv4))
   ) {
-    return { ok: false, reason: 'CUSTOM_LLM_BASE_URL cannot point to link-local or cloud metadata addresses.' };
+    return { ok: false, reason: 'CUSTOM_LLM_BASE_URL cannot point to link-local, private-network, or cloud metadata addresses.' };
   }
   return { ok: true, baseUrl: normalized };
+}
+
+/**
+ * Resolve DNS for non-loopback CUSTOM_LLM_BASE_URL hosts and reject private/link-local/metadata IPs
+ * to defend against DNS-rebinding SSRF.
+ */
+export async function assertSafeResolvedHost(
+  rawUrl: string,
+  lookupImpl: typeof dns.lookup = dns.lookup
+): Promise<void> {
+  const parsed = new URL(rawUrl);
+  const host = parsed.hostname.toLowerCase().replace(/^\[|\]$/g, '');
+  if (host === 'localhost' || host === '127.0.0.1' || host === '::1') return;
+  const records = await lookupImpl(host, { all: true });
+  for (const rec of records) {
+    const addr = String(rec.address || '').toLowerCase();
+    const mapped = decodeIpv4MappedIpv6(addr);
+    if (
+      addr === '::'
+      || addr.startsWith('fe80:')
+      || addr.startsWith('fc')
+      || addr.startsWith('fd')
+      || isBlockedIpv4(addr)
+      || (mapped !== null && isBlockedIpv4(mapped))
+    ) {
+      throw new Error('Resolved CUSTOM_LLM_BASE_URL host points to a blocked internal IP range.');
+    }
+  }
 }
 
 export function getCustomLlmServerConfig(env: NodeJS.ProcessEnv = process.env): {
@@ -239,8 +308,7 @@ export interface GeminiClientLike {
   };
 }
 
-export async function createGeminiClient(apiKey: string): Promise<GeminiClientLike> {
-  const { GoogleGenAI } = await import('@google/genai');
+export function createGeminiClient(apiKey: string): GeminiClientLike {
   return new GoogleGenAI({
     apiKey,
     httpOptions: {
@@ -258,12 +326,12 @@ export async function executeGeminiOptimize(
     return {
       status: 503,
       body: {
-        error: 'Gemini AI mode is not configured on this server. Set GEMINI_API_KEY in Settings > Secrets, connect a Custom LLM in Preferences, or use Offline (instant) mode.'
+        error: 'Gemini AI mode is not configured on this server. Set GEMINI_API_KEY in Settings > Secrets, connect a Custom LLM in Settings, or use Instant mode.'
       }
     };
   }
 
-  const client = opts.client ?? await createGeminiClient(apiKey);
+  const client = opts.client ?? createGeminiClient(apiKey);
   const { systemInstruction, userInput } = buildGeminiOptimizeInstructions(input);
 
   try {
@@ -272,7 +340,8 @@ export async function executeGeminiOptimize(
       input: userInput,
       system_instruction: systemInstruction,
       generation_config: {
-        thinking_level: 'low'
+        thinking_level: 'low',
+        max_output_tokens: OPTIMIZE_LIMITS.MAX_OUTPUT_TOKENS
       },
       store: false
     });
@@ -281,7 +350,7 @@ export async function executeGeminiOptimize(
     if (!optimized) {
       return {
         status: 502,
-        body: { error: 'Gemini returned an empty response. Retry or use Offline (instant) mode.' }
+        body: { error: 'Gemini returned an empty response. Retry or use Instant mode.' }
       };
     }
 
@@ -298,10 +367,10 @@ export async function executeGeminiOptimize(
     const rawMsg = err instanceof Error ? err.message : String(err);
     const status = /429|rate|quota/i.test(rawMsg) ? 429 : 502;
     const userMessage = status === 429
-      ? 'Gemini rate limit reached. Wait a moment or switch to Offline (instant) mode.'
+      ? 'Gemini rate limit reached. Wait a moment or switch to Instant mode.'
       : /api key|401|403/i.test(rawMsg)
-        ? 'Gemini API authentication failed on the server. Verify GEMINI_API_KEY or use Offline (instant) mode.'
-        : 'Gemini AI optimization failed temporarily. Retry or switch to Offline (instant) mode.';
+        ? 'Gemini API authentication failed on the server. Verify GEMINI_API_KEY or use Instant mode.'
+        : 'Gemini AI optimization failed temporarily. Retry or switch to Instant mode.';
     return {
       status,
       body: { error: userMessage }
@@ -338,6 +407,9 @@ export async function executeCustomLlmOptimize(
   }
 
   try {
+    if (!opts.fetchImpl) {
+      await assertSafeResolvedHost(cfg.baseUrl);
+    }
     let res = await fetchFn(`${cfg.baseUrl}/chat/completions`, {
       method: 'POST',
       headers,
@@ -346,7 +418,8 @@ export async function executeCustomLlmOptimize(
       body: JSON.stringify(buildOpenAiChatRequestBody({
         model: requestedModel,
         systemInstruction,
-        userInput
+        userInput,
+        maxTokens: OPTIMIZE_LIMITS.MAX_OUTPUT_TOKENS
       }))
     });
 
@@ -360,7 +433,8 @@ export async function executeCustomLlmOptimize(
         body: JSON.stringify({
           model: requestedModel,
           instructions: systemInstruction,
-          input: userInput
+          input: userInput,
+          max_output_tokens: OPTIMIZE_LIMITS.MAX_OUTPUT_TOKENS
         })
       });
     }
@@ -376,7 +450,7 @@ export async function executeCustomLlmOptimize(
       if (res.status === 429) {
         return {
           status: 429,
-          body: { error: `${cfg.name} rate limit reached. Wait a moment or switch to Offline (instant) mode.` }
+          body: { error: `${cfg.name} rate limit reached. Wait a moment or switch to Instant mode.` }
         };
       }
       if (res.status === 401 || res.status === 403) {
@@ -415,8 +489,8 @@ export async function executeCustomLlmOptimize(
       status: isTimeout ? 504 : 502,
       body: {
         error: isTimeout
-          ? `${cfg.name} timed out after 45s. Retry or switch to Offline (instant) mode.`
-          : `Could not reach ${cfg.name}. Verify CUSTOM_LLM_BASE_URL or switch to Offline (instant) mode.`
+          ? `${cfg.name} timed out after 45s. Retry or switch to Instant mode.`
+          : `Could not reach ${cfg.name}. Verify CUSTOM_LLM_BASE_URL or switch to Instant mode.`
       }
     };
   }
@@ -443,6 +517,9 @@ export async function executeCustomLlmListModels(opts: {
   }
 
   try {
+    if (!opts.fetchImpl) {
+      await assertSafeResolvedHost(cfg.baseUrl);
+    }
     const res = await fetchFn(`${cfg.baseUrl}/models`, {
       method: 'GET',
       headers,

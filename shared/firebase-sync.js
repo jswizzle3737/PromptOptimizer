@@ -9,10 +9,11 @@ import {
   OperationType,
   handleFirestoreError,
   formatFirebaseUserError,
+  getFirebaseAuthHelp,
   extractPortablePatch
 } from './firebase-sync-core.js';
 
-export { OperationType, handleFirestoreError, formatFirebaseUserError, extractPortablePatch };
+export { OperationType, handleFirestoreError, formatFirebaseUserError, getFirebaseAuthHelp, extractPortablePatch };
 
 export function createFirebaseSync(sdk = defaultClient) {
   return createFirebaseSyncCore(sdk);

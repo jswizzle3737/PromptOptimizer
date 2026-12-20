@@ -4,6 +4,7 @@
  */
 
 import { escapeHtml } from '../shared/select.js';
+import { $ } from './ui-helpers';
 
 export interface CommandItem {
   id: string;
@@ -19,8 +20,6 @@ export interface CommandPaletteDeps {
   onQuickLibrarySearch: () => void;
   modalClosers: Array<{ backdropId: string; close: () => void }>;
 }
-
-const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 
 export function initCommandPalette(deps: CommandPaletteDeps) {
   let cmdResults: CommandItem[] = [];

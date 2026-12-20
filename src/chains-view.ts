@@ -35,6 +35,7 @@ import {
   loadSavedChainRuns,
   saveChainRunSnapshot,
   deleteSavedChainRun,
+  restoreSavedChainRun,
   type PromptChainItem,
   type PromptChainStep
 } from './local-store';
@@ -44,6 +45,7 @@ import {
   requestGeminiOptimization,
   requestCustomLlmOptimization
 } from './ui-helpers';
+import { getFrameworkDisplayName } from './prompt-ux';
 import type { RepoContextController } from './repo-context-ui';
 
 export interface ChainsViewDeps {
@@ -51,8 +53,10 @@ export interface ChainsViewDeps {
   onLibraryChanged: () => void;
   isSignedIn: () => boolean;
   getRepoContext?: () => RepoContextController;
+  isGeminiConfigured?: () => boolean;
   isServerCustomLlmConfigured?: () => boolean;
   getServerCustomLlmName?: () => string;
+  onOpenLlmSettings?: () => void;
   scheduleAutoSync: (reason: string) => void;
 }
 
@@ -73,6 +77,9 @@ export function initChainsView(deps: ChainsViewDeps): ChainsViewController {
   let runnerEngine: 'offline' | 'gemini' | 'custom' = 'offline';
   let runnerOutputs: string[] = [];
   let runnerBusy = false;
+  let runningStepIndex = -1;
+  let runAllActive = false;
+  let activeAbortController: AbortController | null = null;
 
   function getActiveCustomLlmLabel(): string {
     const cfg = loadCustomLlmConfig();
@@ -151,7 +158,7 @@ export function initChainsView(deps: ChainsViewDeps): ChainsViewController {
               ${icon('pin', { size: 14 })}
             </button>
             <button type="button" class="pc-icon-btn" data-act="duplicate" aria-label="Duplicate '${escapeHtml(chain.title)}'" title="Duplicate">
-              ${icon('plus', { size: 14 })}
+              ${icon('copy', { size: 14 })}
             </button>
             <button type="button" class="pc-icon-btn" data-act="edit" aria-label="Edit '${escapeHtml(chain.title)}'" title="Edit">
               ${icon('edit', { size: 14 })}
@@ -367,6 +374,43 @@ export function initChainsView(deps: ChainsViewDeps): ChainsViewController {
   }
 
   /* --------------------------------------------------- Chain Runner Modal */
+  function setRunnerProgress(message: string | null) {
+    const bar = $('chain-run-progress');
+    const textEl = $('chain-run-progress-text');
+    if (!bar || !textEl) return;
+    if (!message) {
+      bar.hidden = true;
+      textEl.textContent = '';
+      return;
+    }
+    textEl.textContent = message;
+    bar.hidden = false;
+  }
+
+  function updateRunnerEngineHint() {
+    const hintEl = $('chain-engine-hint');
+    if (!hintEl) return;
+    if (runnerEngine === 'gemini' && deps.isGeminiConfigured && !deps.isGeminiConfigured()) {
+      hintEl.textContent = 'Gemini AI is not configured on this server yet. Switch to Instant for immediate results, or connect your own model in Settings.';
+      hintEl.hidden = false;
+      return;
+    }
+    if (runnerEngine === 'custom') {
+      const cfg = loadCustomLlmConfig();
+      const missingLocal = cfg.mode === 'local' && !cfg.baseUrl.trim();
+      const missingServer = cfg.mode === 'server' && !deps.isServerCustomLlmConfigured?.();
+      if (missingLocal || missingServer) {
+        hintEl.textContent = missingServer
+          ? 'Server Custom LLM is not configured yet. Switch to Local gateway in Settings or use Instant mode.'
+          : 'No custom AI endpoint saved yet. Add your gateway URL in Settings or use Instant mode.';
+        hintEl.hidden = false;
+        return;
+      }
+    }
+    hintEl.hidden = true;
+    hintEl.textContent = '';
+  }
+
   function setRunnerEngine(next: 'offline' | 'gemini' | 'custom') {
     runnerEngine = next;
     const offBtn = $<HTMLButtonElement>('chain-engine-offline');
@@ -378,6 +422,7 @@ export function initChainsView(deps: ChainsViewDeps): ChainsViewController {
     gemBtn.setAttribute('aria-pressed', String(next === 'gemini'));
     custBtn.classList.toggle('is-active', next === 'custom');
     custBtn.setAttribute('aria-pressed', String(next === 'custom'));
+    updateRunnerEngineHint();
     persistCurrentDraft();
   }
 
@@ -494,19 +539,22 @@ export function initChainsView(deps: ChainsViewDeps): ChainsViewController {
     container.innerHTML = '';
     const repo = deps.getRepoContext?.();
     const hasAttachedFiles = Boolean(repo && repo.getSelectedCount() > 0);
+    const frameworks = loadFrameworks();
 
     runningChain.steps.forEach((step, idx) => {
       const output = runnerOutputs[idx] || '';
+      const isRunning = idx === runningStepIndex;
+      const fwLabel = getFrameworkDisplayName(step.framework, frameworks);
       const card = document.createElement('div');
-      card.className = `pc-chain-runner-card${output ? ' is-done' : ''}`;
+      card.className = `pc-chain-runner-card${output ? ' is-done' : ''}${isRunning ? ' is-running' : ''}`;
       card.innerHTML = `
         <div class="pc-chain-step-card__head">
           <div>
             <span class="pc-chain-step-card__title">${idx + 1}. ${escapeHtml(step.title.replace(/^\s*\d+[.):-]\s+/, ''))}</span>
-            <span class="pc-saved__meta"> · ${escapeHtml(step.framework)} · saves to <code>{{${escapeHtml(step.outputVar)}}}</code></span>
+            <span class="pc-saved__meta"> · ${escapeHtml(fwLabel)} · saves to <code>{{${escapeHtml(step.outputVar)}}}</code></span>
           </div>
           <div class="pc-btnrow">
-            <button type="button" class="pc-btn pc-btn--secondary pc-btn--sm" data-run-step="${idx}">Run step</button>
+            <button type="button" class="pc-btn pc-btn--secondary pc-btn--sm" data-run-step="${idx}" ${runnerBusy ? 'disabled' : ''}>${isRunning ? 'Running…' : 'Run step'}</button>
             <button type="button" class="pc-btn pc-btn--ghost pc-btn--sm" data-copy-step="${idx}" ${output ? '' : 'disabled'}>Copy</button>
             ${hasAttachedFiles ? `<button type="button" class="pc-btn pc-btn--ghost pc-btn--sm" data-copy-bundle-step="${idx}" ${output ? '' : 'disabled'}>Copy + files</button>` : ''}
             <button type="button" class="pc-btn pc-btn--ghost pc-btn--sm" data-save-step="${idx}" ${output ? '' : 'disabled'}>Save</button>
@@ -591,7 +639,12 @@ export function initChainsView(deps: ChainsViewDeps): ChainsViewController {
 
     if (runnerEngine === 'gemini' || runnerEngine === 'custom') {
       runnerBusy = true;
+      runningStepIndex = stepIndex;
+      activeAbortController = new AbortController();
       $<HTMLButtonElement>('chain-run-all-btn').disabled = true;
+      const cleanTitle = step.title.replace(/^\s*\d+[.):-]\s+/, '');
+      setRunnerProgress(`Running step ${stepIndex + 1} of ${runningChain.steps.length}: ${cleanTitle}…`);
+      renderRunnerSteps();
       try {
         const resolved = resolveChainStepPrompt(step, { initialValues, stepOutputs, prevOutput });
         const fwObj = frameworks.find(f => f.id === step.framework);
@@ -611,23 +664,30 @@ export function initChainsView(deps: ChainsViewDeps): ChainsViewController {
           codeContext: codeContextText
         };
         const res = runnerEngine === 'gemini'
-          ? await requestGeminiOptimization(aiParams)
+          ? await requestGeminiOptimization(aiParams, activeAbortController.signal)
           : await requestCustomLlmOptimization(
               aiParams,
               loadCustomLlmConfig(),
-              Boolean(deps.isServerCustomLlmConfigured?.())
+              Boolean(deps.isServerCustomLlmConfigured?.()),
+              activeAbortController.signal
             );
         runnerOutputs[stepIndex] = res.optimized;
-        renderRunnerSteps();
         persistCurrentDraft();
         return true;
       } catch (err) {
+        if (err instanceof Error && err.name === 'AbortError') {
+          return false;
+        }
         errEl.textContent = err instanceof Error ? err.message : 'AI step failed.';
         errEl.hidden = false;
         return false;
       } finally {
         runnerBusy = false;
+        runningStepIndex = -1;
+        activeAbortController = null;
+        if (!runAllActive) setRunnerProgress(null);
         $<HTMLButtonElement>('chain-run-all-btn').disabled = false;
+        renderRunnerSteps();
       }
     }
 
@@ -694,6 +754,11 @@ export function initChainsView(deps: ChainsViewDeps): ChainsViewController {
   }
 
   function closeRunner() {
+    runAllActive = false;
+    activeAbortController?.abort();
+    activeAbortController = null;
+    runningStepIndex = -1;
+    setRunnerProgress(null);
     runningChain = null;
     $('chain-run-modal-backdrop').hidden = true;
   }
@@ -795,21 +860,59 @@ export function initChainsView(deps: ChainsViewDeps): ChainsViewController {
   });
 
   $('chain-run-delete-saved-btn').addEventListener('click', () => {
+    if (!runningChain) return;
     const id = $<HTMLSelectElement>('chain-run-history-select').value;
     if (!id) return;
+    const deletedRun = loadSavedChainRuns(runningChain.id).find(r => r.id === id);
+    if (!deletedRun) return;
     deleteSavedChainRun(id);
     renderSavedRunsDropdown();
-    toast('Deleted saved run', 'neutral');
+    toast('Deleted saved run', 'neutral', {
+      actionLabel: 'Undo',
+      onAction: () => {
+        restoreSavedChainRun(deletedRun);
+        renderSavedRunsDropdown(deletedRun.id);
+        toast('Restored saved run');
+      }
+    });
   });
 
   $('chain-run-reset-btn').addEventListener('click', () => {
     if (!runningChain) return;
-    clearChainDraftRun(runningChain.id);
+    const prevOutputs = [...runnerOutputs];
+    const prevInputs = readRunnerInputValues();
+    const prevEngine = runnerEngine;
+    const chainId = runningChain.id;
+    clearChainDraftRun(chainId);
     runnerOutputs = runningChain.steps.map(() => '');
     $('chain-run-error').hidden = true;
     renderSavedRunsDropdown();
     renderRunnerSteps();
-    toast('Chain run reset', 'neutral');
+    const hadAny = prevOutputs.some(o => Boolean(o && o.trim()));
+    if (hadAny) {
+      toast('Chain run reset', 'neutral', {
+        actionLabel: 'Undo',
+        onAction: () => {
+          if (!runningChain || runningChain.id !== chainId) return;
+          runnerOutputs = [...prevOutputs];
+          applyRunnerInputValues(prevInputs);
+          setRunnerEngine(prevEngine);
+          renderRunnerSteps();
+          persistCurrentDraft();
+          toast('Restored previous chain outputs');
+        }
+      });
+    } else {
+      toast('Chain run reset', 'neutral');
+    }
+  });
+
+  $('chain-run-stop-btn').addEventListener('click', () => {
+    if (!runnerBusy && !runAllActive) return;
+    runAllActive = false;
+    activeAbortController?.abort();
+    setRunnerProgress(null);
+    toast('Stopped chain run — completed steps kept', 'neutral');
   });
 
   $('chain-run-copy-all-btn').addEventListener('click', async () => {
@@ -840,11 +943,19 @@ export function initChainsView(deps: ChainsViewDeps): ChainsViewController {
 
   $('chain-run-all-btn').addEventListener('click', async () => {
     if (!runningChain || runnerBusy) return;
-    for (let i = 0; i < runningChain.steps.length; i++) {
-      const ok = await executeSingleStep(i);
-      if (!ok) return;
+    runAllActive = true;
+    const total = runningChain.steps.length;
+    try {
+      for (let i = 0; i < total; i++) {
+        if (!runAllActive || !runningChain) return;
+        const ok = await executeSingleStep(i);
+        if (!ok) return;
+      }
+      toast(`Completed all ${total} chain steps`);
+    } finally {
+      runAllActive = false;
+      setRunnerProgress(null);
     }
-    toast(`Completed all ${runningChain.steps.length} chain steps`);
   });
 
   return {

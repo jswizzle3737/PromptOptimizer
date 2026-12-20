@@ -13,7 +13,7 @@ import {
   mergeFrameworks,
   mergeHistory
 } from '../shared/firebase-schema.js';
-import { OperationType, handleFirestoreError, formatFirebaseUserError } from '../shared/firebase-errors.js';
+import { OperationType, handleFirestoreError, formatFirebaseUserError, getFirebaseAuthHelp } from '../shared/firebase-errors.js';
 import { createFirebaseSync } from '../shared/firebase-sync.js';
 
 const SERVER_TS = { __serverTimestamp: true };
@@ -395,4 +395,38 @@ test('createFirebaseSync batches syncAll mutations atomically via writeBatch and
   // 50 tombstones + 1 prefs + 200 prompts + 150 versions (capped at SYNC_VERSIONS_LIMIT) + 1 fw + 100 history = 502 ops -> 2 chunks (450 + 52)
   assert.equal(commitCalls, 2);
   assert.deepEqual(batchSizes, [450, 52]);
+});
+
+test('formatFirebaseUserError and getFirebaseAuthHelp surface exact domain, provider, iframe, and extension guidance', () => {
+  const unauthErr = Object.assign(new Error('Firebase: Error (auth/unauthorized-domain).'), { code: 'auth/unauthorized-domain' });
+  const unauthMsg = formatFirebaseUserError(unauthErr, { projectId: 'prompt-e0dc6', hostname: 'my-app.run.app' });
+  assert.match(unauthMsg, /my-app\.run\.app/);
+  assert.match(unauthMsg, /Authorized domains/);
+
+  const unauthHelp = getFirebaseAuthHelp(unauthErr, { projectId: 'prompt-e0dc6' });
+  assert.deepEqual(unauthHelp, {
+    kind: 'firebase-console',
+    label: 'Authorize domain',
+    href: 'https://console.firebase.google.com/project/prompt-e0dc6/authentication/settings'
+  });
+
+  const disabledErr = { code: 'auth/operation-not-allowed', message: 'disabled' };
+  assert.match(formatFirebaseUserError(disabledErr), /Sign-in method/);
+  assert.equal(
+    getFirebaseAuthHelp(disabledErr, { projectId: 'prompt-e0dc6' })?.href,
+    'https://console.firebase.google.com/project/prompt-e0dc6/authentication/providers'
+  );
+
+  const popupErr = { code: 'auth/popup-blocked', message: 'blocked' };
+  assert.match(formatFirebaseUserError(popupErr, { inIframe: true }), /new tab/);
+  assert.deepEqual(
+    getFirebaseAuthHelp(popupErr, { inIframe: true, currentUrl: 'https://ais-dev.example.run.app/' }),
+    { kind: 'open-tab', label: 'Open in new tab', href: 'https://ais-dev.example.run.app/' }
+  );
+  // Reject non-HTTP URLs and non-iframe popup errors for open-tab links
+  assert.equal(getFirebaseAuthHelp(popupErr, { inIframe: false, currentUrl: 'https://ais-dev.example.run.app/' }), null);
+  assert.equal(getFirebaseAuthHelp(popupErr, { inIframe: true, currentUrl: 'javascript:alert(1)' }), null);
+
+  const extErr = Object.assign(new Error('auth/extension-popup-unsupported'), { code: 'auth/extension-popup-unsupported' });
+  assert.match(formatFirebaseUserError(extErr), /Chrome extension pages/);
 });

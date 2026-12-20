@@ -84,7 +84,8 @@ export function buildUserProfilePayload(user, { isNew = true, serverTime } = {})
   const uid = sanitizeDocId(user?.uid, 'user');
   const email = String(user?.email ?? '').trim().slice(0, SCHEMA_LIMITS.EMAIL_MAX);
   const displayName = String(user?.displayName ?? '').trim().slice(0, SCHEMA_LIMITS.DISPLAY_NAME_MAX);
-  const photoURL = String(user?.photoURL ?? '').trim().slice(0, SCHEMA_LIMITS.PHOTO_URL_MAX);
+  const rawPhoto = String(user?.photoURL ?? '').trim().slice(0, SCHEMA_LIMITS.PHOTO_URL_MAX);
+  const photoURL = /^https:\/\//i.test(rawPhoto) ? rawPhoto : '';
   if (isNew) {
     return {
       uid,

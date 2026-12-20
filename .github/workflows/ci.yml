@@ -38,12 +38,24 @@ jobs:
       - name: Set up Node.js 26
         uses: actions/setup-node@v7
         with:
-          # Active LTS (Lithium). The action reuses a cached 26.x toolchain.
-          # This repo has no package.json, so npm dependency caching does not apply.
           node-version: "26"
 
+      - name: Install dependencies and audit
+        run: |
+          if [ -f package-lock.json ]; then
+            npm ci
+          else
+            npm install --no-fund
+          fi
+          npm audit --audit-level=high
+
+      - name: Lint TypeScript and Firestore rules
+        run: npm run lint
+
       - name: Unit tests
-        run: node --no-warnings --test "unit/*.test.mjs"
+        run: |
+          npm test
+          npm run test:rules
 
       - name: DOM and contrast checks
         run: |

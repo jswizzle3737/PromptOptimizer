@@ -116,12 +116,12 @@ export interface PromptChainItem {
 
 const STARTER_PROMPTS: SavedPromptItem[] = [
   {
-    id: 'lib_starter_nda',
-    title: 'Mutual NDA clause review',
-    text: '### Role\nAct as a neutral commercial counsel reviewing the supplied NDA for {{party=receiving party}}.\n\n### Context\nReview the attached mutual non-disclosure agreement before signature. Jurisdiction: {{jurisdiction=California}}.\n\n### Task\n1. Check confidentiality exclusions and compelled disclosure duties.\n2. Compare the agreement term with surviving obligations.\n3. Identify non-standard indemnity or injunctive relief language.\n\n### Format\nTone: {{tone:select=Direct|Neutral|Executive}}. Rank material issues by impact. Pair each with a clause quote, practical consequence, and suggested revision.',
-    original: 'Check this mutual NDA for risks before we sign it.',
-    labels: ['legal', 'review', 'favorite'],
-    framework: 'gc-review',
+    id: 'lib_starter_followup',
+    title: 'Polite follow-up email',
+    text: '### Role\nAct as a clear, thoughtful communication coach writing on behalf of {{sender_role=project lead}}.\n\n### Context\nWrite a polite follow-up email to {{recipient=a client}} who has not replied to {{topic=my proposal}} after {{wait_time=one week}}.\n\n### Format\nTone: {{tone:select=Warm|Direct|Executive}}. Keep it under 120 words with a friendly subject line, a clear low-pressure call to action, and zero guilt-tripping.',
+    original: 'Write a polite follow-up email to a client who has not replied in a week.',
+    labels: ['writing', 'email', 'favorite'],
+    framework: 'rtf',
     engine: 'offline',
     pinned: true,
     versions: [],
@@ -129,11 +129,11 @@ const STARTER_PROMPTS: SavedPromptItem[] = [
     updatedAt: 1734000000000
   },
   {
-    id: 'lib_starter_rfc',
-    title: 'Engineering migration RFC brief',
-    text: '### Goal\nProduce a concise technical RFC for migrating {{system=session store}} with zero downtime.\n\n### Scope\n- Keep backward compatibility with active sessions during rollout.\n- Compare dual-write vs. shadow-read cutover strategies.\n- Target audience: {{audience:select=Staff Engineers|Platform Lead|Leadership}}.\n- Define measurable rollback triggers and acceptance checks.',
-    original: 'Write an RFC to migrate our session store without downtime',
-    labels: ['engineering', 'architecture'],
+    id: 'lib_starter_meeting',
+    title: 'Meeting notes to action plan',
+    text: '### Objective\nTurn the raw notes below into a crisp summary for {{audience:select=Team|Leadership|Client}}.\n\n### Structure\n1. Three-bullet executive summary\n2. Key decisions made\n3. Action items table (Owner, Next step, Due date)\n4. Open questions that still need follow-up\n\n### Notes\n{{notes:textarea}}',
+    original: 'Summarize my messy meeting notes into decisions and action items.',
+    labels: ['productivity', 'summary'],
     framework: 'smart-expand',
     engine: 'offline',
     pinned: false,
@@ -143,17 +143,73 @@ const STARTER_PROMPTS: SavedPromptItem[] = [
   }
 ];
 
+const jsonCache = new Map<string, { raw: string | null; parsed: unknown }>();
+
+if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+  window.addEventListener('storage', e => {
+    if (e.key) jsonCache.delete(e.key);
+    else jsonCache.clear();
+  });
+}
+
+export function clearLocalStoreCache() {
+  jsonCache.clear();
+}
+
 function readJson<T>(key: string, fallback: T): T {
   try {
     const raw = localStorage.getItem(key);
-    return raw ? JSON.parse(raw) : fallback;
+    const cached = jsonCache.get(key);
+    if (cached && cached.raw === raw) {
+      return cached.parsed as T;
+    }
+    const parsed = raw ? JSON.parse(raw) : fallback;
+    jsonCache.set(key, { raw, parsed });
+    return parsed as T;
   } catch {
     return fallback;
   }
 }
 
+function isQuotaExceededError(err: unknown): boolean {
+  if (!err || typeof err !== 'object') return false;
+  const e = err as { name?: string; code?: number };
+  return (
+    e.name === 'QuotaExceededError'
+    || e.name === 'NS_ERROR_DOM_QUOTA_REACHED'
+    || e.code === 22
+    || e.code === 1014
+  );
+}
+
 function writeJson(key: string, value: unknown) {
-  localStorage.setItem(key, JSON.stringify(value));
+  const serialized = JSON.stringify(value);
+  try {
+    localStorage.setItem(key, serialized);
+    jsonCache.set(key, { raw: serialized, parsed: value });
+  } catch (err) {
+    if (!isQuotaExceededError(err)) throw err;
+    // Free space by trimming oldest history entries first, then retry once
+    if (key !== KEYS.history) {
+      const existingHistory = readJson<unknown[]>(KEYS.history, []);
+      if (Array.isArray(existingHistory) && existingHistory.length > 20) {
+        const pruned = existingHistory.slice(0, 20);
+        const prunedRaw = JSON.stringify(pruned);
+        try {
+          localStorage.setItem(KEYS.history, prunedRaw);
+          jsonCache.set(KEYS.history, { raw: prunedRaw, parsed: pruned });
+        } catch {
+          // Ignore secondary failure while freeing room
+        }
+      }
+    }
+    try {
+      localStorage.setItem(key, serialized);
+      jsonCache.set(key, { raw: serialized, parsed: value });
+    } catch {
+      throw new Error('Browser storage is full. Export a JSON backup and clear old history or prompts to free space.');
+    }
+  }
 }
 
 export function ensureSeeded() {
@@ -403,6 +459,17 @@ export function deleteLocalFramework(id: string): boolean {
   return true;
 }
 
+export function restoreDeletedFramework(item: FrameworkItem): FrameworkItem[] {
+  const list = loadFrameworks();
+  const existingIdx = list.findIndex(f => f.id === item.id);
+  const restored: FrameworkItem = { ...item, updatedAt: Math.max(Date.now(), (Number(item.updatedAt) || 0) + 1) };
+  if (existingIdx >= 0) list[existingIdx] = restored;
+  else list.push(restored);
+  const saved = saveLocalFrameworks(list);
+  removeLocalTombstone('framework', item.id);
+  return saved;
+}
+
 export function loadHistory(): HistoryItem[] {
   const list = readJson<HistoryItem[]>(KEYS.history, []);
   return Array.isArray(list) ? list.sort((a, b) => (b.timestamp || 0) - (a.timestamp || 0)) : [];
@@ -434,6 +501,16 @@ export function appendLocalHistory(entry: {
   };
   saveLocalHistory([item, ...loadHistory()]);
   return item;
+}
+
+export function restoreDeletedHistory(entries: HistoryItem[]): HistoryItem[] {
+  if (!entries.length) return loadHistory();
+  const byId = new Map(loadHistory().map(h => [h.id, h]));
+  for (const item of entries) {
+    byId.set(item.id, { ...item });
+    removeLocalTombstone('history', item.id);
+  }
+  return saveLocalHistory([...byId.values()]);
 }
 
 /* ----------------------------------------------------------- Tombstones */
@@ -877,6 +954,16 @@ export function deleteSavedChainRun(runId: string): boolean {
   store.saved = next;
   writeJson(KEYS.chainRuns, store);
   return true;
+}
+
+export function restoreSavedChainRun(run: SavedChainRun): SavedChainRun[] {
+  const store = readChainRunsStore();
+  const rest = store.saved.filter(r => r.id !== run.id);
+  store.saved = [run, ...rest]
+    .sort((a, b) => (b.savedAt || 0) - (a.savedAt || 0))
+    .slice(0, MAX_SAVED_CHAIN_RUNS);
+  writeJson(KEYS.chainRuns, store);
+  return store.saved;
 }
 
 

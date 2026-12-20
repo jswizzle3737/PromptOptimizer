@@ -10,16 +10,21 @@ import '../shared/components.css';
 import '../options/options.css';
 import './companion.css';
 
-import * as firebaseClient from './firebase';
 import { createFirebaseSync } from '../shared/firebase-sync-core.js';
-import { createSyncController } from './sync-controller';
+import { createSyncController, type SyncController } from './sync-controller';
 import { initCommandPalette, type CommandItem } from './command-palette';
 import { initOptimizerView } from './optimizer-view';
 import { initLibraryView } from './library-view';
 import { initChainsView } from './chains-view';
 import { initFrameworksView } from './frameworks-view';
 import { initHistoryPreferencesView } from './history-preferences-view';
-import { $, toast } from './ui-helpers';
+import {
+  $,
+  toast,
+  bindTablistKeyboard,
+  initAccessibleModalsAndMenus,
+  setApiAuthTokenProvider
+} from './ui-helpers';
 import { THEMES, migrateTheme } from '../shared/theme-picker.js';
 import { hydrateIcons } from '../shared/icons.js';
 import { escapeHtml } from '../shared/select.js';
@@ -43,8 +48,6 @@ import {
   saveLocalChains
 } from './local-store';
 
-const cloudSync = createFirebaseSync(firebaseClient);
-
 const TABS = ['optimizer', 'library', 'chains', 'frameworks', 'history', 'preferences'] as const;
 type TabId = (typeof TABS)[number];
 
@@ -62,6 +65,7 @@ function activateTab(tabId: TabId) {
     const active = id === tabId;
     btn.classList.toggle('is-active', active);
     btn.setAttribute('aria-selected', String(active));
+    btn.tabIndex = active ? 0 : -1;
     panel.hidden = !active;
   }
 }
@@ -79,31 +83,17 @@ function boot() {
   activateTab('optimizer');
 
   let renderAllViews = () => {};
+  let syncController: SyncController | null = null;
+  let pendingSettingsDirty = false;
 
-  const syncController = createSyncController({
-    cloudSync,
-    toast,
-    applyThemeId,
-    renderAllViews: () => renderAllViews(),
-    store: {
-      loadSettings,
-      saveLocalSettings,
-      loadLibrary,
-      saveLocalLibrary,
-      loadFrameworks,
-      saveLocalFrameworks,
-      loadHistory,
-      saveLocalHistory,
-      loadTombstones,
-      saveLocalTombstones,
-      loadAllPresets,
-      saveAllPresets,
-      loadChains,
-      saveLocalChains
-    }
-  });
+  const markSettingsDirty = () => {
+    if (syncController) syncController.markSettingsDirty();
+    else pendingSettingsDirty = true;
+  };
+  const scheduleAutoSync = (reason = 'edit') => syncController?.scheduleAutoSync(reason);
+  const isSignedIn = () => Boolean(syncController?.isSignedIn());
 
-  const scheduleAutoSync = (reason = 'edit') => syncController.scheduleAutoSync(reason);
+  setApiAuthTokenProvider(() => (syncController ? syncController.getIdToken() : Promise.resolve(null)));
 
   // Theme selector
   const themeSelect = $<HTMLSelectElement>('companion-theme');
@@ -115,13 +105,14 @@ function boot() {
     const nextTheme = themeSelect.value;
     applyThemeId(nextTheme);
     saveLocalSettings({ theme: nextTheme });
-    syncController.markSettingsDirty();
+    markSettingsDirty();
     scheduleAutoSync('theme change');
   });
 
   for (const id of TABS) {
     $(`tab-${id}`).addEventListener('click', () => activateTab(id));
   }
+  bindTablistKeyboard($('workspace-tablist'), 'vertical');
 
   // Initialize modular workspace views
   const historyPrefsView = initHistoryPreferencesView({
@@ -130,7 +121,7 @@ function boot() {
       activateTab('optimizer');
       optimizerView.loadDraft(original, { optimized, framework, engine });
     },
-    onSettingsDirty: () => syncController.markSettingsDirty(),
+    onSettingsDirty: markSettingsDirty,
     onCustomLlmChanged: () => {
       optimizerView.refreshCustomLlmLabel();
       chainsView.refreshCustomLlmLabel();
@@ -145,33 +136,41 @@ function boot() {
       optimizerView.loadDraft(draft);
     },
     onImportApplied: hasPrefs => {
-      if (hasPrefs) syncController.markSettingsDirty();
+      if (hasPrefs) markSettingsDirty();
       applyThemeId(loadSettings().theme);
       renderAllViews();
     },
-    isSignedIn: () => syncController.isSignedIn(),
+    isSignedIn,
     scheduleAutoSync
   });
+
+  const openLlmSettings = () => {
+    activateTab('preferences');
+    $('custom-llm-card')?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  };
 
   const optimizerView = initOptimizerView({
     onLibraryChanged: () => libraryView.render(),
     onHistoryChanged: () => historyPrefsView.renderHistory(),
-    onSettingsDirty: () => syncController.markSettingsDirty(),
+    onSettingsDirty: markSettingsDirty,
     onSendToChain: (promptText, frameworkId) => {
       activateTab('chains');
       chainsView.openEditorFromPrompt(promptText, frameworkId);
     },
     onRepoContextChanged: () => chainsView.refreshRunnerContext(),
+    onOpenLlmSettings: openLlmSettings,
     scheduleAutoSync
   });
 
   const chainsView = initChainsView({
     onCountChanged: updateNavCounts,
     onLibraryChanged: () => libraryView.render(),
-    isSignedIn: () => syncController.isSignedIn(),
+    isSignedIn,
     getRepoContext: () => optimizerView.getRepoContext(),
+    isGeminiConfigured: () => optimizerView.isGeminiConfigured(),
     isServerCustomLlmConfigured: () => optimizerView.isServerCustomLlmConfigured(),
     getServerCustomLlmName: () => optimizerView.getServerCustomLlmName(),
+    onOpenLlmSettings: openLlmSettings,
     scheduleAutoSync
   });
 
@@ -255,14 +254,14 @@ function boot() {
       }
     ];
 
-    if (syncController.isSignedIn()) {
+    if (isSignedIn()) {
       items.push({
         id: 'act-sync',
         group: 'Actions',
         title: 'Sync with Firebase now',
         meta: 'Cloud sync',
         search: 'sync firebase cloud pull push',
-        run: () => void syncController.runCloudSync('both')
+        run: () => void syncController?.runCloudSync('both')
       });
     }
 
@@ -376,8 +375,58 @@ function boot() {
     ]
   });
 
+  const modalBackdrops = [
+    'cmd-modal-backdrop',
+    'repo-modal-backdrop',
+    'chain-modal-backdrop',
+    'chain-run-modal-backdrop',
+    'prompt-modal-backdrop',
+    'fw-modal-backdrop',
+    'var-modal-backdrop',
+    'ver-modal-backdrop',
+    'import-modal-backdrop'
+  ];
+  initAccessibleModalsAndMenus(modalBackdrops);
+
   renderAllViews();
-  syncController.init();
+
+  // Lazy-load Firebase SDK chunk after initial interactive paint so first-time Instant users load fast
+  void import('./firebase')
+    .then(firebaseClient => {
+      const cloudSync = createFirebaseSync(firebaseClient);
+      syncController = createSyncController({
+        cloudSync,
+        toast,
+        applyThemeId,
+        renderAllViews: () => renderAllViews(),
+        store: {
+          loadSettings,
+          saveLocalSettings,
+          loadLibrary,
+          saveLocalLibrary,
+          loadFrameworks,
+          saveLocalFrameworks,
+          loadHistory,
+          saveLocalHistory,
+          loadTombstones,
+          saveLocalTombstones,
+          loadAllPresets,
+          saveAllPresets,
+          loadChains,
+          saveLocalChains
+        }
+      });
+      if (pendingSettingsDirty) {
+        syncController.markSettingsDirty();
+        pendingSettingsDirty = false;
+      }
+      syncController.init();
+    })
+    .catch(err => {
+      console.error('Failed to initialize Firebase Cloud Sync chunk:', err);
+      const statusEl = $('sync-status-text');
+      if (statusEl) statusEl.textContent = 'Local only · Cloud sync unavailable';
+    });
 }
 
 if (document.readyState === 'loading') {

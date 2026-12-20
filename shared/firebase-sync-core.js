@@ -12,7 +12,7 @@
  */
 
 import { LIMITS as LIBRARY_LIMITS } from './library.js';
-import { OperationType, handleFirestoreError, formatFirebaseUserError } from './firebase-errors.js';
+import { OperationType, handleFirestoreError, formatFirebaseUserError, getFirebaseAuthHelp } from './firebase-errors.js';
 import {
   SCHEMA_LIMITS,
   sanitizeDocId,
@@ -39,7 +39,7 @@ import {
   applyTombstones
 } from './firebase-schema.js';
 
-export { OperationType, handleFirestoreError, formatFirebaseUserError, extractPortablePatch };
+export { OperationType, handleFirestoreError, formatFirebaseUserError, getFirebaseAuthHelp, extractPortablePatch };
 
 /**
  * Factory accepting an injectable Firebase client for single-instance web bundling
@@ -180,7 +180,8 @@ export function createFirebaseSync(sdk) {
     const existing = snap.data() || {};
     const nextEmail = String(user?.email ?? '').trim().slice(0, SCHEMA_LIMITS.EMAIL_MAX);
     const nextName = String(user?.displayName ?? '').trim().slice(0, SCHEMA_LIMITS.DISPLAY_NAME_MAX);
-    const nextPhoto = String(user?.photoURL ?? '').trim().slice(0, SCHEMA_LIMITS.PHOTO_URL_MAX);
+    const rawPhoto = String(user?.photoURL ?? '').trim().slice(0, SCHEMA_LIMITS.PHOTO_URL_MAX);
+    const nextPhoto = /^https:\/\//i.test(rawPhoto) ? rawPhoto : '';
     if (existing.email !== nextEmail || existing.displayName !== nextName || existing.photoURL !== nextPhoto) {
       const patch = buildUserProfilePayload(user, { isNew: false, serverTime: serverTimestamp() });
       try {

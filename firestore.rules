@@ -47,6 +47,7 @@ service cloud.firestore {
         && data.email is string && data.email.size() >= 3 && data.email.size() <= 320
         && data.displayName is string && data.displayName.size() <= 120
         && data.photoURL is string && data.photoURL.size() <= 500
+        && (data.photoURL == '' || data.photoURL.matches('^https://.*'))
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }

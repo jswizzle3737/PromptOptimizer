@@ -26,8 +26,9 @@
         },
         "photoURL": {
           "type": "string",
-          "description": "Optional avatar URL.",
-          "maxLength": 500
+          "description": "Optional HTTPS avatar URL.",
+          "maxLength": 500,
+          "pattern": "^(|https://.*)$"
         },
         "createdAt": {
           "type": "string",

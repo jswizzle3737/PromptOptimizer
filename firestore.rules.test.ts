@@ -61,6 +61,7 @@ function isValidUserProfile(data: Record<string, unknown>, auth: AuthContext): b
     && typeof data.email === 'string' && data.email.length >= 3 && data.email.length <= 320
     && typeof data.displayName === 'string' && data.displayName.length <= 120
     && typeof data.photoURL === 'string' && data.photoURL.length <= 500
+    && (data.photoURL === '' || /^https:\/\//.test(data.photoURL))
     && typeof data.createdAt === 'symbol'
     && typeof data.updatedAt === 'symbol';
 }
@@ -850,4 +851,35 @@ test('PromptChain allows owner CRUD, supports chain tombstones, and rejects over
     incoming: chain({ uid: 'user_b', createdAt: oldTime, updatedAt: SERVER_TIME })
   }), 'PERMISSION_DENIED');
 });
+
+test('UserProfile enforces https:// or empty photoURL and rejects non-HTTPS schemes', () => {
+  assert.equal(evaluateRule({
+    op: 'create', path: '/users/user_a',
+    auth: verifiedA,
+    incoming: {
+      uid: 'user_a', email: 'a@example.com', displayName: 'Alex',
+      photoURL: 'https://lh3.googleusercontent.com/a/avatar',
+      createdAt: SERVER_TIME, updatedAt: SERVER_TIME
+    }
+  }), 'ALLOWED');
+  assert.equal(evaluateRule({
+    op: 'create', path: '/users/user_a',
+    auth: verifiedA,
+    incoming: {
+      uid: 'user_a', email: 'a@example.com', displayName: 'Alex',
+      photoURL: 'javascript:alert(1)',
+      createdAt: SERVER_TIME, updatedAt: SERVER_TIME
+    }
+  }), 'PERMISSION_DENIED');
+  assert.equal(evaluateRule({
+    op: 'create', path: '/users/user_a',
+    auth: verifiedA,
+    incoming: {
+      uid: 'user_a', email: 'a@example.com', displayName: 'Alex',
+      photoURL: 'http://insecure.example.com/a.png',
+      createdAt: SERVER_TIME, updatedAt: SERVER_TIME
+    }
+  }), 'PERMISSION_DENIED');
+});
+
 

@@ -10,19 +10,17 @@
   <link rel="icon" type="image/png" href="/icons/icon-48.png">
 </head>
 <body>
+  <a href="#main-content" class="pc-skip-link">Skip to main content</a>
   <header class="pc-appbar">
     <div class="pc-brand">
       <span class="pc-brand__mark" data-icon="wand" data-icon-size="16"></span>
-      <span>
-        <span class="pc-brand__name">PromptOptimizer</span>
-        <span class="pc-brand__sub">Workspace</span>
-      </span>
+      <span class="pc-brand__name">PromptOptimizer</span>
     </div>
 
     <div class="pc-appbar__actions">
       <button type="button" id="cmd-palette-btn" class="pc-btn pc-btn--secondary pc-btn--sm pc-cmd-trigger" aria-label="Open command palette" title="Command palette (Ctrl/⌘ + K)">
         <span data-icon="search" data-icon-size="13"></span>
-        <span>Command palette</span>
+        <span class="pc-cmd-trigger__label">Search</span>
         <kbd class="pc-kbd">⌘K</kbd>
       </button>
       <label class="pc-theme-select-wrap" for="companion-theme">
@@ -34,131 +32,137 @@
 
   <div class="pc-shell pc-companion-shell">
     <aside class="pc-sidebar">
-      <nav class="pc-nav" role="tablist" aria-label="Workspace sections">
-        <span class="pc-label pc-nav__heading">Workspace</span>
-        <button type="button" role="tab" id="tab-optimizer" class="pc-nav__item is-active" aria-selected="true" aria-controls="panel-optimizer">
-          <span data-icon="wand"></span>
-          <span>Quick optimizer</span>
-        </button>
-        <button type="button" role="tab" id="tab-library" class="pc-nav__item" aria-selected="false" aria-controls="panel-library">
-          <span data-icon="bookmark"></span>
-          <span>Prompt library</span>
-          <span class="pc-nav__count" id="nav-count-library">0</span>
-        </button>
-        <button type="button" role="tab" id="tab-chains" class="pc-nav__item" aria-selected="false" aria-controls="panel-chains">
-          <span data-icon="branch"></span>
-          <span>Prompt chains</span>
-          <span class="pc-nav__count" id="nav-count-chains">0</span>
-        </button>
-        <button type="button" role="tab" id="tab-frameworks" class="pc-nav__item" aria-selected="false" aria-controls="panel-frameworks">
-          <span data-icon="layers"></span>
-          <span>Frameworks</span>
-          <span class="pc-nav__count" id="nav-count-frameworks">0</span>
-        </button>
-        <button type="button" role="tab" id="tab-history" class="pc-nav__item" aria-selected="false" aria-controls="panel-history">
-          <span data-icon="clock"></span>
-          <span>History</span>
-          <span class="pc-nav__count" id="nav-count-history">0</span>
-        </button>
-        <button type="button" role="tab" id="tab-preferences" class="pc-nav__item" aria-selected="false" aria-controls="panel-preferences">
-          <span data-icon="sliders"></span>
-          <span>Preferences</span>
-        </button>
-      </nav>
-    </aside>
+      <div class="pc-nav-section">
+        <span class="pc-label pc-nav__heading" id="workspace-nav-heading">Workspace</span>
+        <nav class="pc-nav" id="workspace-tablist" role="tablist" aria-labelledby="workspace-nav-heading" aria-orientation="vertical">
+          <button type="button" role="tab" id="tab-optimizer" class="pc-nav__item is-active" aria-selected="true" aria-controls="panel-optimizer" tabindex="0">
+            <span data-icon="wand"></span>
+            <span>Optimizer</span>
+          </button>
+          <button type="button" role="tab" id="tab-library" class="pc-nav__item" aria-selected="false" aria-controls="panel-library" tabindex="-1">
+            <span data-icon="bookmark"></span>
+            <span>Library</span>
+            <span class="pc-nav__count" id="nav-count-library">0</span>
+          </button>
+          <button type="button" role="tab" id="tab-chains" class="pc-nav__item" aria-selected="false" aria-controls="panel-chains" tabindex="-1">
+            <span data-icon="branch"></span>
+            <span>Chains</span>
+            <span class="pc-nav__count" id="nav-count-chains">0</span>
+          </button>
+          <button type="button" role="tab" id="tab-frameworks" class="pc-nav__item" aria-selected="false" aria-controls="panel-frameworks" tabindex="-1">
+            <span data-icon="layers"></span>
+            <span>Frameworks</span>
+            <span class="pc-nav__count" id="nav-count-frameworks">0</span>
+          </button>
+          <button type="button" role="tab" id="tab-history" class="pc-nav__item" aria-selected="false" aria-controls="panel-history" tabindex="-1">
+            <span data-icon="clock"></span>
+            <span>History</span>
+            <span class="pc-nav__count" id="nav-count-history">0</span>
+          </button>
+          <button type="button" role="tab" id="tab-preferences" class="pc-nav__item" aria-selected="false" aria-controls="panel-preferences" tabindex="-1">
+            <span data-icon="sliders"></span>
+            <span>Settings</span>
+          </button>
+        </nav>
+      </div>
 
-    <main class="pc-content">
-      <!-- Compact single-row Cloud Sync Bar -->
-      <section class="pc-syncbar" aria-label="Firebase cloud sync status">
+      <!-- Quiet Cloud Sync Card tucked in sidebar so primary content starts above the fold -->
+      <section class="pc-syncbar pc-syncbar--sidebar" aria-label="Cloud sync">
         <div class="pc-syncbar__left">
           <span id="sync-dot" class="pc-syncbar__dot" data-state="local" aria-hidden="true"></span>
           <img id="account-avatar" class="pc-syncbar__avatar" alt="" hidden>
           <div class="pc-syncbar__copy">
             <span id="account-name" class="pc-syncbar__name" hidden></span>
-            <p id="sync-status-text" class="pc-syncbar__status" role="status">Connecting to Firebase…</p>
+            <p id="sync-status-text" class="pc-syncbar__status" role="status">Connecting…</p>
           </div>
         </div>
 
         <div id="sync-signed-out" class="pc-syncbar__actions">
+          <a id="sync-help-link" class="pc-btn pc-btn--ghost pc-btn--sm pc-syncbar__help" target="_blank" rel="noopener noreferrer" hidden></a>
           <button type="button" id="card-signin-btn" class="pc-btn pc-btn--secondary pc-btn--sm">
             <span data-icon="cloud" data-icon-size="13"></span>
-            <span>Sign in with Google</span>
+            <span>Sign in to sync</span>
           </button>
         </div>
 
         <div id="sync-signed-in" class="pc-syncbar__actions" hidden>
-          <label class="pc-syncbar__toggle" for="auto-sync-toggle" title="Automatically sync local changes to Firestore after edits">
+          <label class="pc-syncbar__toggle" for="auto-sync-toggle" title="Automatically sync local changes to the cloud">
             <input type="checkbox" id="auto-sync-toggle" checked>
             <span>Auto-sync</span>
           </label>
-          <button type="button" id="card-sync-btn" class="pc-btn pc-btn--primary pc-btn--sm">
-            <span data-icon="refresh" data-icon-size="13"></span>
-            <span>Sync</span>
-          </button>
-          <button type="button" id="card-pull-btn" class="pc-btn pc-btn--ghost pc-btn--sm">Pull</button>
-          <button type="button" id="card-push-btn" class="pc-btn pc-btn--ghost pc-btn--sm">Push</button>
-          <button type="button" id="card-signout-btn" class="pc-btn pc-btn--ghost pc-btn--sm">Sign out</button>
+          <div class="pc-syncbar__btnrow">
+            <button type="button" id="card-sync-btn" class="pc-btn pc-btn--secondary pc-btn--sm">
+              <span data-icon="refresh" data-icon-size="13"></span>
+              <span>Sync</span>
+            </button>
+            <button type="button" id="card-pull-btn" class="pc-btn pc-btn--ghost pc-btn--sm">Pull</button>
+            <button type="button" id="card-push-btn" class="pc-btn pc-btn--ghost pc-btn--sm">Push</button>
+            <button type="button" id="card-signout-btn" class="pc-btn pc-btn--ghost pc-btn--sm">Sign out</button>
+          </div>
         </div>
       </section>
+    </aside>
 
+    <main class="pc-content" id="main-content" tabindex="-1">
       <!-- Tab 1 (Default): Quick Optimizer -->
       <section class="pc-section" id="panel-optimizer" role="tabpanel" aria-labelledby="tab-optimizer">
-        <header class="pc-section__head pc-section__head--row">
+        <header class="pc-section__head pc-section__head--row pc-opt-header">
           <div>
             <h1 class="pc-page-title">Quick optimizer</h1>
-            <p>Turn a rough prompt into a sharp, structured instruction with live intent detection, optional Gemini AI or FreeLLMAPI rewriting, and code context.</p>
+            <p>Paste a rough prompt to get a sharper, ready-to-use version immediately.</p>
           </div>
           <div class="pc-opt-head-controls">
             <div class="pc-seg" role="group" aria-label="Optimization engine">
-              <button type="button" id="opt-engine-offline" class="pc-seg__btn is-active" aria-pressed="true" title="Deterministic instant rewrite in your browser">Offline (instant)</button>
-              <button type="button" id="opt-engine-gemini" class="pc-seg__btn" aria-pressed="false" title="Live AI rewrite powered by server-side Gemini">Gemini AI</button>
-              <button type="button" id="opt-engine-custom" class="pc-seg__btn" aria-pressed="false" title="Live AI rewrite powered by your connected FreeLLMAPI or custom OpenAI-compatible endpoint">FreeLLMAPI</button>
+              <button type="button" id="opt-engine-offline" class="pc-seg__btn is-active" aria-pressed="true" title="Instant structured rewrite right in your browser">Instant</button>
+              <button type="button" id="opt-engine-gemini" class="pc-seg__btn" aria-pressed="false" title="Live AI rewrite with Gemini">Gemini AI</button>
+              <button type="button" id="opt-engine-custom" class="pc-seg__btn" aria-pressed="false" title="Live AI rewrite with your connected FreeLLMAPI or local LLM">FreeLLMAPI</button>
             </div>
-            <button type="button" id="opt-repo-btn" class="pc-btn pc-btn--secondary pc-btn--sm" title="Attach files from a local folder or public GitHub repo (stays in memory only)">
-              <span data-icon="terminal" data-icon-size="13"></span>
-              <span>Code context</span>
-              <span id="opt-repo-badge" class="pc-nav__count" hidden>0</span>
-            </button>
           </div>
         </header>
 
+        <div id="opt-engine-banner" class="pc-engine-banner" role="status" hidden>
+          <span id="opt-engine-hint" class="pc-engine-banner__text"></span>
+          <div class="pc-btnrow">
+            <button type="button" id="opt-engine-action-btn" class="pc-btn pc-btn--secondary pc-btn--sm" hidden></button>
+            <button type="button" id="opt-engine-fallback-btn" class="pc-btn pc-btn--ghost pc-btn--sm" hidden>Use Instant mode</button>
+          </div>
+        </div>
+
         <div class="pc-workbench">
           <div class="pc-card pc-opt-pane">
-            <div class="pc-grid-3">
-              <label class="pc-field" for="opt-framework">
-                <span class="pc-field__label">Framework</span>
-                <select id="opt-framework" class="pc-input"></select>
-              </label>
-              <label class="pc-field" for="opt-mode">
-                <span class="pc-field__label">Task mode</span>
-                <select id="opt-mode" class="pc-input"></select>
-              </label>
-              <label class="pc-field" for="opt-target">
-                <span class="pc-field__label">Target AI</span>
-                <select id="opt-target" class="pc-input"></select>
-              </label>
-            </div>
-
             <div class="pc-field">
               <div class="pc-opt-label-row">
-                <span class="pc-field__label">Your draft</span>
-                <span id="opt-draft-score" class="pc-score-inline" aria-live="polite">Score —</span>
+                <label class="pc-field__label" for="opt-draft">Your rough prompt</label>
+                <span id="opt-draft-score" class="pc-score-inline" aria-live="polite">Ready when you are</span>
               </div>
-              <textarea id="opt-draft" class="pc-textarea pc-draft-area" rows="6" placeholder="e.g. Review our vendor NDA for liability caps, confidentiality exclusions, and survival terms. (Ctrl/⌘ + Enter to optimize)"></textarea>
+              <textarea id="opt-draft" class="pc-textarea pc-draft-area" rows="6" placeholder="e.g. Write a polite follow-up email to a client who hasn't replied in a week. (Ctrl/⌘ + Enter to optimize)"></textarea>
               <div class="pc-meter" aria-hidden="true"><div id="opt-draft-meter-fill" class="pc-meter__fill"></div></div>
               <div id="opt-secret-warning" class="pc-inline-alert" role="alert" hidden></div>
               <div id="opt-intent-bar" class="pc-intent-bar" aria-live="polite" hidden></div>
               <div id="opt-draft-tips" class="pc-tips-row" aria-live="polite"></div>
             </div>
 
-            <div class="pc-opt-options">
-              <label class="pc-check-inline" for="opt-deepen-toggle">
-                <input type="checkbox" id="opt-deepen-toggle" checked>
-                <span>Add domain-specific checks</span>
-              </label>
-              <span id="opt-engine-hint" class="pc-field__hint" hidden></span>
-              <button type="button" id="opt-apply-mode-btn" class="pc-link-btn" hidden></button>
+            <div id="opt-starters" class="pc-starters" aria-label="Try an example prompt">
+              <span class="pc-starters__label">Try an example:</span>
+              <div id="opt-starters-list" class="pc-starters__list"></div>
             </div>
+
+            <div class="pc-opt-cta-row">
+              <button type="button" id="opt-run-btn" class="pc-btn pc-btn--primary pc-btn--md">
+                <span data-icon="wand" data-icon-size="14"></span>
+                <span>Optimize</span>
+              </button>
+              <button type="button" id="opt-clarify-btn" class="pc-btn pc-btn--secondary pc-btn--md" title="Answer 2-3 quick questions to sharpen your draft">
+                <span data-icon="help" data-icon-size="14"></span>
+                <span>Clarify</span>
+              </button>
+              <button type="button" id="opt-variants-btn" class="pc-btn pc-btn--secondary pc-btn--md" title="Generate 3 different prompt styles side by side">
+                <span data-icon="layers" data-icon-size="14"></span>
+                <span>Compare 3</span>
+              </button>
+              <button type="button" id="opt-apply-mode-btn" class="pc-link-btn pc-opt-mode-suggestion" hidden></button>
+            </div>
+
             <div id="opt-repo-bar" class="pc-repo-bar" hidden>
               <span id="opt-repo-summary" class="pc-repo-bar__text"></span>
               <div class="pc-btnrow">
@@ -168,20 +172,42 @@
               </div>
             </div>
 
-            <div class="pc-btnrow">
-              <button type="button" id="opt-run-btn" class="pc-btn pc-btn--primary pc-btn--md">
-                <span data-icon="wand" data-icon-size="14"></span>
-                <span>Optimize</span>
-              </button>
-              <button type="button" id="opt-clarify-btn" class="pc-btn pc-btn--secondary pc-btn--md">
-                <span data-icon="help" data-icon-size="14"></span>
-                <span>Clarify</span>
-              </button>
-              <button type="button" id="opt-variants-btn" class="pc-btn pc-btn--secondary pc-btn--md">
-                <span data-icon="layers" data-icon-size="14"></span>
-                <span>Compare 3</span>
-              </button>
-            </div>
+            <details id="opt-tune-details" class="pc-tune-details">
+              <summary class="pc-tune-details__summary">
+                <span class="pc-tune-details__title">
+                  <span data-icon="sliders" data-icon-size="13"></span>
+                  <span id="opt-tune-summary">Tune options · Auto · Any model</span>
+                </span>
+                <span class="pc-tune-details__chevron" data-icon="chevronDown" data-icon-size="14"></span>
+              </summary>
+              <div class="pc-tune-details__body">
+                <div class="pc-grid-3">
+                  <label class="pc-field" for="opt-framework">
+                    <span class="pc-field__label">Style</span>
+                    <select id="opt-framework" class="pc-input"></select>
+                  </label>
+                  <label class="pc-field" for="opt-mode">
+                    <span class="pc-field__label">Task</span>
+                    <select id="opt-mode" class="pc-input"></select>
+                  </label>
+                  <label class="pc-field" for="opt-target">
+                    <span class="pc-field__label">Target AI</span>
+                    <select id="opt-target" class="pc-input"></select>
+                  </label>
+                </div>
+                <div class="pc-opt-options">
+                  <label class="pc-check-inline" for="opt-deepen-toggle">
+                    <input type="checkbox" id="opt-deepen-toggle" checked>
+                    <span>Add quality &amp; edge-case checks</span>
+                  </label>
+                  <button type="button" id="opt-repo-btn" class="pc-btn pc-btn--secondary pc-btn--sm" title="Attach files from a local folder or public GitHub repo (stays in memory only)">
+                    <span data-icon="terminal" data-icon-size="13"></span>
+                    <span>Attach code files</span>
+                    <span id="opt-repo-badge" class="pc-nav__count" hidden>0</span>
+                  </button>
+                </div>
+              </div>
+            </details>
 
             <div id="opt-clarify-box" class="pc-clarify-box" hidden>
               <div class="pc-clarify-head">
@@ -197,13 +223,30 @@
             </div>
           </div>
 
-          <div class="pc-card pc-opt-pane">
-            <div class="pc-opt-label-row">
-              <div>
-                <span class="pc-field__label">Optimized output</span>
+          <div class="pc-card pc-opt-pane pc-opt-pane--output">
+            <div class="pc-opt-output-head">
+              <div class="pc-opt-output-titleblock">
+                <span class="pc-field__label">Improved prompt</span>
                 <span id="opt-result-meta" class="pc-field__hint pc-meta-inline"></span>
               </div>
-              <div class="pc-seg" role="group" aria-label="Output view mode">
+              <div class="pc-opt-output-primary">
+                <button type="button" id="opt-copy-btn" class="pc-btn pc-btn--primary pc-btn--sm" disabled>
+                  <span data-icon="copy" data-icon-size="13"></span>
+                  <span>Copy prompt</span>
+                </button>
+                <details id="opt-launch-menu" class="pc-launch-menu">
+                  <summary class="pc-btn pc-btn--secondary pc-btn--sm pc-launch-menu__trigger" id="opt-launch-trigger" aria-disabled="true" tabindex="-1">
+                    <span>Open in</span>
+                    <span data-icon="chevronDown" data-icon-size="12"></span>
+                  </summary>
+                  <div class="pc-launch-menu__list" id="opt-launch-list" role="menu" aria-label="Copy and open in AI chat"></div>
+                </details>
+              </div>
+            </div>
+
+            <div class="pc-opt-subtoolbar">
+              <div id="opt-changes" class="pc-changes-row" aria-live="polite" hidden></div>
+              <div class="pc-seg pc-opt-view-seg" role="group" aria-label="Output view mode">
                 <button type="button" id="opt-view-preview" class="pc-seg__btn is-active" aria-pressed="true">Preview</button>
                 <button type="button" id="opt-view-edit" class="pc-seg__btn" aria-pressed="false" disabled>Edit</button>
                 <button type="button" id="opt-view-diff" class="pc-seg__btn" aria-pressed="false" disabled>Diff</button>
@@ -211,26 +254,29 @@
             </div>
 
             <div id="opt-variants-box" class="pc-variants-box" role="tablist" aria-label="Alternative rewrites" hidden></div>
-            <div id="opt-changes" class="pc-changes-row" aria-live="polite" hidden></div>
 
-            <pre id="opt-output" class="pc-opt-output" aria-live="polite">Write a draft on the left and click Optimize to generate structured output.</pre>
+            <pre id="opt-output" class="pc-opt-output" aria-live="polite">Paste a rough prompt on the left (or click an example) and press Optimize.</pre>
             <textarea id="opt-output-edit" class="pc-textarea pc-opt-output-edit" rows="10" aria-label="Edit optimized prompt" hidden></textarea>
             <div id="opt-diff-view" class="pc-diff-view" aria-live="polite" hidden></div>
 
+            <div id="opt-refine-bar" class="pc-refine-bar" role="group" aria-label="One-click refinements" hidden>
+              <span class="pc-refine-bar__label">Tweak:</span>
+              <button type="button" class="pc-refine-btn" data-refine="shorter">Shorter</button>
+              <button type="button" class="pc-refine-btn" data-refine="specific">More specific</button>
+              <button type="button" class="pc-refine-btn" data-refine="examples">Add examples</button>
+              <button type="button" class="pc-refine-btn" data-refine="friendlier">Friendlier tone</button>
+            </div>
+
             <div class="pc-btnrow pc-opt-output-actions">
-              <button type="button" id="opt-save-btn" class="pc-btn pc-btn--primary pc-btn--sm" disabled>
+              <button type="button" id="opt-save-btn" class="pc-btn pc-btn--secondary pc-btn--sm" disabled>
                 <span data-icon="bookmark" data-icon-size="13"></span>
                 <span>Save to library</span>
               </button>
-              <button type="button" id="opt-to-chain-btn" class="pc-btn pc-btn--secondary pc-btn--sm" disabled>
+              <button type="button" id="opt-to-chain-btn" class="pc-btn pc-btn--ghost pc-btn--sm" disabled>
                 <span data-icon="branch" data-icon-size="13"></span>
                 <span>Use in chain</span>
               </button>
-              <button type="button" id="opt-copy-btn" class="pc-btn pc-btn--secondary pc-btn--sm" disabled>
-                <span data-icon="copy" data-icon-size="13"></span>
-                <span>Copy</span>
-              </button>
-              <button type="button" id="opt-clear-btn" class="pc-btn pc-btn--ghost pc-btn--sm" disabled>Clear</button>
+              <button type="button" id="opt-clear-btn" class="pc-btn pc-btn--ghost pc-btn--sm" disabled>Clear output</button>
             </div>
           </div>
         </div>
@@ -344,22 +390,22 @@
         </div>
       </section>
 
-      <!-- Tab 5: Portable Preferences -->
+      <!-- Tab 5: Settings & Preferences -->
       <section class="pc-section" id="panel-preferences" role="tabpanel" aria-labelledby="tab-preferences" hidden>
-        <header class="pc-section__head">
-          <h2>Portable preferences</h2>
-          <p>Sync layout, theme, mode, language, and reply defaults across devices. Provider API keys are never stored in Firestore.</p>
+        <header class="pc-section__head pc-section__head--row">
+          <div>
+            <h2>Settings</h2>
+            <p>Web workspace defaults save automatically and sync when you are signed in. API keys are never stored in the cloud.</p>
+          </div>
+          <span id="pref-save-status" class="pc-pref-autosave" role="status" aria-live="polite">Saved automatically</span>
         </header>
 
         <div class="pc-card pc-pref-card">
-          <div class="pc-grid-2">
-            <label class="pc-field" for="pref-ui-mode">
-              <span class="pc-field__label">Optimizer layout</span>
-              <select id="pref-ui-mode" class="pc-input">
-                <option value="simple">Simple</option>
-                <option value="advanced">Advanced</option>
-              </select>
-            </label>
+          <div class="pc-pref-group-head">
+            <h3 class="pc-llm-card__title">Web workspace defaults</h3>
+            <p class="pc-field__hint">Applied immediately to Quick optimizer and history in this workspace.</p>
+          </div>
+          <div class="pc-grid-3">
             <label class="pc-field" for="pref-intensity">
               <span class="pc-field__label">Editing intensity</span>
               <select id="pref-intensity" class="pc-input">
@@ -372,23 +418,6 @@
               <span class="pc-field__label">Rewrite language</span>
               <select id="pref-language" class="pc-input"></select>
             </label>
-            <label class="pc-field" for="pref-reply-tone">
-              <span class="pc-field__label">Default reply tone</span>
-              <select id="pref-reply-tone" class="pc-input">
-                <option value="Friendly">Friendly</option>
-                <option value="Direct">Direct</option>
-                <option value="Professional">Professional</option>
-                <option value="Casual">Casual</option>
-              </select>
-            </label>
-            <label class="pc-field" for="pref-variant-count">
-              <span class="pc-field__label">Rewrites per run</span>
-              <select id="pref-variant-count" class="pc-input">
-                <option value="1">1 rewrite</option>
-                <option value="2">2 rewrites</option>
-                <option value="3">3 rewrites</option>
-              </select>
-            </label>
             <label class="pc-field" for="pref-max-history">
               <span class="pc-field__label">History entries kept</span>
               <input type="number" id="pref-max-history" class="pc-input" min="5" max="100" value="20">
@@ -397,35 +426,21 @@
 
           <div class="pc-pref-toggles">
             <label class="pc-switch control-row">
-              <input type="checkbox" role="switch" id="pref-floating-widget">
-              <span class="pc-switch__track"><span class="pc-switch__thumb"></span></span>
-              <span><strong>Floating button</strong><small>Show the quick optimizer star beside supported chat boxes.</small></span>
-            </label>
-            <label class="pc-switch control-row">
-              <input type="checkbox" role="switch" id="pref-suggested-replies">
-              <span class="pc-switch__track"><span class="pc-switch__thumb"></span></span>
-              <span><strong>Suggested replies</strong><small>Enable contextual reply suggestions in supported chats.</small></span>
-            </label>
-            <label class="pc-switch control-row">
               <input type="checkbox" role="switch" id="pref-record-history">
               <span class="pc-switch__track"><span class="pc-switch__thumb"></span></span>
               <span><strong>Save new history</strong><small>Record sanitized rewrites for reuse and cloud sync.</small></span>
             </label>
-          </div>
-
-          <div class="pc-btnrow">
-            <button type="button" id="pref-save-btn" class="pc-btn pc-btn--primary pc-btn--md">
-              <span data-icon="save" data-icon-size="14"></span>
-              <span>Save preferences</span>
-            </button>
           </div>
         </div>
 
         <div class="pc-card pc-pref-card pc-llm-card" id="custom-llm-card">
           <div class="pc-llm-card__head">
             <div>
-              <h3 class="pc-llm-card__title">Connect your own LLM (FreeLLMAPI / OpenAI-compatible)</h3>
-              <p class="pc-field__hint">Use your local FreeLLMAPI gateway, Ollama, LM Studio, or a server-configured OpenAI-compatible provider with the exact same prompt-engineering instructions as Gemini AI. Stored locally on this browser only—never synced to Firestore.</p>
+              <div class="pc-llm-title-row">
+                <h3 class="pc-llm-card__title">Connect your own AI model</h3>
+                <span id="llm-dirty-badge" class="pc-dirty-note" hidden>Unsaved changes</span>
+              </div>
+              <p class="pc-field__hint">Connect a local gateway (FreeLLMAPI, Ollama, LM Studio) or a server-configured OpenAI-compatible provider. Stored on this browser only.</p>
             </div>
           </div>
 
@@ -440,7 +455,7 @@
             <span class="pc-field__label">Connection mode</span>
             <select id="llm-mode" class="pc-input">
               <option value="local">Local / keyless gateway (FreeLLMAPI, Ollama, LM Studio — direct from browser)</option>
-              <option value="server">Server-configured endpoint (hosted providers with CUSTOM_LLM_API_KEY in Settings &gt; Secrets)</option>
+              <option value="server">Server-configured endpoint (hosted providers with server secrets)</option>
             </select>
           </label>
 
@@ -468,7 +483,7 @@
 
           <div id="llm-server-info" class="pc-inline-info" hidden>
             <p id="llm-server-status-text" class="pc-field__hint"></p>
-            <p class="pc-field__hint">To keep private API keys out of the browser, configure <code>CUSTOM_LLM_BASE_URL</code>, <code>CUSTOM_LLM_MODEL</code>, <code>CUSTOM_LLM_NAME</code>, and optional <code>CUSTOM_LLM_API_KEY</code> in your server environment (Settings &gt; Secrets).</p>
+            <p class="pc-field__hint">To keep private API keys out of the browser, configure <code>CUSTOM_LLM_BASE_URL</code>, <code>CUSTOM_LLM_MODEL</code>, <code>CUSTOM_LLM_NAME</code>, and optional <code>CUSTOM_LLM_API_KEY</code> in your server environment.</p>
           </div>
 
           <p id="llm-status-msg" class="pc-field__hint" role="status" hidden></p>
@@ -488,6 +503,60 @@
             </button>
           </div>
         </div>
+
+        <details class="pc-card pc-pref-card pc-ext-prefs">
+          <summary class="pc-ext-prefs__summary">
+            <div>
+              <h3 class="pc-llm-card__title">Chrome Extension settings</h3>
+              <p class="pc-field__hint">Synced for the PromptOptimizer browser extension — these do not change the web workspace.</p>
+            </div>
+            <span class="pc-tune-details__chevron" data-icon="chevronDown" data-icon-size="15"></span>
+          </summary>
+
+          <div class="pc-ext-prefs__body">
+            <div class="pc-grid-3">
+              <label class="pc-field" for="pref-ui-mode">
+                <span class="pc-field__label">Extension layout</span>
+                <select id="pref-ui-mode" class="pc-input">
+                  <option value="simple">Simple</option>
+                  <option value="advanced">Advanced</option>
+                </select>
+              </label>
+              <label class="pc-field" for="pref-reply-tone">
+                <span class="pc-field__label">Default reply tone</span>
+                <select id="pref-reply-tone" class="pc-input">
+                  <option value="Friendly">Friendly</option>
+                  <option value="Direct">Direct</option>
+                  <option value="Professional">Professional</option>
+                  <option value="Casual">Casual</option>
+                </select>
+              </label>
+              <label class="pc-field" for="pref-variant-count">
+                <span class="pc-field__label">Rewrites per run</span>
+                <select id="pref-variant-count" class="pc-input">
+                  <option value="1">1 rewrite</option>
+                  <option value="2">2 rewrites</option>
+                  <option value="3">3 rewrites</option>
+                </select>
+              </label>
+            </div>
+
+            <div class="pc-pref-toggles">
+              <label class="pc-switch control-row">
+                <input type="checkbox" role="switch" id="pref-floating-widget">
+                <span class="pc-switch__track"><span class="pc-switch__thumb"></span></span>
+                <span><strong>Floating button</strong><small>Show the quick optimizer button beside supported chat boxes in Chrome.</small></span>
+              </label>
+              <label class="pc-switch control-row">
+                <input type="checkbox" role="switch" id="pref-suggested-replies">
+                <span class="pc-switch__track"><span class="pc-switch__thumb"></span></span>
+                <span><strong>Suggested replies</strong><small>Enable contextual reply suggestions in supported chat apps in Chrome.</small></span>
+              </label>
+            </div>
+          </div>
+        </details>
+
+        <button type="button" id="pref-save-btn" hidden>Save preferences</button>
       </section>
     </main>
   </div>
@@ -505,11 +574,11 @@
         <input type="hidden" id="prompt-edit-id">
         <div class="pc-field">
           <label class="pc-field__label" for="prompt-title-input">Title</label>
-          <input type="text" id="prompt-title-input" class="pc-input" maxlength="120" placeholder="e.g. Executive NDA Review">
+          <input type="text" id="prompt-title-input" class="pc-input" maxlength="120" placeholder="e.g. Concise Status Update">
         </div>
         <div class="pc-field">
           <label class="pc-field__label" for="prompt-labels-input">Labels</label>
-          <input type="text" id="prompt-labels-input" class="pc-input" placeholder="e.g. legal, review, favorite">
+          <input type="text" id="prompt-labels-input" class="pc-input" placeholder="e.g. work, writing, favorite">
           <span class="pc-field__hint">Comma-separated, up to 10 labels.</span>
         </div>
         <div class="pc-field">
@@ -785,11 +854,12 @@
         <div class="pc-repo-source-row">
           <span class="pc-field__label">Step engine</span>
           <div class="pc-seg" role="group" aria-label="Chain runner engine">
-            <button type="button" id="chain-engine-offline" class="pc-seg__btn is-active" aria-pressed="true">Offline (instant)</button>
+            <button type="button" id="chain-engine-offline" class="pc-seg__btn is-active" aria-pressed="true">Instant</button>
             <button type="button" id="chain-engine-gemini" class="pc-seg__btn" aria-pressed="false">Gemini AI</button>
             <button type="button" id="chain-engine-custom" class="pc-seg__btn" aria-pressed="false">FreeLLMAPI</button>
           </div>
         </div>
+        <p id="chain-engine-hint" class="pc-field__hint" hidden></p>
 
         <div class="pc-chain-bridge-bar" id="chain-repo-row">
           <div class="pc-chain-bridge-left">
@@ -815,6 +885,11 @@
             <span data-icon="trash" data-icon-size="14"></span>
           </button>
           <button type="button" id="chain-run-reset-btn" class="pc-btn pc-btn--ghost pc-btn--sm">Reset run</button>
+        </div>
+
+        <div id="chain-run-progress" class="pc-chain-progress" role="status" aria-live="polite" hidden>
+          <span id="chain-run-progress-text">Running step…</span>
+          <button type="button" id="chain-run-stop-btn" class="pc-btn pc-btn--secondary pc-btn--sm pc-btn--danger-text">Stop</button>
         </div>
 
         <div id="chain-run-vars" class="pc-var-fields"></div>

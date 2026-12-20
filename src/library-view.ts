@@ -33,6 +33,7 @@ import {
   type VariablePreset
 } from './local-store';
 import { $, toast } from './ui-helpers';
+import { getFrameworkDisplayName } from './prompt-ux';
 
 export interface LibraryViewDeps {
   onCountChanged: () => void;
@@ -159,9 +160,12 @@ export function initLibraryView(deps: LibraryViewDeps): LibraryViewController {
       return;
     }
 
+    const frameworks = loadFrameworks();
+
     for (const item of filtered) {
       const card = document.createElement('article');
       card.className = `pc-saved${item.pinned ? ' is-pinned' : ''}${selectedIds.has(item.id) ? ' is-selected' : ''}`;
+      const fwLabel = getFrameworkDisplayName(item.framework || 'custom', frameworks);
       const labelBadges = (item.labels || [])
         .map(l => `<span class="pc-badge pc-badge--mono">${escapeHtml(l)}</span>`)
         .join('');
@@ -182,34 +186,58 @@ export function initLibraryView(deps: LibraryViewDeps): LibraryViewController {
             <input type="checkbox" class="pc-saved__check" data-act="select" ${selectedIds.has(item.id) ? 'checked' : ''} aria-label="Select '${escapeHtml(item.title)}'">
             <div class="pc-saved__title-block">
               <h3 class="pc-saved__title">${escapeHtml(item.title)}</h3>
-              <span class="pc-saved__meta">${escapeHtml(item.framework || 'custom')}${updatedStr ? ` · ${escapeHtml(updatedStr)}` : ''} ${varBadge} ${verBadge}</span>
+              <span class="pc-saved__meta">${escapeHtml(fwLabel)}${updatedStr ? ` · ${escapeHtml(updatedStr)}` : ''} ${varBadge} ${verBadge}</span>
             </div>
           </div>
           <div class="pc-saved__actions">
-            ${vars.length ? '<button type="button" class="pc-btn pc-btn--secondary pc-btn--sm" data-act="fill">Fill</button>' : ''}
-            <button type="button" class="pc-icon-btn${item.pinned ? ' is-pinned' : ''}" data-act="pin" aria-label="${item.pinned ? 'Unpin' : 'Pin'} '${escapeHtml(item.title)}'" aria-pressed="${Boolean(item.pinned)}" title="${item.pinned ? 'Unpin' : 'Pin favorite'}">
-              ${icon('pin', { size: 14 })}
-            </button>
-            <button type="button" class="pc-icon-btn" data-act="versions" aria-label="Version history for '${escapeHtml(item.title)}'" title="Versions${verCount ? ` (${verCount})` : ''}">
-              ${icon('clock', { size: 14 })}
-            </button>
-            <button type="button" class="pc-icon-btn" data-act="duplicate" aria-label="Duplicate '${escapeHtml(item.title)}'" title="Duplicate">
-              ${icon('plus', { size: 14 })}
-            </button>
+            ${vars.length
+              ? '<button type="button" class="pc-btn pc-btn--secondary pc-btn--sm" data-act="fill">Fill</button>'
+              : '<button type="button" class="pc-btn pc-btn--secondary pc-btn--sm" data-act="use">Use</button>'}
             <button type="button" class="pc-icon-btn" data-act="copy" aria-label="Copy '${escapeHtml(item.title)}'" title="Copy">
               ${icon('copy', { size: 14 })}
             </button>
-            <button type="button" class="pc-icon-btn" data-act="edit" aria-label="Edit '${escapeHtml(item.title)}'" title="Edit">
-              ${icon('edit', { size: 14 })}
-            </button>
-            <button type="button" class="pc-icon-btn" data-act="delete" aria-label="Delete '${escapeHtml(item.title)}'" title="Delete">
-              ${icon('trash', { size: 14 })}
-            </button>
+            <details class="pc-card-menu">
+              <summary class="pc-card-menu__trigger" aria-label="More actions for '${escapeHtml(item.title)}'" title="More actions">⋯</summary>
+              <div class="pc-card-menu__list" role="menu">
+                <button type="button" class="pc-card-menu__item" role="menuitem" data-act="pin">
+                  ${icon('pin', { size: 13 })}
+                  <span>${item.pinned ? 'Unpin' : 'Pin to top'}</span>
+                </button>
+                <button type="button" class="pc-card-menu__item" role="menuitem" data-act="edit">
+                  ${icon('edit', { size: 13 })}
+                  <span>Edit</span>
+                </button>
+                <button type="button" class="pc-card-menu__item" role="menuitem" data-act="duplicate">
+                  ${icon('copy', { size: 13 })}
+                  <span>Duplicate</span>
+                </button>
+                <button type="button" class="pc-card-menu__item" role="menuitem" data-act="versions">
+                  ${icon('clock', { size: 13 })}
+                  <span>Versions${verCount ? ` (${verCount})` : ''}</span>
+                </button>
+                <button type="button" class="pc-card-menu__item pc-card-menu__item--danger" role="menuitem" data-act="delete">
+                  ${icon('trash', { size: 13 })}
+                  <span>Delete</span>
+                </button>
+              </div>
+            </details>
           </div>
         </div>
         ${labelBadges ? `<div class="pc-saved__labels">${labelBadges}</div>` : ''}
         <p class="pc-saved__text">${escapeHtml(String(item.text ?? '').replace(/\n{2,}/g, '\n'))}</p>
       `;
+
+      const menuDetails = card.querySelector<HTMLDetailsElement>('.pc-card-menu');
+      const closeMenu = () => {
+        if (menuDetails) menuDetails.open = false;
+      };
+
+      menuDetails?.addEventListener('toggle', () => {
+        if (!menuDetails.open) return;
+        listEl.querySelectorAll<HTMLDetailsElement>('.pc-card-menu[open]').forEach(other => {
+          if (other !== menuDetails) other.open = false;
+        });
+      });
 
       card.querySelector<HTMLInputElement>('[data-act="select"]')!.addEventListener('change', e => {
         const checked = (e.currentTarget as HTMLInputElement).checked;
@@ -220,14 +248,23 @@ export function initLibraryView(deps: LibraryViewDeps): LibraryViewController {
       });
 
       card.querySelector('[data-act="fill"]')?.addEventListener('click', () => openVarModal(item));
+      card.querySelector('[data-act="use"]')?.addEventListener('click', () => {
+        deps.onOpenDraftInOptimizer(item.text);
+        toast('Loaded into Optimizer');
+      });
       card.querySelector('[data-act="pin"]')!.addEventListener('click', () => {
+        closeMenu();
         const next = togglePinLocalPrompt(item.id);
         render();
         toast(next.pinned ? 'Pinned to top' : 'Unpinned', 'neutral');
         deps.scheduleAutoSync('pin update');
       });
-      card.querySelector('[data-act="versions"]')!.addEventListener('click', () => openVersionModal(item));
+      card.querySelector('[data-act="versions"]')!.addEventListener('click', () => {
+        closeMenu();
+        openVersionModal(item);
+      });
       card.querySelector('[data-act="duplicate"]')!.addEventListener('click', () => {
+        closeMenu();
         try {
           const copy = duplicateLocalPrompt(item.id);
           render();
@@ -245,8 +282,12 @@ export function initLibraryView(deps: LibraryViewDeps): LibraryViewController {
           toast('Could not access clipboard', 'neutral');
         }
       });
-      card.querySelector('[data-act="edit"]')!.addEventListener('click', () => openPromptModal(item));
+      card.querySelector('[data-act="edit"]')!.addEventListener('click', () => {
+        closeMenu();
+        openPromptModal(item);
+      });
       card.querySelector('[data-act="delete"]')!.addEventListener('click', () => {
+        closeMenu();
         const deletedCopy = { ...item };
         deleteLocalPrompt(item.id);
         selectedIds.delete(item.id);
@@ -495,6 +536,14 @@ export function initLibraryView(deps: LibraryViewDeps): LibraryViewController {
     };
     reader.readAsText(file);
   }
+
+  // Close open card overflow menus when clicking outside
+  document.addEventListener('click', e => {
+    const target = e.target as Node | null;
+    $('lib-list')?.querySelectorAll<HTMLDetailsElement>('.pc-card-menu[open]').forEach(menu => {
+      if (target && !menu.contains(target)) menu.open = false;
+    });
+  });
 
   // Bind library events
   $('lib-search').addEventListener('input', render);

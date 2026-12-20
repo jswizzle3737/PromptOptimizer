@@ -7,19 +7,19 @@
     "start": "node server.ts",
     "build": "node scripts/build-firebase-bundle.mjs && vite build",
     "lint": "tsc --noEmit && eslint firestore.rules",
-    "test": "node --test unit/*.test.mjs",
+    "test": "node --test unit/*.test.mjs && npx --yes tsx --test unit/*.test.ts",
     "test:rules": "npx --yes tsx --test firestore.rules.test.ts"
   },
   "dependencies": {
     "@google/genai": "^3.12.0",
-    "@types/express": "^5.0.6",
-    "@types/node": "^26.6.12",
     "express": "^5.3.0",
-    "firebase": "^11.4.0",
+    "firebase": "^13.5.1",
     "tsx": "^4.23.16"
   },
   "devDependencies": {
-    "@firebase/eslint-plugin-security-rules": "latest",
+    "@firebase/eslint-plugin-security-rules": "^0.0.2",
+    "@types/express": "^5.0.6",
+    "@types/node": "^26.6.12",
     "esbuild": "^0.25.0",
     "eslint": "^9.22.0",
     "typescript": "^5.8.2",

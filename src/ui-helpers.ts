@@ -27,6 +27,148 @@ export type ToastFn = (message: string, tone?: ToastTone, opts?: ToastOptions) =
 export const $ = <T extends HTMLElement = HTMLElement>(id: string): T =>
   document.getElementById(id) as T;
 
+const FOCUSABLE_SELECTOR =
+  'button:not([disabled]), [href], input:not([disabled]):not([type="hidden"]), select:not([disabled]), textarea:not([disabled]), summary:not([aria-disabled="true"]), [tabindex]:not([tabindex="-1"])';
+
+function getVisibleFocusable(container: HTMLElement): HTMLElement[] {
+  return Array.from(container.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR)).filter(
+    el => !el.hidden && el.offsetParent !== null && !el.closest('[hidden]')
+  );
+}
+
+/**
+ * Observe modal backdrops to automatically trap keyboard Tab focus inside the active
+ * dialog and restore focus to the triggering control on close, plus allow Escape to
+ * dismiss open <details> dropdown menus.
+ */
+export function initAccessibleModalsAndMenus(backdropIds: string[]): void {
+  const openStack: Array<{ backdrop: HTMLElement; opener: HTMLElement | null }> = [];
+
+  const handleVisibility = (backdrop: HTMLElement) => {
+    const existingIdx = openStack.findIndex(item => item.backdrop === backdrop);
+    if (!backdrop.hidden) {
+      if (existingIdx < 0) {
+        const active = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+        openStack.push({ backdrop, opener: active && !backdrop.contains(active) ? active : null });
+        queueMicrotask(() => {
+          if (backdrop.hidden) return;
+          if (!backdrop.contains(document.activeElement)) {
+            const dialog = backdrop.querySelector<HTMLElement>('[role="dialog"]') || backdrop;
+            const focusable = getVisibleFocusable(dialog);
+            focusable[0]?.focus();
+          }
+        });
+      }
+    } else if (existingIdx >= 0) {
+      const [removed] = openStack.splice(existingIdx, 1);
+      if (removed.opener && removed.opener.isConnected) {
+        queueMicrotask(() => {
+          if (!openStack.length) removed.opener?.focus();
+        });
+      }
+    }
+  };
+
+  for (const id of backdropIds) {
+    const backdrop = document.getElementById(id);
+    if (!backdrop) continue;
+    const observer = new MutationObserver(() => handleVisibility(backdrop));
+    observer.observe(backdrop, { attributes: true, attributeFilter: ['hidden'] });
+  }
+
+  document.addEventListener('keydown', e => {
+    if (e.key === 'Tab' && openStack.length > 0) {
+      const top = openStack[openStack.length - 1];
+      if (!top || top.backdrop.hidden) return;
+      const dialog = top.backdrop.querySelector<HTMLElement>('[role="dialog"]') || top.backdrop;
+      const focusable = getVisibleFocusable(dialog);
+      if (!focusable.length) return;
+      const first = focusable[0];
+      const last = focusable[focusable.length - 1];
+      const active = document.activeElement as HTMLElement | null;
+      if (e.shiftKey) {
+        if (!active || !dialog.contains(active) || active === first) {
+          e.preventDefault();
+          last.focus();
+        }
+      } else if (!active || !dialog.contains(active) || active === last) {
+        e.preventDefault();
+        first.focus();
+      }
+      return;
+    }
+
+    if (e.key === 'Escape') {
+      const openMenus = document.querySelectorAll<HTMLDetailsElement>(
+        'details.pc-launch-menu[open], details.pc-card-menu[open]'
+      );
+      if (openMenus.length > 0) {
+        openMenus.forEach(menu => {
+          menu.open = false;
+          const summary = menu.querySelector<HTMLElement>('summary');
+          if (summary && summary.getAttribute('aria-disabled') !== 'true') {
+            summary.focus();
+          }
+        });
+      }
+    }
+  });
+}
+
+/**
+ * Enable standard ARIA tablist keyboard navigation (Arrow keys, Home, End) and roving tabindex.
+ */
+export function bindTablistKeyboard(
+  tablist: HTMLElement | null,
+  orientation: 'horizontal' | 'vertical' = 'horizontal'
+): void {
+  if (!tablist) return;
+  tablist.addEventListener('keydown', e => {
+    const tabs = Array.from(tablist.querySelectorAll<HTMLButtonElement>('[role="tab"]'))
+      .filter(el => !el.disabled && !el.hidden);
+    if (tabs.length < 2) return;
+    const idx = tabs.indexOf(document.activeElement as HTMLButtonElement);
+    if (idx < 0) return;
+
+    const prevKey = orientation === 'vertical' ? 'ArrowUp' : 'ArrowLeft';
+    const nextKey = orientation === 'vertical' ? 'ArrowDown' : 'ArrowRight';
+    let nextIdx = -1;
+    if (e.key === nextKey || (orientation === 'vertical' && e.key === 'ArrowRight')) {
+      nextIdx = (idx + 1) % tabs.length;
+    } else if (e.key === prevKey || (orientation === 'vertical' && e.key === 'ArrowLeft')) {
+      nextIdx = (idx - 1 + tabs.length) % tabs.length;
+    } else if (e.key === 'Home') {
+      nextIdx = 0;
+    } else if (e.key === 'End') {
+      nextIdx = tabs.length - 1;
+    }
+    if (nextIdx < 0) return;
+    e.preventDefault();
+    tabs[nextIdx].focus();
+    tabs[nextIdx].click();
+  });
+}
+
+let apiAuthTokenProvider: (() => Promise<string | null>) | null = null;
+
+export function setApiAuthTokenProvider(provider: (() => Promise<string | null>) | null): void {
+  apiAuthTokenProvider = provider;
+}
+
+async function buildApiHeaders(includeJson = true): Promise<Record<string, string>> {
+  const headers: Record<string, string> = { Accept: 'application/json' };
+  if (includeJson) headers['Content-Type'] = 'application/json';
+  if (apiAuthTokenProvider) {
+    try {
+      const token = await apiAuthTokenProvider();
+      if (token) headers.Authorization = `Bearer ${token}`;
+    } catch {
+      // Proceed without token if auth token retrieval fails
+    }
+  }
+  return headers;
+}
+
 let toastTimer: ReturnType<typeof setTimeout> | undefined;
 
 export function toast(
@@ -121,7 +263,7 @@ export async function requestGeminiOptimization(
 ): Promise<OptimizeAiResponse> {
   const res = await fetch('/api/optimize', {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+    headers: await buildApiHeaders(true),
     body: JSON.stringify({ ...params, engine: 'gemini' }),
     signal
   });
@@ -160,7 +302,7 @@ export async function requestServerCustomLlmOptimization(
 ): Promise<OptimizeAiResponse> {
   const res = await fetch('/api/optimize', {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+    headers: await buildApiHeaders(true),
     body: JSON.stringify({
       ...params,
       engine: 'custom',
@@ -230,10 +372,13 @@ export async function requestDirectCustomLlmOptimization(
       signal: combinedSignal
     });
   } catch (err) {
-    if (err instanceof Error && err.name === 'TimeoutError') {
-      throw new Error(`${providerName} timed out after 45s. Retry or switch to Offline (instant) mode.`);
+    if (err instanceof Error && err.name === 'AbortError') {
+      throw err;
     }
-    throw new Error(`Could not reach ${providerName} at ${baseUrl}. Make sure the gateway is running and allows browser CORS requests.`);
+    if (err instanceof Error && err.name === 'TimeoutError') {
+      throw new Error(`${providerName} took too long to respond (45s). Retry or switch to Instant mode.`);
+    }
+    throw new Error(`Could not connect to ${providerName}. Check that it is running locally (${baseUrl}) or switch to Instant mode.`);
   }
 
   let payload: Record<string, unknown> = {};
@@ -297,7 +442,7 @@ export async function requestCustomLlmOptimization(
 export async function fetchServerCustomLlmModels(): Promise<{ models: string[]; providerName: string; activeModel: string }> {
   const res = await fetch('/api/custom-llm/models', {
     method: 'GET',
-    headers: { Accept: 'application/json' },
+    headers: await buildApiHeaders(false),
     signal: AbortSignal.timeout(12_000)
   });
   let payload: Record<string, unknown> = {};

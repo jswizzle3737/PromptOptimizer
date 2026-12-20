@@ -12,19 +12,34 @@ const path = require('path');
 
 const read = p => fs.readFileSync(path.join(__dirname, p), 'utf8');
 
-/** Surfaces: script -> markup(s) it drives. */
+/** Surfaces: script(s) -> markup(s) they drive. */
 const SURFACES = [
-  { name: 'popup', script: 'popup/popup.js', markup: ['popup/popup.html'] },
-  { name: 'options', script: 'options/options.js', markup: ['options/options.html'] },
-  { name: 'content', script: 'content/content.js', markup: ['content/content.js'] }
+  { name: 'popup', scripts: ['popup/popup.js'], markup: ['popup/popup.html'] },
+  { name: 'options', scripts: ['options/options.js'], markup: ['options/options.html'] },
+  { name: 'content', scripts: ['content/content.js'], markup: ['content/content.js'] },
+  {
+    name: 'web',
+    scripts: [
+      'src/main.ts',
+      'src/optimizer-view.ts',
+      'src/library-view.ts',
+      'src/chains-view.ts',
+      'src/frameworks-view.ts',
+      'src/history-preferences-view.ts',
+      'src/command-palette.ts',
+      'src/sync-controller.ts',
+      'src/repo-context-ui.ts'
+    ],
+    markup: ['index.html']
+  }
 ];
 
 function collectIds(js) {
   const ids = new Set();
   // document.getElementById('x')
   for (const m of js.matchAll(/getElementById\(\s*['"]([^'"]+)['"]\s*\)/g)) ids.add(m[1]);
-  // $('x') and $('#x') — both shorthands appear in this codebase
-  for (const m of js.matchAll(/[$]\(\s*['"]#?([A-Za-z0-9_-]+)['"]\s*\)/g)) ids.add(m[1]);
+  // $('x'), $('#x'), and $<HTML...>('x')
+  for (const m of js.matchAll(/[$](?:<[^>()]+>)?\(\s*['"]#?([A-Za-z0-9_-]+)['"]\s*\)/g)) ids.add(m[1]);
   return ids;
 }
 
@@ -37,7 +52,7 @@ function markupIds(markup) {
 let problems = 0;
 
 for (const surface of SURFACES) {
-  const js = read(surface.script);
+  const js = surface.scripts.map(read).join('\n');
   const ids = collectIds(js);
   const defined = new Set();
   for (const f of surface.markup) for (const id of markupIds(read(f))) defined.add(id);

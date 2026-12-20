@@ -1,48 +1,135 @@
-/**
- * Firebase client for the web companion (Vite build, dist-web/).
- * Supports Google popup sign-in and email/password sign-in.
- */
+import { initializeApp, getApps, getApp } from 'firebase/app';
 import {
   getAuth,
+  initializeAuth,
+  indexedDBLocalPersistence,
+  browserLocalPersistence,
+  browserSessionPersistence,
+  inMemoryPersistence,
+  browserPopupRedirectResolver,
+  setPersistence,
   GoogleAuthProvider,
   onAuthStateChanged,
   signInWithPopup,
   signOut,
-  createUserWithEmailAndPassword,
-  signInWithEmailAndPassword,
-  sendPasswordResetEmail,
-  sendEmailVerification,
-  updateProfile,
-  reload,
+  type Auth,
   type User
 } from 'firebase/auth';
-import { app } from './firebase-app';
-import { createEmailAuth, MIN_PASSWORD_LENGTH } from './email-auth';
+import {
+  getFirestore,
+  collection,
+  doc,
+  getDoc,
+  getDocFromServer,
+  getDocs,
+  setDoc,
+  updateDoc,
+  deleteDoc,
+  query,
+  where,
+  limit,
+  writeBatch,
+  serverTimestamp
+} from 'firebase/firestore';
+import firebaseConfig from '../firebase-applet-config.json';
 
-export * from './firebase-app';
-export { MIN_PASSWORD_LENGTH };
+const app = getApps().length ? getApp() : initializeApp(firebaseConfig);
 
-export const auth = getAuth(app);
+function createResilientAuth(): Auth {
+  try {
+    return initializeAuth(app, {
+      persistence: [
+        indexedDBLocalPersistence,
+        browserLocalPersistence,
+        browserSessionPersistence,
+        inMemoryPersistence
+      ],
+      popupRedirectResolver: browserPopupRedirectResolver
+    });
+  } catch {
+    return getAuth(app);
+  }
+}
+
+// CRITICAL: Always pass firebaseConfig.firestoreDatabaseId explicitly (never default to '(default)')
+export const db = getFirestore(app, firebaseConfig.firestoreDatabaseId);
+export const auth = createResilientAuth();
 export const googleProvider = new GoogleAuthProvider();
-export const supportsGoogleSignIn = true;
+googleProvider.setCustomParameters({ prompt: 'select_account' });
+export { firebaseConfig };
 
-export const {
-  signUpWithEmail,
-  signInWithEmail,
-  sendPasswordReset,
-  resendVerificationEmail,
-  refreshEmailVerification
-} = createEmailAuth(auth, {
-  createUserWithEmailAndPassword,
-  signInWithEmailAndPassword,
-  sendPasswordResetEmail,
-  sendEmailVerification,
-  updateProfile,
-  reload
-});
+export type ConnectionState = 'checking' | 'connected' | 'offline';
+
+let connectionState: ConnectionState = 'checking';
+const connectionListeners = new Set<(state: ConnectionState) => void>();
+
+export function getConnectionState(): ConnectionState {
+  return connectionState;
+}
+
+export function onConnectionStateChange(listener: (state: ConnectionState) => void): () => void {
+  connectionListeners.add(listener);
+  listener(connectionState);
+  return () => connectionListeners.delete(listener);
+}
+
+function setConnectionState(next: ConnectionState) {
+  connectionState = next;
+  for (const listener of connectionListeners) {
+    try {
+      listener(next);
+    } catch (error) {
+      console.error('Connection state listener error:', error);
+    }
+  }
+}
+
+/**
+ * Startup Firestore connectivity check required by Firebase integration guidelines.
+ * Catches 'the client is offline' configuration errors early.
+ */
+export async function testConnection(): Promise<boolean> {
+  try {
+    await getDocFromServer(doc(db, 'test', 'connection'));
+    setConnectionState('connected');
+    return true;
+  } catch (error) {
+    if (error instanceof Error && error.message.includes('the client is offline')) {
+      console.error('Please check your Firebase configuration.');
+      setConnectionState('offline');
+      return false;
+    }
+    // Permission denied on /test/connection confirms live reachability to Firestore rules.
+    setConnectionState('connected');
+    return true;
+  }
+}
+
+if (typeof window !== 'undefined') {
+  void testConnection().catch(() => {
+    setConnectionState('offline');
+  });
+}
 
 export async function signInWithGoogle() {
-  return signInWithPopup(auth, googleProvider);
+  if (typeof window !== 'undefined' && window.location?.protocol === 'chrome-extension:') {
+    const extErr = new Error('auth/extension-popup-unsupported') as Error & { code?: string };
+    extErr.code = 'auth/extension-popup-unsupported';
+    throw extErr;
+  }
+  try {
+    return await signInWithPopup(auth, googleProvider);
+  } catch (error) {
+    const code = typeof error === 'object' && error !== null && 'code' in error
+      ? String((error as { code?: unknown }).code || '')
+      : '';
+    const msg = error instanceof Error ? error.message : String(error ?? '');
+    if (/auth\/web-storage-unsupported|auth\/operation-not-supported-in-this-environment/i.test(`${code} ${msg}`)) {
+      await setPersistence(auth, inMemoryPersistence);
+      return signInWithPopup(auth, googleProvider);
+    }
+    throw error;
+  }
 }
 
 export async function logOut() {
@@ -55,3 +142,19 @@ export function subscribeAuth(
 ) {
   return onAuthStateChanged(auth, callback, onError);
 }
+
+export {
+  collection,
+  doc,
+  getDoc,
+  getDocFromServer,
+  getDocs,
+  setDoc,
+  updateDoc,
+  deleteDoc,
+  query,
+  where,
+  limit,
+  writeBatch,
+  serverTimestamp
+};

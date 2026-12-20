@@ -8,6 +8,7 @@ import {
   loadFrameworks,
   upsertLocalFramework,
   deleteLocalFramework,
+  restoreDeletedFramework,
   type FrameworkItem
 } from './local-store';
 import { $, toast } from './ui-helpers';
@@ -58,11 +59,21 @@ export function initFrameworksView(deps: FrameworksViewDeps): FrameworksViewCont
       const delBtn = card.querySelector<HTMLButtonElement>('[data-act="delete"]')!;
       if (!only) {
         delBtn.addEventListener('click', () => {
+          const deletedCopy: FrameworkItem = { ...fw };
           try {
             deleteLocalFramework(fw.id);
             render();
             deps.onFrameworksChanged();
-            toast(`Deleted "${fw.name}"`, 'neutral');
+            toast(`Deleted "${fw.name}"`, 'neutral', {
+              actionLabel: 'Undo',
+              onAction: () => {
+                restoreDeletedFramework(deletedCopy);
+                render();
+                deps.onFrameworksChanged();
+                toast(`Restored "${deletedCopy.name}"`);
+                deps.scheduleAutoSync('framework restore');
+              }
+            });
             deps.scheduleAutoSync('framework deletion');
           } catch (err) {
             toast(err instanceof Error ? err.message : String(err), 'danger');

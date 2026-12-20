@@ -4,40 +4,76 @@
  * offline queueing, and visibility focus sync.
  */
 
-import { formatFirebaseUserError } from '../shared/firebase-sync-core.js';
+import { formatFirebaseUserError, getFirebaseAuthHelp } from '../shared/firebase-sync-core.js';
+import { $, type ToastFn } from './ui-helpers';
 import type {
   SavedPromptItem,
   FrameworkItem,
+  HistoryItem,
   SyncTombstoneItem,
   VariablePreset,
   PromptChainItem
 } from './local-store';
 
 const AUTO_SYNC_KEY = 'po_companion_auto_sync';
-const AUTO_SYNC_DELAY_MS = 2000;
-const FOCUS_SYNC_COOLDOWN_MS = 30000;
+const AUTO_SYNC_DELAY_MS = 3500;
+const FOCUS_SYNC_COOLDOWN_MS = 120_000;
 
 type DotState = 'local' | 'pending' | 'syncing' | 'ok' | 'error' | 'offline';
-type ToastFn = (
-  message: string,
-  tone?: 'success' | 'danger' | 'neutral',
-  opts?: { actionLabel?: string; onAction?: () => void; durationMs?: number }
-) => void;
+export type SettingsRecord = Record<string, unknown>;
+
+export interface SyncUser {
+  uid: string;
+  email?: string | null;
+  emailVerified?: boolean;
+  displayName?: string | null;
+  photoURL?: string | null;
+  getIdToken?: (forceRefresh?: boolean) => Promise<string>;
+}
+
+export interface SyncReport {
+  syncedAt: number;
+  counts: {
+    prompts: number;
+    frameworks: number;
+    history: number;
+    chains?: number;
+    versions?: number;
+    presets?: number;
+    deletedRemote?: number;
+  };
+}
+
+export interface CloudSyncClient {
+  firebaseConfig?: { projectId?: string; authDomain?: string; firestoreDatabaseId?: string };
+  getConnectionState?: () => string;
+  onConnectionStateChange?: (cb: (state: string) => void) => () => void;
+  subscribeAuth: (cb: (user: SyncUser | null) => void, onError?: (err: Error) => void) => unknown;
+  signInWithGoogle: () => Promise<{ user?: SyncUser | null } | null>;
+  ensureUserProfile: (user: SyncUser) => Promise<unknown>;
+  syncAll: (args: {
+    user: SyncUser;
+    direction: 'both' | 'pull' | 'push';
+    localState: Record<string, unknown>;
+    writeLocal: Record<string, (val: unknown) => Promise<unknown>>;
+  }) => Promise<SyncReport>;
+  logOut: () => Promise<unknown>;
+}
 
 export interface SyncControllerDeps {
-  cloudSync: any;
+  cloudSync: CloudSyncClient;
   toast: ToastFn;
   applyThemeId: (themeId: string) => void;
   renderAllViews: () => void;
   store: {
-    loadSettings: () => any;
-    saveLocalSettings: (patch: Record<string, any>) => any;
+    loadSettings: () => SettingsRecord;
+    saveLocalSettings: (patch: SettingsRecord) => SettingsRecord;
     loadLibrary: () => SavedPromptItem[];
     saveLocalLibrary: (items: SavedPromptItem[]) => void;
     loadFrameworks: () => FrameworkItem[];
     saveLocalFrameworks: (items: FrameworkItem[]) => void;
-    loadHistory: () => any[];
-    saveLocalHistory: (items: any[]) => void;
+    loadHistory: () => HistoryItem[];
+    saveLocalHistory: (items: HistoryItem[]) => void;
     loadTombstones: () => SyncTombstoneItem[];
     saveLocalTombstones: (items: SyncTombstoneItem[]) => void;
     loadAllPresets: () => Record<string, VariablePreset[]>;
@@ -50,6 +86,7 @@ export interface SyncControllerDeps {
 export interface SyncController {
   init: () => void;
   isSignedIn: () => boolean;
+  getIdToken: () => Promise<string | null>;
   markSettingsDirty: () => void;
   scheduleAutoSync: (reason?: string) => void;
   runCloudSync: (direction?: 'both' | 'pull' | 'push', opts?: { silent?: boolean }) => Promise<void>;
@@ -57,14 +94,21 @@ export interface SyncController {
   handleSignOut: () => Promise<void>;
 }
 
-const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
+function isRunningInIframe(): boolean {
+  try {
+    return typeof window !== 'undefined' && window.self !== window.top;
+  } catch {
+    return true;
+  }
+}
 
 export function createSyncController(deps: SyncControllerDeps): SyncController {
   const { cloudSync, toast, applyThemeId, renderAllViews, store } = deps;
 
-  let currentUser: any = null;
+  let currentUser: SyncUser | null = null;
   let authReady = false;
   let syncBusy = false;
+  let signInInProgress = false;
   let lastSyncAt = 0;
   let autoSyncEnabled = (() => {
     try {
@@ -76,6 +120,32 @@ export function createSyncController(deps: SyncControllerDeps): SyncController {
   let autoSyncTimer: ReturnType<typeof setTimeout> | undefined;
   let autoSyncQueued = false;
   let localSettingsDirty = false;
+
+  function getAuthErrorContext() {
+    const base = cloudSync.firebaseConfig || {};
+    const hostname = typeof window !== 'undefined' ? window.location?.hostname || '' : '';
+    const currentUrl = typeof window !== 'undefined' ? window.location?.href || '' : '';
+    return {
+      ...base,
+      hostname,
+      currentUrl,
+      inIframe: isRunningInIframe()
+    };
+  }
+
+  function setSyncHelpLink(help: { label: string; href: string } | null) {
+    const linkEl = document.getElementById('sync-help-link') as HTMLAnchorElement | null;
+    if (!linkEl) return;
+    if (help && help.href) {
+      linkEl.textContent = help.label;
+      linkEl.href = help.href;
+      linkEl.hidden = false;
+    } else {
+      linkEl.textContent = '';
+      linkEl.removeAttribute('href');
+      linkEl.hidden = true;
+    }
+  }
 
   function setSyncStatus(text: string, dotState: DotState = 'ok') {
     const statusEl = $('sync-status-text');
@@ -105,14 +175,15 @@ export function createSyncController(deps: SyncControllerDeps): SyncController {
     $('sync-signed-out').hidden = signedIn;
     $('sync-signed-in').hidden = !signedIn;
     $<HTMLInputElement>('auto-sync-toggle').checked = autoSyncEnabled;
+    if (signedIn) setSyncHelpLink(null);
 
     const nameEl = $('account-name');
     const avatar = $<HTMLImageElement>('account-avatar');
-    if (signedIn) {
+    if (signedIn && currentUser) {
       nameEl.textContent = currentUser.displayName || 'Signed in';
       nameEl.title = currentUser.email || '';
       nameEl.hidden = false;
-      if (currentUser.photoURL) {
+      if (typeof currentUser.photoURL === 'string' && /^https:\/\//i.test(currentUser.photoURL)) {
         avatar.src = currentUser.photoURL;
         avatar.hidden = false;
       } else {
@@ -178,10 +249,10 @@ export function createSyncController(deps: SyncControllerDeps): SyncController {
           preferLocalSettings
         },
         writeLocal: {
-          saveSettings: async (patch: Record<string, any>) => store.saveLocalSettings(patch),
+          saveSettings: async (patch: unknown) => store.saveLocalSettings((patch || {}) as SettingsRecord),
           saveLibrary: async (items: unknown) => store.saveLocalLibrary(items as SavedPromptItem[]),
           saveFrameworks: async (items: unknown) => store.saveLocalFrameworks(items as FrameworkItem[]),
-          saveHistory: async (items: unknown) => store.saveLocalHistory(items as any[]),
+          saveHistory: async (items: unknown) => store.saveLocalHistory(items as HistoryItem[]),
           saveTombstones: async (items: unknown) => store.saveLocalTombstones(items as SyncTombstoneItem[]),
           savePresets: async (map: unknown) => store.saveAllPresets(map as Record<string, VariablePreset[]>),
           saveChains: async (items: unknown) => store.saveLocalChains(items as PromptChainItem[])
@@ -202,11 +273,11 @@ export function createSyncController(deps: SyncControllerDeps): SyncController {
         `Synced ${timeStr} · ${report.counts.prompts} prompts, ${report.counts.frameworks} frameworks, ${report.counts.history} history${extraText}`,
         'ok'
       );
-      applyThemeId(store.loadSettings().theme);
+      applyThemeId(String(store.loadSettings().theme || 'dark'));
       renderAllViews();
       if (!opts.silent) toast('Cloud sync complete');
     } catch (error) {
-      const msg = formatFirebaseUserError(error, cloudSync.firebaseConfig);
+      const msg = formatFirebaseUserError(error, getAuthErrorContext());
       setSyncStatus(msg, 'error');
       if (!opts.silent) toast(msg, 'danger');
     } finally {
@@ -220,24 +291,52 @@ export function createSyncController(deps: SyncControllerDeps): SyncController {
 
   async function handleSignIn() {
     if (!authReady || syncBusy) return;
+    signInInProgress = true;
+    setSyncHelpLink(null);
     setSyncBusy(true);
     setSyncStatus('Opening Google sign-in…', 'syncing');
+
+    let signedInUser: SyncUser | null = null;
     try {
       const cred = await cloudSync.signInWithGoogle();
-      if (cred?.user) {
-        currentUser = cred.user;
-        await cloudSync.ensureUserProfile(cred.user);
-        renderAuthUI();
-        setSyncBusy(false);
-        await runCloudSync('both');
-        return;
-      }
+      signedInUser = cred?.user ?? null;
     } catch (error) {
-      const msg = formatFirebaseUserError(error, cloudSync.firebaseConfig);
+      const errCode = typeof error === 'object' && error !== null && 'code' in error
+        ? String((error as { code?: unknown }).code || '')
+        : '';
+      console.error('[PromptOptimizer Auth] Sign-in failed:', errCode || error);
+      const ctx = getAuthErrorContext();
+      const msg = formatFirebaseUserError(error, ctx);
       setSyncStatus(msg, 'error');
+      setSyncHelpLink(getFirebaseAuthHelp(error, ctx));
       toast(msg, 'danger');
-    } finally {
+      signInInProgress = false;
       setSyncBusy(false);
+      return;
+    }
+
+    if (!signedInUser) {
+      signInInProgress = false;
+      setSyncBusy(false);
+      return;
+    }
+
+    // Show signed-in UI immediately so a transient post-login sync error never looks like a failed login.
+    currentUser = signedInUser;
+    renderAuthUI();
+    setSyncStatus('Signed in · Preparing cloud sync…', 'syncing');
+
+    try {
+      await cloudSync.ensureUserProfile(signedInUser);
+      signInInProgress = false;
+      setSyncBusy(false);
+      await runCloudSync('both');
+    } catch (error) {
+      const msg = formatFirebaseUserError(error, getAuthErrorContext());
+      signInInProgress = false;
+      setSyncBusy(false);
+      setSyncStatus(`Signed in, but initial sync failed: ${msg}`, 'error');
+      toast(`Signed in, but sync failed: ${msg}`, 'danger');
     }
   }
 
@@ -245,6 +344,7 @@ export function createSyncController(deps: SyncControllerDeps): SyncController {
     if (!authReady || syncBusy) return;
     clearTimeout(autoSyncTimer);
     autoSyncQueued = false;
+    setSyncHelpLink(null);
     setSyncBusy(true);
     try {
       await cloudSync.logOut();
@@ -253,7 +353,7 @@ export function createSyncController(deps: SyncControllerDeps): SyncController {
       setSyncStatus('Signed out · Local browser storage active.', 'local');
       toast('Signed out', 'neutral');
     } catch (error) {
-      const msg = formatFirebaseUserError(error, cloudSync.firebaseConfig);
+      const msg = formatFirebaseUserError(error, getAuthErrorContext());
       setSyncStatus(msg, 'error');
       toast(msg, 'danger');
     } finally {
@@ -298,7 +398,7 @@ export function createSyncController(deps: SyncControllerDeps): SyncController {
     setSyncBusy(true);
 
     cloudSync.onConnectionStateChange?.((state: string) => {
-      if (!authReady || currentUser || syncBusy) return;
+      if (!authReady || currentUser || syncBusy || signInInProgress) return;
       if (state === 'offline') {
         setSyncStatus('Offline · Local browser storage active.', 'offline');
       } else if (state === 'connected') {
@@ -307,15 +407,20 @@ export function createSyncController(deps: SyncControllerDeps): SyncController {
     });
 
     cloudSync.subscribeAuth(
-      (user: any) => {
+      (user: SyncUser | null) => {
         authReady = true;
         currentUser = user;
+        if (signInInProgress) {
+          // handleSignIn owns busy state, profile setup, and initial sync.
+          renderAuthUI();
+          return;
+        }
         setSyncBusy(false);
         renderAuthUI();
         if (user) {
           setSyncStatus('Connected · Ready to sync.', 'ok');
         } else {
-          const conn = cloudSync.getConnectionState();
+          const conn = cloudSync.getConnectionState?.() ?? 'connected';
           setSyncStatus(
             conn === 'offline'
               ? 'Offline · Local browser storage active.'
@@ -327,16 +432,29 @@ export function createSyncController(deps: SyncControllerDeps): SyncController {
       (err: unknown) => {
         authReady = true;
         currentUser = null;
+        signInInProgress = false;
         setSyncBusy(false);
         renderAuthUI();
-        setSyncStatus(formatFirebaseUserError(err, cloudSync.firebaseConfig), 'error');
+        const ctx = getAuthErrorContext();
+        setSyncStatus(formatFirebaseUserError(err, ctx), 'error');
+        setSyncHelpLink(getFirebaseAuthHelp(err, ctx));
       }
     );
+  }
+
+  async function getIdToken(): Promise<string | null> {
+    if (!authReady || !currentUser || typeof currentUser.getIdToken !== 'function') return null;
+    try {
+      return await currentUser.getIdToken();
+    } catch {
+      return null;
+    }
   }
 
   return {
     init,
     isSignedIn: () => Boolean(authReady && currentUser),
+    getIdToken,
     markSettingsDirty: () => { localSettingsDirty = true; },
     scheduleAutoSync,
     runCloudSync,
