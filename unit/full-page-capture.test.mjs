@@ -27,17 +27,18 @@ test('tall pages split into tiles that cover every pixel exactly once', () => {
 });
 
 test('tile edges land on whole device pixels at fractional scales', () => {
-  for (const dpr of [1.25, 1.2500000149011612, 1.5, 1.75, 2.5, 3]) {
-    const tiles = planTiles(1280, 20000, dpr).flatMap(seg => seg.tiles);
+  // Zoom levels times device scales, including float32 noise as Chrome reports it.
+  for (const dpr of [1.25, 1.2500000149011612, 1.5, 1.75, 2.5, 3, 0.8375, Math.fround(2 / 3), Math.fround(1 / 3), 1.1, 1.125]) {
+    const tiles = planTiles(1280, 200000, dpr).flatMap(seg => seg.tiles);
     assert.ok(tiles.length > 1);
     for (const tile of tiles.slice(0, -1)) {
-      const px = tile.height * Math.round(dpr * 1000) / 1000;
-      assert.ok(Math.abs(px - Math.round(px)) < 1e-6, `dpr ${dpr}: tile ${tile.height} is ${px} device px`);
+      const px = tile.height * dpr;
+      assert.ok(Math.abs(px - Math.round(px)) < 1e-3, `dpr ${dpr}: tile ${tile.height} is ${px} device px`);
     }
   }
 });
 
-function fakeDebugger({ failOn } = {}) {
+function fakeDebugger({ failOn, width = 1280.4 } = {}) {
   const calls = [];
   let attached = false;
   const png = Buffer.from('fake-png').toString('base64');
@@ -54,7 +55,7 @@ function fakeDebugger({ failOn } = {}) {
       calls.push([method, params]);
       if (method === failOn) throw new Error('boom');
       if (method === 'Runtime.evaluate') return { result: { value: 2 } };
-      if (method === 'Page.getLayoutMetrics') return { cssContentSize: { width: 1280.4, height: 2400 } };
+      if (method === 'Page.getLayoutMetrics') return { cssContentSize: { width, height: 2400 } };
       if (method === 'Page.captureScreenshot') return { data: png };
       return {};
     }
@@ -88,6 +89,14 @@ test('a session left attached by a closed panel is released and retried', async 
   assert.equal(images.length, 1);
   assert.deepEqual(dbg.calls.slice(0, 3), [['attach', 5, '1.3'], ['detach', 5], ['attach', 5, '1.3']]);
   assert.deepEqual(dbg.calls.at(-1), ['detach', 5]);
+});
+
+test('pages wider than one GPU texture are refused, not captured blank', async () => {
+  const dbg = fakeDebugger({ width: 5000 });
+  await assert.rejects(captureFullPage(4, dbg), /too wide/);
+  assert.ok(!dbg.calls.some(c => c[0] === 'Page.captureScreenshot'));
+  assert.deepEqual(dbg.calls.at(-1), ['detach', 4]);
+  assert.match(captureErrorMessage(new Error('Page too wide')), /too wide to capture/);
 });
 
 test('restricted pages get a plain explanation', () => {

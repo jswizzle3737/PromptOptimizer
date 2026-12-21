@@ -10,7 +10,8 @@ const PRELOAD_TIMEOUT_MS = 20000;
 const MAX_TILE_PX = 8192;
 // Chrome's canvas limits for stitching tiles into one PNG.
 const MAX_CANVAS_SIDE = 32767;
-const MAX_CANVAS_AREA = 268435456;
+// Chrome allows 268M pixels; half that keeps the panel's memory reasonable on wide pages.
+const MAX_CANVAS_AREA = 134217728;
 
 // Scroll through once so lazy images load, return to the start, then wait for images and fonts.
 const PRELOAD = `(async () => {
@@ -38,12 +39,12 @@ const PRELOAD = `(async () => {
 export function planTiles(width, height, dpr = 1) {
   const w = Math.max(1, Math.ceil(width));
   const h = Math.max(1, Math.ceil(height));
-  // Chrome reports ratios with float noise (1.2500000149); round so tile alignment can match.
-  const scale = dpr > 0 ? Math.round(dpr * 1000) / 1000 : 1;
+  const scale = dpr > 0 ? dpr : 1;
   // Chrome rounds each capture to whole device pixels, so tile edges must land on whole device pixels.
+  // The tolerance absorbs float noise in reported ratios (1.2500000149, 0.6666666865).
   let tileH = Math.max(1, Math.floor(MAX_TILE_PX / scale));
   for (let h = tileH; h > tileH - 1000 && h > 0; h--) {
-    if (Math.abs(h * scale - Math.round(h * scale)) < 1e-6) { tileH = h; break; }
+    if (Math.abs(h * scale - Math.round(h * scale)) < 1e-3) { tileH = h; break; }
   }
   const segH = Math.max(tileH, Math.floor(Math.min(MAX_CANVAS_SIDE, MAX_CANVAS_AREA / (w * scale)) / scale / tileH) * tileH);
   const segments = [];
@@ -63,12 +64,17 @@ function pngBlob(base64) {
   return new Blob([bytes], { type: 'image/png' });
 }
 
-async function stitch(shots) {
-  const bitmaps = await Promise.all(shots.map(s => createImageBitmap(pngBlob(s))));
-  const canvas = new OffscreenCanvas(Math.max(...bitmaps.map(b => b.width)), bitmaps.reduce((n, b) => n + b.height, 0));
+async function stitch(shots, width, height) {
+  const canvas = new OffscreenCanvas(width, height);
   const ctx = canvas.getContext('2d');
   let y = 0;
-  for (const b of bitmaps) { ctx.drawImage(b, 0, y); y += b.height; b.close(); }
+  // One decoded tile at a time keeps peak memory near the canvas size.
+  for (const s of shots) {
+    const b = await createImageBitmap(pngBlob(s));
+    ctx.drawImage(b, 0, y);
+    y += b.height;
+    b.close();
+  }
   return canvas.convertToBlob({ type: 'image/png' });
 }
 
@@ -78,6 +84,7 @@ export function captureErrorMessage(error) {
   if (/chrome:\/\/|chrome-extension:\/\/|edge:\/\/|webstore|Cannot access|Cannot attach|cannot be scripted/i.test(text)) {
     return 'Chrome does not allow screenshots of this page. Try a regular website.';
   }
+  if (/too wide/i.test(text)) return 'This page is too wide to capture (over 8192 screen pixels across).';
   if (/Another debugger/i.test(text)) return 'Close the other debugging tool on this tab and try again.';
   if (/No tab|tab was closed|Target closed|detached/i.test(text)) return 'The tab closed or changed during the screenshot.';
   return 'Screenshot failed: ' + (text || 'unknown error');
@@ -109,6 +116,8 @@ export async function captureFullPage(tabId, dbg = globalThis.chrome?.debugger) 
     const dpr = Number(ratio?.result?.value) || 1;
     const { cssContentSize: size } = await send('Page.getLayoutMetrics');
     const width = Math.ceil(size.width);
+    // shortcut: no horizontal tiling; add it if very wide pages (spreadsheets, timelines) matter.
+    if (width * dpr > MAX_TILE_PX) throw new Error('Page too wide');
     const images = [];
     for (const segment of planTiles(width, size.height, dpr)) {
       const shots = [];
@@ -120,7 +129,8 @@ export async function captureFullPage(tabId, dbg = globalThis.chrome?.debugger) 
         });
         shots.push(data);
       }
-      images.push(shots.length === 1 ? pngBlob(shots[0]) : await stitch(shots));
+      images.push(shots.length === 1 ? pngBlob(shots[0])
+        : await stitch(shots, Math.round(width * dpr), Math.round(segment.height * dpr)));
     }
     return images;
   } finally {
@@ -129,7 +139,6 @@ export async function captureFullPage(tabId, dbg = globalThis.chrome?.debugger) 
   }
 }
 
-/** `screenshot-example.com-2026-12-21-1430[-part2].png` */
 // Cleanup owner that outlives the panel: the service worker holds this port and, if the panel
 // closes mid-capture, detaches. The second detach catches an attach that was still in flight.
 // shortcut: a new capture started within retryMs of a panel close would be detached; add a session token if that shows up.
@@ -148,6 +157,7 @@ export function guardCapturePort(port, dbg = globalThis.chrome?.debugger, retryM
   });
 }
 
+/** `screenshot-example.com-2026-12-21-1430[-part2].png` */
 export function screenshotFileName(url, date = new Date(), part = 0) {
   let host = 'page';
   try { host = new URL(url).hostname || host; } catch {}

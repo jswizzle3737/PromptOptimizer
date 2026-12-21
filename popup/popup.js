@@ -1529,9 +1529,11 @@ document.addEventListener('DOMContentLoaded', async () => {
 
   const captureBtn = document.getElementById('capture-page-btn');
   captureBtn?.addEventListener('click', async () => {
-    const tab = await activeTab();
-    if (tab?.id == null) { toast('Open a website first.', 'danger'); return; }
+    if (captureBtn.disabled) return;
+    // Disable before any await so a double click can't start a second capture on the same tab.
     captureBtn.disabled = true;
+    const tab = await activeTab();
+    if (tab?.id == null) { captureBtn.disabled = false; toast('Open a website first.', 'danger'); return; }
     setStatus('Capturing the full page…');
     // Closing the panel ends this page before captureFullPage can detach; the service worker owns that cleanup.
     const guard = chrome.runtime.connect({ name: 'screenshot-capture' });
