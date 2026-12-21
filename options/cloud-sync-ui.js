@@ -166,6 +166,10 @@ export function initCloudSyncUI({
     setBusy(busy);
   }
 
+  function syncAfterSignIn() {
+    if (isVerified(currentUser) && isAutoSyncEnabled()) runSync('both', { silent: true });
+  }
+
   async function afterSignIn(user, message) {
     currentUser = user;
     if (isVerified(user)) {
@@ -294,6 +298,7 @@ export function initCloudSyncUI({
       signingIn = false;
       setBusy(false);
     }
+    syncAfterSignIn();
   });
 
   modeBtn?.addEventListener('click', () => {
@@ -340,6 +345,7 @@ export function initCloudSyncUI({
     } finally {
       setBusy(false);
     }
+    syncAfterSignIn();
   });
 
   verifyResendBtn?.addEventListener('click', async () => {
@@ -383,6 +389,7 @@ export function initCloudSyncUI({
 
   setMode('signin');
   setStatus('Checking Firebase session…');
+  let initializing = true;
   setBusy(true);
 
   firebaseSync.subscribeAuth(user => {
@@ -392,7 +399,11 @@ export function initCloudSyncUI({
       renderAuthState();
       return;
     }
-    if (!busy) setBusy(false);
+    // The first auth result ends startup's busy state; later ones must not clear an action in progress.
+    if (initializing || !busy) {
+      initializing = false;
+      setBusy(false);
+    }
     renderAuthState();
     if (isVerified(user) && isAutoSyncEnabled() && Date.now() - lastSyncAt >= FOCUS_SYNC_COOLDOWN_MS) {
       runSync('both', { silent: true });
@@ -400,6 +411,7 @@ export function initCloudSyncUI({
   }, error => {
     authReady = true;
     signingIn = false;
+    initializing = false;
     setBusy(false);
     setStatus(formatFirebaseUserError(error, firebaseSync.firebaseConfig), true);
   });

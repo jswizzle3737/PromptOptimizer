@@ -1638,6 +1638,28 @@ async function runTests() {
       throw new Error('Options console did not render all expected sections/controls: ' + JSON.stringify(shellCheck.result.value));
     }
 
+    // Startup marks Cloud Sync busy; the first auth result must unlock the email form.
+    const cloudFormReady = await optionsClient.send('Runtime.evaluate', {
+      awaitPromise: true,
+      expression: `(async () => {
+        const ready = () => {
+          const email = document.getElementById('cloud-email');
+          const submit = document.getElementById('cloud-signin-btn');
+          return Boolean(email && submit && !email.disabled && !submit.disabled);
+        };
+        for (let i = 0; i < 100 && !ready(); i++) await new Promise(r => setTimeout(r, 100));
+        return {
+          ready: ready(),
+          status: document.getElementById('cloud-sync-status')?.textContent || ''
+        };
+      })()`,
+      returnByValue: true
+    });
+    if (!cloudFormReady.result.value?.ready) {
+      throw new Error('Cloud Sync email sign-in stayed disabled after the session check: ' + JSON.stringify(cloudFormReady.result.value));
+    }
+    console.log('✓ Cloud Sync email sign-in unlocks after the session check:', cloudFormReady.result.value.status);
+
     const navigation = await optionsClient.send('Runtime.evaluate', {
       returnByValue: true,
       expression: `(() => {

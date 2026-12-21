@@ -128,7 +128,7 @@ export function createSyncController(deps: SyncControllerDeps): SyncController {
   let autoSyncQueued = false;
   let localSettingsDirty = false;
 
-  function getAuthErrorContext() {
+  function getAuthErrorContext(authProvider?: 'google' | 'password') {
     const base = cloudSync.firebaseConfig || {};
     const hostname = typeof window !== 'undefined' ? window.location?.hostname || '' : '';
     const currentUrl = typeof window !== 'undefined' ? window.location?.href || '' : '';
@@ -136,7 +136,8 @@ export function createSyncController(deps: SyncControllerDeps): SyncController {
       ...base,
       hostname,
       currentUrl,
-      inIframe: isRunningInIframe()
+      inIframe: isRunningInIframe(),
+      authProvider
     };
   }
 
@@ -501,7 +502,7 @@ export function createSyncController(deps: SyncControllerDeps): SyncController {
     } catch (err) {
       signInInProgress = false;
       setSyncBusy(false);
-      const msg = formatFirebaseUserError(err, getAuthErrorContext());
+      const msg = formatFirebaseUserError(err, getAuthErrorContext('password'));
       setAuthError(msg);
       setSyncStatus(msg, 'error');
       toast(msg, 'danger');
@@ -526,7 +527,7 @@ export function createSyncController(deps: SyncControllerDeps): SyncController {
       toast(`Password reset email sent to ${email}`, 'neutral');
       setSyncStatus(`Password reset email sent to ${email}`, 'ok');
     } catch (err) {
-      const msg = formatFirebaseUserError(err, getAuthErrorContext());
+      const msg = formatFirebaseUserError(err, getAuthErrorContext('password'));
       setAuthError(msg);
       toast(msg, 'danger');
     }
@@ -555,7 +556,7 @@ export function createSyncController(deps: SyncControllerDeps): SyncController {
         setSyncStatus('Still unverified · Check your inbox for the link.', 'pending');
       }
     } catch (err) {
-      const msg = formatFirebaseUserError(err, getAuthErrorContext());
+      const msg = formatFirebaseUserError(err, getAuthErrorContext('password'));
       toast(msg, 'danger');
       setSyncStatus(msg, 'error');
     } finally {
@@ -571,7 +572,7 @@ export function createSyncController(deps: SyncControllerDeps): SyncController {
       toast('Verification link resent! Check your inbox.', 'neutral');
       setSyncStatus('Verification link resent.', 'ok');
     } catch (err) {
-      const msg = formatFirebaseUserError(err, getAuthErrorContext());
+      const msg = formatFirebaseUserError(err, getAuthErrorContext('password'));
       toast(msg, 'danger');
       setSyncStatus(msg, 'error');
     } finally {
