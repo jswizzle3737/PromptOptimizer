@@ -32,6 +32,7 @@ import {
   savePreset, deletePreset, replaceAllPresets, replaceTombstones, recordTombstone, recordTombstonesBatch, removeTombstone
 } from '../shared/library.js';
 import { getFrameworks, saveFrameworks, upsertFramework, deleteFramework, resetFrameworksToDefault } from '../shared/frameworks.js';
+import { guardCapturePort } from '../shared/full-page-capture.js';
 import { getChains, saveChains, upsertChain, deleteChain } from '../shared/chains.js';
 
 const MENU_ID = 'promptcraft-optimize-selection';
@@ -540,6 +541,12 @@ chrome.runtime.onConnect.addListener(port => {
     return;
   }
   if (port.name === 'suggested-replies-v1') { suggestedReplies.connect(port); return; }
+  if (port.name === 'screenshot-capture') {
+    // Only the extension's own pages (the side panel), never a content script.
+    if (!port.sender?.url?.startsWith(chrome.runtime.getURL(''))) return port.disconnect();
+    guardCapturePort(port);
+    return;
+  }
   if (port.name !== 'optimize') return;
   const ctl = new AbortController();
   port.onDisconnect.addListener(() => ctl.abort());

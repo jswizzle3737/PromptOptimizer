@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { planTiles, captureFullPage, captureErrorMessage, screenshotFileName } from '../shared/full-page-capture.js';
+import { planTiles, captureFullPage, captureErrorMessage, screenshotFileName, guardCapturePort } from '../shared/full-page-capture.js';
 
 test('a normal page is one image of one tile', () => {
   assert.deepEqual(planTiles(1280, 3000, 2), [{ y: 0, height: 3000, tiles: [{ y: 0, height: 3000 }] }]);
@@ -100,4 +100,36 @@ test('file names carry the site, the time and a part number', () => {
   const when = new Date(2026, 11, 21, 14, 5, 9);
   assert.equal(screenshotFileName('https://www.example.com/a?b', when), 'screenshot-www.example.com-2026-12-21-140509.png');
   assert.equal(screenshotFileName(undefined, when, 1), 'screenshot-page-2026-12-21-140509-part2.png');
+});
+
+function fakePort() {
+  const on = { message: [], disconnect: [] };
+  return {
+    onMessage: { addListener: f => on.message.push(f) },
+    onDisconnect: { addListener: f => on.disconnect.push(f) },
+    send: m => on.message.forEach(f => f(m)),
+    close: () => on.disconnect.forEach(f => f()),
+  };
+}
+
+test('closing the panel mid-capture detaches from the service worker, twice to catch a pending attach', async () => {
+  const detached = [];
+  const port = fakePort();
+  guardCapturePort(port, { detach: t => { detached.push(t.tabId); return Promise.reject(new Error('not attached')); } }, 0);
+  port.send({ type: 'start', tabId: 9 });
+  port.close();
+  await new Promise(r => setTimeout(r, 10));
+  assert.deepEqual(detached, [9, 9]);
+});
+
+test('a finished capture leaves nothing for the service worker to clean up', async () => {
+  const detached = [];
+  const port = fakePort();
+  guardCapturePort(port, { detach: t => { detached.push(t.tabId); return Promise.resolve(); } }, 0);
+  port.send({ type: 'start', tabId: 9 });
+  port.send({ type: 'done' });
+  port.close();
+  port.send({ type: 'start', tabId: 'x' });
+  await new Promise(r => setTimeout(r, 10));
+  assert.deepEqual(detached, []);
 });

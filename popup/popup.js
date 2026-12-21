@@ -1533,9 +1533,9 @@ document.addEventListener('DOMContentLoaded', async () => {
     if (tab?.id == null) { toast('Open a website first.', 'danger'); return; }
     captureBtn.disabled = true;
     setStatus('Capturing the full page…');
-    // Closing the panel ends this page before captureFullPage can detach; release the tab on the way out.
-    const release = () => chrome.debugger.detach({ tabId: tab.id }).catch(() => {});
-    addEventListener('pagehide', release, { once: true });
+    // Closing the panel ends this page before captureFullPage can detach; the service worker owns that cleanup.
+    const guard = chrome.runtime.connect({ name: 'screenshot-capture' });
+    guard.postMessage({ type: 'start', tabId: tab.id });
     try {
       const images = await captureFullPage(tab.id);
       const when = new Date();
@@ -1552,7 +1552,8 @@ document.addEventListener('DOMContentLoaded', async () => {
       toast(message, 'danger');
       setStatus(message, 'danger');
     } finally {
-      removeEventListener('pagehide', release);
+      guard.postMessage({ type: 'done' });
+      guard.disconnect();
       captureBtn.disabled = false;
     }
   });

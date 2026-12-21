@@ -130,6 +130,24 @@ export async function captureFullPage(tabId, dbg = globalThis.chrome?.debugger) 
 }
 
 /** `screenshot-example.com-2026-12-21-1430[-part2].png` */
+// Cleanup owner that outlives the panel: the service worker holds this port and, if the panel
+// closes mid-capture, detaches. The second detach catches an attach that was still in flight.
+// shortcut: a new capture started within retryMs of a panel close would be detached; add a session token if that shows up.
+export function guardCapturePort(port, dbg = globalThis.chrome?.debugger, retryMs = 1500) {
+  let tabId = null;
+  port.onMessage.addListener(msg => {
+    if (msg?.type === 'start' && Number.isInteger(msg.tabId)) tabId = msg.tabId;
+    else if (msg?.type === 'done') tabId = null;
+  });
+  port.onDisconnect.addListener(() => {
+    if (tabId == null) return;
+    const target = { tabId };
+    const release = () => dbg.detach(target).catch(() => {});
+    release();
+    setTimeout(release, retryMs);
+  });
+}
+
 export function screenshotFileName(url, date = new Date(), part = 0) {
   let host = 'page';
   try { host = new URL(url).hostname || host; } catch {}
