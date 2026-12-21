@@ -99,10 +99,12 @@ test('assertSafeResolvedHost blocks DNS responses pointing to private or link-lo
 });
 
 test('Express routes enforce security headers, same-origin checks, optional API auth, and 404 JSON', async () => {
+  const verifiedTokens: string[] = [];
   const app = await createApp({
     mountFrontend: false,
     env: { REQUIRE_API_AUTH: 'true' },
     verifyToken: async token => {
+      verifiedTokens.push(token);
       if (token === 'valid-tok') return { uid: 'uid_42', email: 'a@b.com', emailVerified: true };
       throw new Error('bad token');
     },
@@ -146,6 +148,18 @@ test('Express routes enforce security headers, same-origin checks, optional API 
     });
     assert.equal(unauth.status, 401);
 
+    const whitespaceToken = await fetch(`${base}/api/optimize`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Origin: base,
+        Authorization: ['Bear', 'er ', ' '.repeat(8192)].join('')
+      },
+      body: JSON.stringify({ draft: 'hello' })
+    });
+    assert.equal(whitespaceToken.status, 401);
+    assert.deepEqual(verifiedTokens, []);
+
     // 4. Valid bearer token succeeds
     const authed = await fetch(`${base}/api/optimize`, {
       method: 'POST',
@@ -157,6 +171,7 @@ test('Express routes enforce security headers, same-origin checks, optional API 
       body: JSON.stringify({ draft: 'Make this sharper' })
     });
     assert.equal(authed.status, 200);
+    assert.deepEqual(verifiedTokens, ['valid-tok']);
     const authedBody = await authed.json() as { optimized: string };
     assert.equal(authedBody.optimized, 'Sharpened: Make this sharper');
 
