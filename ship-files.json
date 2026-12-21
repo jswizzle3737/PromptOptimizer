@@ -52,6 +52,7 @@
     "shared/action-engine.js",
     "options/preferences-ui.js",
     "shared/frameworks.js",
+    "shared/full-page-capture.js",
     "shared/icons.js",
     "shared/intensity.js",
     "shared/library.js",

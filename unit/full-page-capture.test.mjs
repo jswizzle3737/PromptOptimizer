@@ -1,0 +1,77 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { planTiles, captureFullPage, captureErrorMessage, screenshotFileName } from '../shared/full-page-capture.js';
+
+test('a normal page is one image of one tile', () => {
+  assert.deepEqual(planTiles(1280, 3000, 2), [{ y: 0, height: 3000, tiles: [{ y: 0, height: 3000 }] }]);
+});
+
+test('tall pages split into tiles that cover every pixel exactly once', () => {
+  for (const [w, h, dpr] of [[1280, 50000, 2], [1920, 200000, 1], [800, 9000, 1.25], [4000, 120000, 3]]) {
+    const segments = planTiles(w, h, dpr);
+    let y = 0;
+    for (const seg of segments) {
+      assert.equal(seg.y, y);
+      assert.ok(seg.height * dpr <= 32767, 'segment fits a canvas');
+      let ty = seg.y;
+      for (const tile of seg.tiles) {
+        assert.equal(tile.y, ty);
+        assert.ok(tile.height * dpr <= 8192, 'tile fits one GPU texture');
+        ty += tile.height;
+      }
+      assert.equal(ty, seg.y + seg.height);
+      y += seg.height;
+    }
+    assert.equal(y, h);
+  }
+});
+
+function fakeDebugger({ failOn } = {}) {
+  const calls = [];
+  const png = Buffer.from('fake-png').toString('base64');
+  return {
+    calls,
+    async attach(target, version) { calls.push(['attach', target.tabId, version]); },
+    async detach(target) { calls.push(['detach', target.tabId]); },
+    async sendCommand(target, method, params) {
+      calls.push([method, params]);
+      if (method === failOn) throw new Error('boom');
+      if (method === 'Runtime.evaluate') return { result: { value: 2 } };
+      if (method === 'Page.getLayoutMetrics') return { cssContentSize: { width: 1280.4, height: 2400 } };
+      if (method === 'Page.captureScreenshot') return { data: png };
+      return {};
+    }
+  };
+}
+
+test('captures the whole layout beyond the viewport and detaches afterwards', async () => {
+  const dbg = fakeDebugger();
+  const images = await captureFullPage(7, dbg);
+  assert.equal(images.length, 1);
+  assert.equal(images[0].type, 'image/png');
+  assert.equal(await images[0].text(), 'fake-png');
+  const shot = dbg.calls.find(c => c[0] === 'Page.captureScreenshot')[1];
+  assert.equal(shot.captureBeyondViewport, true);
+  assert.deepEqual(shot.clip, { x: 0, y: 0, width: 1281, height: 2400, scale: 1 });
+  assert.deepEqual(dbg.calls[0], ['attach', 7, '1.3']);
+  assert.deepEqual(dbg.calls.at(-1), ['detach', 7]);
+  assert.ok(dbg.calls.some(c => c[0] === 'Emulation.setScrollbarsHidden' && c[1].hidden === false), 'scrollbars restored');
+});
+
+test('detaches even when the capture fails', async () => {
+  const dbg = fakeDebugger({ failOn: 'Page.captureScreenshot' });
+  await assert.rejects(captureFullPage(3, dbg), /boom/);
+  assert.deepEqual(dbg.calls.at(-1), ['detach', 3]);
+});
+
+test('restricted pages get a plain explanation', () => {
+  assert.match(captureErrorMessage(new Error('Cannot access a chrome:// URL')), /does not allow/);
+  assert.match(captureErrorMessage(new Error('Cannot attach to this target.')), /does not allow/);
+  assert.match(captureErrorMessage(new Error('weird')), /Screenshot failed: weird/);
+});
+
+test('file names carry the site, the time and a part number', () => {
+  const when = new Date(2026, 11, 21, 14, 5, 9);
+  assert.equal(screenshotFileName('https://www.example.com/a?b', when), 'screenshot-www.example.com-2026-12-21-140509.png');
+  assert.equal(screenshotFileName(undefined, when, 1), 'screenshot-page-2026-12-21-140509-part2.png');
+});

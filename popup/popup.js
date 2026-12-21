@@ -25,6 +25,7 @@ import { scorePrompt, contractTraitIds, reviewPromptIntent, intentReviewSummary 
 import { getTargetProfile, TARGET_PROFILES } from '../shared/target-profiles.js';
 import { createAdvancedControls, createResultTabs } from '../shared/pco-controls.js';
 import { GMAIL_ORIGIN } from '../shared/email-draft.js';
+import { captureFullPage, captureErrorMessage, screenshotFileName } from '../shared/full-page-capture.js';
 
 import { requireProtectedStorageUI } from '../shared/storage-guard.js';
 
@@ -1525,6 +1526,32 @@ document.addEventListener('DOMContentLoaded', async () => {
     chainsDialog.showModal();
   });
   document.getElementById('chains-dialog-close')?.addEventListener('click', () => chainsDialog?.close());
+
+  const captureBtn = document.getElementById('capture-page-btn');
+  captureBtn?.addEventListener('click', async () => {
+    const tab = await activeTab();
+    if (tab?.id == null) { toast('Open a website first.', 'danger'); return; }
+    captureBtn.disabled = true;
+    setStatus('Capturing the full page…');
+    try {
+      const images = await captureFullPage(tab.id);
+      const when = new Date();
+      images.forEach((blob, i) => {
+        const url = URL.createObjectURL(blob);
+        Object.assign(document.createElement('a'), { href: url, download: screenshotFileName(tab.url, when, i) }).click();
+        setTimeout(() => URL.revokeObjectURL(url), 60000);
+      });
+      const done = images.length > 1 ? `Saved ${images.length} PNGs (page too tall for one image)` : 'Screenshot saved to Downloads';
+      toast(done, 'success');
+      setStatus(done, 'success');
+    } catch (error) {
+      const message = captureErrorMessage(error);
+      toast(message, 'danger');
+      setStatus(message, 'danger');
+    } finally {
+      captureBtn.disabled = false;
+    }
+  });
   chainsSelect?.addEventListener('change', () => selectPopupChain(chainsSelect.value));
   chainsRunAllBtn?.addEventListener('click', async () => {
     if (!activePopupChain) return;

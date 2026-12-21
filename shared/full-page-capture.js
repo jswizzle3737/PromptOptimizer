@@ -1,0 +1,121 @@
+/**
+ * Full-page screenshot through the Chrome DevTools Protocol. Chrome renders the
+ * whole layout itself (captureBeyondViewport), so there are no scroll seams and
+ * sticky headers appear once.
+ */
+
+const PROTOCOL = '1.3';
+// One capture beyond ~8k device pixels can come back blank on some GPUs.
+const MAX_TILE_PX = 8192;
+// Chrome's canvas limits for stitching tiles into one PNG.
+const MAX_CANVAS_SIDE = 32767;
+const MAX_CANVAS_AREA = 268435456;
+
+// Scroll through once so lazy images load, return to the start, then wait for images and fonts.
+const PRELOAD = `(async () => {
+  const root = document.scrollingElement || document.documentElement;
+  const start = root.scrollTop;
+  const stopAt = Date.now() + 8000;
+  const pause = ms => new Promise(r => setTimeout(r, ms));
+  for (let y = 0; y < root.scrollHeight && Date.now() < stopAt; y += innerHeight) {
+    root.scrollTo({ top: y, behavior: 'instant' });
+    await pause(120);
+  }
+  root.scrollTo({ top: start, behavior: 'instant' });
+  const pending = [...document.images].filter(i => !i.complete)
+    .map(i => new Promise(r => { i.addEventListener('load', r, { once: true }); i.addEventListener('error', r, { once: true }); }));
+  await Promise.race([Promise.all(pending), pause(3000)]);
+  if (document.fonts) await Promise.race([document.fonts.ready, pause(2000)]);
+  await pause(150);
+  return devicePixelRatio;
+})()`;
+
+/**
+ * Split a page (CSS pixels) into output images that fit a canvas, each made of
+ * capture tiles that fit one GPU texture. Most pages give one image of one tile.
+ */
+export function planTiles(width, height, dpr = 1) {
+  const w = Math.max(1, Math.ceil(width));
+  const h = Math.max(1, Math.ceil(height));
+  const scale = dpr > 0 ? dpr : 1;
+  const tileH = Math.max(1, Math.floor(MAX_TILE_PX / scale));
+  const segH = Math.max(tileH, Math.floor(Math.min(MAX_CANVAS_SIDE, MAX_CANVAS_AREA / (w * scale)) / scale / tileH) * tileH);
+  const segments = [];
+  for (let y = 0; y < h; y += segH) {
+    const height = Math.min(segH, h - y);
+    const tiles = [];
+    for (let t = y; t < y + height; t += tileH) tiles.push({ y: t, height: Math.min(tileH, y + height - t) });
+    segments.push({ y, height, tiles });
+  }
+  return segments;
+}
+
+function pngBlob(base64) {
+  const bin = atob(base64);
+  const bytes = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+  return new Blob([bytes], { type: 'image/png' });
+}
+
+async function stitch(shots) {
+  const bitmaps = await Promise.all(shots.map(s => createImageBitmap(pngBlob(s))));
+  const canvas = new OffscreenCanvas(Math.max(...bitmaps.map(b => b.width)), bitmaps.reduce((n, b) => n + b.height, 0));
+  const ctx = canvas.getContext('2d');
+  let y = 0;
+  for (const b of bitmaps) { ctx.drawImage(b, 0, y); y += b.height; b.close(); }
+  return canvas.convertToBlob({ type: 'image/png' });
+}
+
+/** Turn a debugger error into something a user can act on. */
+export function captureErrorMessage(error) {
+  const text = String(error?.message || error || '');
+  if (/chrome:\/\/|chrome-extension:\/\/|edge:\/\/|webstore|Cannot access|Cannot attach|cannot be scripted/i.test(text)) {
+    return 'Chrome does not allow screenshots of this page. Try a regular website.';
+  }
+  if (/Another debugger/i.test(text)) return 'Close the other debugging tool on this tab and try again.';
+  if (/No tab|tab was closed|Target closed|detached/i.test(text)) return 'The tab closed or changed during the screenshot.';
+  return 'Screenshot failed: ' + (text || 'unknown error');
+}
+
+/**
+ * Capture the whole page in `tabId`. Returns PNG Blobs: one for nearly every
+ * page, more only when the page is too tall for a single image.
+ */
+export async function captureFullPage(tabId, dbg = globalThis.chrome?.debugger) {
+  const target = { tabId };
+  const send = (method, params = {}) => dbg.sendCommand(target, method, params);
+  await dbg.attach(target, PROTOCOL);
+  try {
+    await send('Emulation.setScrollbarsHidden', { hidden: true }).catch(() => {});
+    const preload = await send('Runtime.evaluate', { expression: PRELOAD, awaitPromise: true, returnByValue: true });
+    const dpr = Number(preload?.result?.value) || 1;
+    const { cssContentSize: size } = await send('Page.getLayoutMetrics');
+    const width = Math.ceil(size.width);
+    const images = [];
+    for (const segment of planTiles(width, size.height, dpr)) {
+      const shots = [];
+      for (const tile of segment.tiles) {
+        const { data } = await send('Page.captureScreenshot', {
+          format: 'png',
+          captureBeyondViewport: true,
+          clip: { x: 0, y: tile.y, width, height: tile.height, scale: 1 }
+        });
+        shots.push(data);
+      }
+      images.push(shots.length === 1 ? pngBlob(shots[0]) : await stitch(shots));
+    }
+    return images;
+  } finally {
+    await send('Emulation.setScrollbarsHidden', { hidden: false }).catch(() => {});
+    await dbg.detach(target).catch(() => {});
+  }
+}
+
+/** `screenshot-example.com-2026-12-21-1430[-part2].png` */
+export function screenshotFileName(url, date = new Date(), part = 0) {
+  let host = 'page';
+  try { host = new URL(url).hostname || host; } catch {}
+  const pad = n => String(n).padStart(2, '0');
+  const stamp = `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}-${pad(date.getHours())}${pad(date.getMinutes())}${pad(date.getSeconds())}`;
+  return `screenshot-${host.replace(/[^a-z0-9.-]/gi, '_')}-${stamp}${part > 0 ? `-part${part + 1}` : ''}.png`;
+}
