@@ -210,7 +210,7 @@ async function verifyProjectMemory(extensionId) {
     }
     const result=await client.send('Runtime.evaluate',{awaitPromise:true,returnByValue:true,
       expression:'('+ (async()=>{
-        const memory=await import(chrome.runtime.getURL('shared/memory.js'));
+        const memory=await import(new URL('../shared/memory.js', location.href).href);
         const $=id=>document.getElementById(id);
         const wait=async (check,name)=>{
           for(let i=0;i<80;i++) {
@@ -333,7 +333,7 @@ async function verifyProjectMemory(extensionId) {
         // A separate module instance simulates another extension window.
         $('draft').value='deleted project draft marker';
         $('draft').dispatchEvent(new Event('input'));
-        const remote=await import(chrome.runtime.getURL('shared/memory.js')+'?external-delete');
+        const remote=await import(new URL('../shared/memory.js?external-delete', location.href).href);
         const latest=await memory.snapshot(one.id);
         // Use the local fixture gateway only. No real credentials or cloud fallback.
         const settingsKey='promptcraft_settings';
@@ -468,12 +468,25 @@ async function testReplyIntegration({ optionsClient, saveSiteSettings, requests,
     };
     const click = async selector => {
       const point = await waitFor(`(() => {
-        const b = ${shadow}?.querySelector(${JSON.stringify(selector)});
+        const sh = ${shadow};
+        const b = sh?.querySelector(${JSON.stringify(selector)});
         const r = b?.getBoundingClientRect();
-        return r?.width && r.height && !b.disabled && {x:r.x+r.width/2,y:r.y+r.height/2};
+        if (!r?.width || !r.height || b.disabled) return false;
+        const x = r.x + r.width / 2, y = r.y + r.height / 2;
+        const hit = sh.elementFromPoint?.(x, y);
+        if (hit && !b.contains(hit)) return false;
+        return { x, y };
       })()`,selector);
+      await sleep(50);
+      const settled = await evaluate(`(() => {
+        const sh = ${shadow};
+        const b = sh?.querySelector(${JSON.stringify(selector)});
+        const r = b?.getBoundingClientRect();
+        if (!r?.width || !r.height || b.disabled) return null;
+        return { x: r.x + r.width / 2, y: r.y + r.height / 2 };
+      })()`) || point;
       for(const type of ['mousePressed','mouseReleased']) {
-        await chat.send('Input.dispatchMouseEvent',{type,...point,button:'left',clickCount:1});
+        await chat.send('Input.dispatchMouseEvent',{type,...settled,button:'left',clickCount:1});
       }
     };
     try {
@@ -483,7 +496,7 @@ async function testReplyIntegration({ optionsClient, saveSiteSettings, requests,
       await chat.send('Page.bringToFront');
       await waitFor('location.href === ' + JSON.stringify(url) + ' && document.hasFocus()', 'active conversation');
       if (host === 'chatgpt.com') {
-        await click('.pc-sr-local');
+        await click('.pc-sr-local:not(.pc-sr-smart-context)');
         await waitFor("document.querySelector('textarea').value === 'Continue.'", 'local continuation');
         await evaluate("(() => {const e=document.querySelector('textarea');e.focus();e.value='/continue';e.dispatchEvent(new Event('input',{bubbles:true}));})()");
         await chat.send('Input.dispatchKeyEvent',{type:'keyDown',key:' ',code:'Space',modifiers:2,windowsVirtualKeyCode:32});
@@ -1194,13 +1207,29 @@ async function runTests() {
         const out = {};
 
         // 1. No FreeLLMAPI in this browser and no key: the setup card says so.
-        const engines=$('engine-slot');
-        for(const id of ['offline','freellmapi']){
-          engines.querySelector('.pc-select__trigger').click();
-          await wait(180);
-          engines.querySelector('.pc-select__option[data-value="'+id+'"]').click();
-          await wait(200);
+        const engines = $('engine-slot');
+        async function saveSettings(patch) {
+          const response = await chrome.runtime.sendMessage({ type: 'WRITE_USER_DATA', operation: 'saveSettings', payload: patch });
+          if (!response?.success) throw Error('Could not save setup fixture settings');
         }
+        async function selectEngine(id) {
+          const menu = engines.querySelector('.pc-select');
+          if (menu.dataset.value !== id) {
+            menu.querySelector('.pc-select__trigger').click();
+            const option = menu.querySelector('.pc-select__option[data-value="'+id+'"]');
+            if (!option) throw Error('Missing engine option: ' + id);
+            option.click();
+          }
+          if (!(await until(() => menu.dataset.value === id &&
+              (id === 'offline' ? $('setup-card').hidden :
+                !$('setup-card').hidden &&
+                $('setup-provider-slot').querySelector('.pc-select').dataset.value === id)))) {
+            throw Error('Setup did not follow engine ' + id);
+          }
+        }
+        await saveSettings({ setupDismissed: false, freellmapiApiKey: '', openaiApiKey: '' });
+        await selectEngine('offline');
+        await selectEngine('freellmapi');
         out.setupVisible = !(await until(() => !$('setup-card').hidden) === null);
         out.setupText = $('setup-text').textContent.slice(0, 60);
         const picker = $('setup-provider-slot');
@@ -1217,20 +1246,10 @@ async function runTests() {
         // An unrelated provider's key must never suppress setup for the active engine.
         const savedSetup = (await chrome.storage.local.get('promptcraft_settings')).promptcraft_settings;
         try {
-          await chrome.storage.local.set({ promptcraft_settings: { ...savedSetup, geminiApiKey: 'fixture-only' } });
-          for (const id of ['offline', 'openai', 'freellmapi']) {
-            const slot = $('engine-slot');
-            slot.querySelector('.pc-select__trigger').click();
-            await wait(180);
-            slot.querySelector('.pc-select__option[data-value="'+id+'"]').click();
-            const matches = await until(() => id === 'offline' ? $('setup-card').hidden :
-              !$('setup-card').hidden && picker.querySelector('.pc-select').dataset.value === id);
-            if (!matches) throw Error('Setup did not follow engine ' + id);
-            await wait(200);
-          }
+          await saveSettings({ geminiApiKey: 'fixture-only' });
+          for (const id of ['offline', 'openai', 'freellmapi']) await selectEngine(id);
         } finally {
-          if (savedSetup) await chrome.storage.local.set({ promptcraft_settings: savedSetup });
-          else await chrome.storage.local.remove('promptcraft_settings');
+          await saveSettings({ geminiApiKey: savedSetup?.geminiApiKey || '' });
         }
 
         // 2. Offline fallback results offer no refinements.
@@ -1277,7 +1296,7 @@ async function runTests() {
         await wait(300);
 
         // 5. A saved template asks for its blank, then fills it in.
-        const lib = await import(chrome.runtime.getURL('shared/library.js'));
+        const lib = await import(new URL('../shared/library.js', location.href).href);
         const tpl = await lib.saveToLibrary({ title: 'Status email', text: 'Write a status email to {{audience}} about the launch.', labels: ['email'] });
         $('library-toggle-btn').click();
         const item = await until(() => [...document.querySelectorAll('.pc-libpick__item')].find(b => b.textContent.includes('Status email')));
@@ -1295,7 +1314,10 @@ async function runTests() {
         return out;
       })()`
     });
-    const assist = assistRes.result.value || assistRes.result;
+    if (assistRes.exceptionDetails) {
+      throw new Error('Popup setup checks: ' + (assistRes.exceptionDetails.exception?.description || assistRes.exceptionDetails.text));
+    }
+    const assist = assistRes.result.value;
     console.log('  assist:', JSON.stringify(assist));
     if (!assist.setupVisible) throw new Error('Setup card should show when FreeLLMAPI is missing and no key is saved: ' + JSON.stringify(assist));
     if (!assist.keyCleared) throw Error('Provider isolation check failed');
@@ -1615,6 +1637,28 @@ async function runTests() {
     ) {
       throw new Error('Options console did not render all expected sections/controls: ' + JSON.stringify(shellCheck.result.value));
     }
+
+    // Startup marks Cloud Sync busy; the first auth result must unlock the email form.
+    const cloudFormReady = await optionsClient.send('Runtime.evaluate', {
+      awaitPromise: true,
+      expression: `(async () => {
+        const ready = () => {
+          const email = document.getElementById('cloud-email');
+          const submit = document.getElementById('cloud-signin-btn');
+          return Boolean(email && submit && !email.disabled && !submit.disabled);
+        };
+        for (let i = 0; i < 100 && !ready(); i++) await new Promise(r => setTimeout(r, 100));
+        return {
+          ready: ready(),
+          status: document.getElementById('cloud-sync-status')?.textContent || ''
+        };
+      })()`,
+      returnByValue: true
+    });
+    if (!cloudFormReady.result.value?.ready) {
+      throw new Error('Cloud Sync email sign-in stayed disabled after the session check: ' + JSON.stringify(cloudFormReady.result.value));
+    }
+    console.log('✓ Cloud Sync email sign-in unlocks after the session check:', cloudFormReady.result.value.status);
 
     const navigation = await optionsClient.send('Runtime.evaluate', {
       returnByValue: true,
@@ -3990,7 +4034,7 @@ async function runTests() {
         if((await srState()).focus!=='Prepare the release checklist.')throw Error('Keyboard focus lost on unchanged render');
         await pageClient.send('Input.dispatchKeyEvent',{type:'keyDown',key:'Escape',code:'Escape',windowsVirtualKeyCode:27});
         await pageClient.send('Input.dispatchKeyEvent',{type:'keyUp',key:'Escape',code:'Escape',windowsVirtualKeyCode:27});
-        await srWait(v=>v.collapsed&&v.focus==='Replies · Cloud','Escape collapse and focus');
+        await srWait(v=>v.collapsed&&v.focus==='Replies · OpenRouter','Escape collapse and focus');
         await srClick(srExpand);
         await srWait(v=>!v.collapsed&&v.focus==='Prepare the release checklist.','keyboard expansion');
         await srEval('(__srLife.editor.value="Existing draft",true)');

@@ -508,7 +508,7 @@
 
   async function loadModules() {
     try {
-      const [icons, select, themePicker, engines, saveSheet, library, runClient, assist, clarify, scorer, targetProfiles, pcoControls, preferences, estimate, draftRecovery, suggestedRepliesCore] = await Promise.all([
+      const [icons, select, themePicker, engines, saveSheet, library, runClient, assist, clarify, scorer, targetProfiles, pcoControls, preferences, estimate, draftRecovery] = await Promise.all([
         import(SHARED + 'icons.js'),
         import(SHARED + 'select.js'),
         import(SHARED + 'theme-picker.js'),
@@ -522,10 +522,9 @@
         import(SHARED + 'target-profiles.js'),
         import(SHARED + 'pco-controls.js'),
         import(SHARED + 'preferences.js'), import(SHARED + 'estimate.js'),
-        import(SHARED + 'draft-recovery.js'),
-        import(SHARED + 'suggested-replies.js')
+        import(SHARED + 'draft-recovery.js')
       ]);
-      return { icons, select, themePicker, engines, saveSheet, library, runClient, assist, clarify, scorer, targetProfiles, pcoControls, preferences, estimate, draftRecovery, suggestedRepliesCore };
+      return { icons, select, themePicker, engines, saveSheet, library, runClient, assist, clarify, scorer, targetProfiles, pcoControls, preferences, estimate, draftRecovery };
     } catch (err) {
       console.warn('[PromptOptimizer] enhanced controls unavailable, falling back:', err);
       return null;
@@ -563,26 +562,29 @@
 
     const ds = await loadModules();
     let suggestedReplies = null;
-    const isReplyHost = Boolean(
-      ds?.suggestedRepliesCore?.isReplyHost
-        ? ds.suggestedRepliesCore.isReplyHost(location.hostname)
-        : [
-            'chatgpt.com',
-            'chat.openai.com',
-            'gemini.google.com',
-            'aistudio.google.com',
-            'claude.ai',
-            'perplexity.ai',
-            'www.perplexity.ai',
-            'chat.deepseek.com',
-            'chat.mistral.ai',
-            'grok.com',
-            'copilot.microsoft.com',
-            'poe.com'
-          ].includes(location.hostname)
-    );
+    const isReplyHost = [
+      'chatgpt.com',
+      'chat.openai.com',
+      'gemini.google.com',
+      'aistudio.google.com',
+      'claude.ai',
+      'perplexity.ai',
+      'www.perplexity.ai',
+      'chat.deepseek.com',
+      'chat.mistral.ai',
+      'grok.com',
+      'copilot.microsoft.com',
+      'poe.com'
+    ].includes(location.hostname);
     if (builtInSite && window.top === window && isReplyHost) {
-      try { suggestedReplies = await import(SHARED + 'suggested-replies-ui.js'); } catch { /* optional feature fails closed */ }
+      try {
+        const [suggestedRepliesCore, ui] = await Promise.all([
+          import(SHARED + 'suggested-replies.js'),
+          import(SHARED + 'suggested-replies-ui.js')
+        ]);
+        if (ds) ds.suggestedRepliesCore = suggestedRepliesCore;
+        suggestedReplies = ui;
+      } catch { /* optional feature fails closed */ }
     }
     await wire({ root, ds, suggestedReplies });
   }
