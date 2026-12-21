@@ -38,7 +38,7 @@ test('companion requests only drive.file and returns selected text to the config
       build(){return {setVisible(){}};}
     }
   }};
-  const code=html.match(/<script>([\s\S]*?)<\/script>/)[1].replace('chrome-extension://REPLACE_WITH_EXTENSION_ID',extension);
+  const code=html.match(/<script>([\s\S]*?)<\/script>/i)[1].replace('chrome-extension://REPLACE_WITH_EXTENSION_ID',extension);
   const context={
     document:{querySelector:s=>s==='button'?button:status},
     location:{hash:'#'+nonce,pathname:'/picker.html'}, history:{replaceState(){}},
