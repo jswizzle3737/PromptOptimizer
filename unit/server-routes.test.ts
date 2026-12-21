@@ -163,6 +163,129 @@ test('Express routes enforce security headers, same-origin checks, optional API 
     // 5. Unknown API route returns JSON 404
     const missing = await fetch(`${base}/api/does-not-exist`);
     assert.equal(missing.status, 404);
+
+    // 6. Unknown engine returns JSON 400
+    const badEngine = await fetch(`${base}/api/optimize`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Origin: base,
+        Authorization: 'Bearer valid-tok'
+      },
+      body: JSON.stringify({ engine: 'unknown-llm', draft: 'hello' })
+    });
+    assert.equal(badEngine.status, 400);
+    const badEngineBody = await badEngine.json() as { error: string };
+    assert.match(badEngineBody.error, /unsupported/i);
+
+    // 7. Sec-Fetch-Site: cross-site rejected with 403
+    const crossSite = await fetch(`${base}/api/optimize`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Origin: base,
+        'Sec-Fetch-Site': 'cross-site',
+        Authorization: 'Bearer valid-tok'
+      },
+      body: JSON.stringify({ draft: 'hello' })
+    });
+    assert.equal(crossSite.status, 403);
+
+    // 8. Malformed JSON returns JSON 400
+    const badJson = await fetch(`${base}/api/optimize`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Origin: base,
+        Authorization: 'Bearer valid-tok'
+      },
+      body: '{"draft":'
+    });
+    assert.equal(badJson.status, 400);
+    const badJsonBody = await badJson.json() as { error: string };
+    assert.match(badJsonBody.error, /malformed json/i);
+
+    // 9. Oversized payload returns JSON 413
+    const huge = await fetch(`${base}/api/optimize`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Origin: base,
+        Authorization: 'Bearer valid-tok'
+      },
+      body: JSON.stringify({ draft: 'x'.repeat(70_000) })
+    });
+    assert.equal(huge.status, 413);
+    const hugeBody = await huge.json() as { error: string };
+    assert.match(hugeBody.error, /64 kb/i);
+
+    // 10. Custom provider test returns normalized ProviderTestResult shape
+    const appWithCustom = await createApp({
+      mountFrontend: false,
+      env: { NODE_ENV: 'production' },
+      customHandler: async () => ({
+        status: 200,
+        body: { optimized: 'OK', engine: 'custom', providerName: 'FreeLLMAPI', model: 'llama-3', frameworkId: 'concise' }
+      })
+    });
+    const prodServer = appWithCustom.listen(0, '127.0.0.1');
+    try {
+      await once(prodServer, 'listening');
+      const prodPort = (prodServer.address() as AddressInfo).port;
+      const prodBase = `http://127.0.0.1:${prodPort}`;
+
+      const prodHealth = await fetch(`${prodBase}/api/health`);
+      assert.ok(prodHealth.headers.get('content-security-policy'));
+      assert.ok(prodHealth.headers.get('strict-transport-security'));
+
+      const customTest = await fetch(`${prodBase}/api/provider/test`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Origin: prodBase },
+        body: JSON.stringify({ provider: 'custom' })
+      });
+      assert.equal(customTest.status, 200);
+      const customBody = await customTest.json() as { ok: boolean; provider: string; model: string; latencyMs: number; message: string };
+      assert.equal(customBody.ok, true);
+      assert.equal(customBody.provider, 'custom');
+      assert.equal(customBody.model, 'llama-3');
+      assert.equal(typeof customBody.latencyMs, 'number');
+      assert.match(customBody.message, /FreeLLMAPI/);
+    } finally {
+      await new Promise<void>(resolve => prodServer.close(() => resolve()));
+    }
+  } finally {
+    await new Promise<void>(resolve => server.close(() => resolve()));
+  }
+});
+
+test('Rate limiter returns HTTP 429 with Retry-After header', async () => {
+  const app = await createApp({
+    mountFrontend: false,
+    geminiHandler: async () => ({
+      status: 200,
+      body: { optimized: 'ok', engine: 'gemini', model: 'gemini-2.5-flash', frameworkId: 'concise' }
+    })
+  });
+  const server = app.listen(0, '127.0.0.1');
+  try {
+    await once(server, 'listening');
+    const { port } = server.address() as AddressInfo;
+    const base = `http://127.0.0.1:${port}`;
+    let hit429: Response | null = null;
+    for (let i = 0; i < 31; i++) {
+      const r = await fetch(`${base}/api/optimize`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Origin: base },
+        body: JSON.stringify({ draft: 'hello' })
+      });
+      if (r.status === 429) {
+        hit429 = r;
+        break;
+      }
+    }
+    assert.ok(hit429, 'expected 429 after 30 requests');
+    const retryAfter = Number(hit429.headers.get('retry-after'));
+    assert.ok(Number.isFinite(retryAfter) && retryAfter >= 1);
   } finally {
     await new Promise<void>(resolve => server.close(() => resolve()));
   }

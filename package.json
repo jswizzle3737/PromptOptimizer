@@ -4,7 +4,7 @@
   "version": "3.1.0",
   "scripts": {
     "dev": "tsx server.ts",
-    "start": "node server.ts",
+    "start": "tsx server.ts",
     "build": "node scripts/build-firebase-bundle.mjs && vite build",
     "lint": "tsc --noEmit && eslint firestore.rules",
     "test": "node --test unit/*.test.mjs && npx --yes tsx --test unit/*.test.ts",

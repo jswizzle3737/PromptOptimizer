@@ -201,14 +201,29 @@ export function applyQuickRefinement(promptText: string, kind: QuickRefinementKi
     let shortened = lines
       .join('\n')
       .replace(/\s*(?:Omit editorial commentary\.|Use short headings and bullet points for longer prose\.|Number ordered steps\.|Explicit user-requested formats, language, tone and length take priority\.)/gi, '')
+      .replace(/\bMaintain an authoritative, precise, and professional tone throughout\./gi, 'Be concise, authoritative, and professional.')
+      .replace(/\b(?:in order to)\b/gi, 'to')
+      .replace(/\b(?:due to the fact that)\b/gi, 'because')
+      .replace(/\b(?:at this point in time)\b/gi, 'now')
+      .replace(/\b(?:for the purpose of)\b/gi, 'to')
+      .replace(/\b(?:in the event that)\b/gi, 'if')
+      .replace(/\b(?:it is important (?:to|that))\s+/gi, '')
+      .replace(/\b(?:please be sure to|make sure to|be sure to)\s+/gi, '')
+      .replace(/\b(?:throughout|carefully|thoroughly|comprehensive)\s+/gi, '')
       .replace(/[ \t]{2,}/g, ' ')
+      .replace(/[ \t]+([.,;:])/g, '$1')
       .replace(/\n{3,}/g, '\n\n')
       .trim();
-    if (!/\b(under \d+ words|zero filler|strictly concise|keep the response concise)\b/i.test(shortened)) {
-      shortened += '\n\nKeep the response concise and directly actionable (under 150 words, zero filler).';
+
+    const alreadyConcise = /\b(concise|brief|short|under \d+ words|zero filler|strictly concise)\b/i.test(shortened);
+    const hasStructure = /^###\s+/m.test(shortened);
+    const briefLine = '\n\nBe concise (under 150 words).';
+    if (!alreadyConcise && hasStructure && shortened.length + briefLine.length < clean.length) {
+      shortened += briefLine;
     }
-    if (shortened === clean) {
-      return { text: clean, note: 'Already tightened for brevity' };
+
+    if (!shortened || shortened.length >= clean.length) {
+      return { text: clean, note: alreadyConcise ? 'Already concise' : 'Already as tight as it can be without losing intent' };
     }
     return { text: shortened, note: 'Tightened for brevity' };
   }

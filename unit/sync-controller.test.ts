@@ -191,3 +191,78 @@ test('createSyncController reveals Firebase Console help link on auth/unauthoriz
     dom.restore();
   }
 });
+
+test('createSyncController preserves mid-sync settings dirty flag using generation counter', async () => {
+  const dom = setupMockDom();
+  try {
+    const seenPreferLocal: boolean[] = [];
+    const user = { uid: 'u2', email: 'a@b.com', emailVerified: true, displayName: 'Alex', photoURL: '' };
+    let resolveFirst!: () => void;
+    let calls = 0;
+
+    const controller = createSyncController({
+      cloudSync: {
+        subscribeAuth: cb => cb(user),
+        ensureUserProfile: async () => {},
+        syncAll: async ({ localState }) => {
+          calls += 1;
+          seenPreferLocal.push(Boolean(localState.preferLocalSettings));
+          if (calls === 1) {
+            await new Promise<void>(r => { resolveFirst = r; });
+          }
+          return { syncedAt: Date.now(), counts: { prompts: 0, frameworks: 0, history: 0 } };
+        },
+        logOut: async () => {}
+      },
+      toast: () => {},
+      applyThemeId: () => {},
+      renderAllViews: () => {},
+      store: makeStore()
+    });
+
+    controller.init();
+    controller.markSettingsDirty();
+    const first = controller.runCloudSync('both');
+    // Simulate a new settings edit while the first sync is in flight
+    controller.markSettingsDirty();
+    resolveFirst();
+    await first;
+
+    await controller.runCloudSync('both');
+    assert.deepEqual(seenPreferLocal, [true, true]);
+  } finally {
+    dom.restore();
+  }
+});
+
+test('createSyncController skips auto-sync for unverified users', async () => {
+  const dom = setupMockDom();
+  try {
+    let syncCalls = 0;
+    const unverified = { uid: 'u3', email: 'u@b.com', emailVerified: false, displayName: 'Unverified', photoURL: '' };
+
+    const controller = createSyncController({
+      cloudSync: {
+        subscribeAuth: cb => cb(unverified),
+        ensureUserProfile: async () => {},
+        syncAll: async () => {
+          syncCalls += 1;
+          return { syncedAt: Date.now(), counts: { prompts: 0, frameworks: 0, history: 0 } };
+        },
+        logOut: async () => {}
+      },
+      toast: () => {},
+      applyThemeId: () => {},
+      renderAllViews: () => {},
+      store: makeStore()
+    });
+
+    controller.init();
+    controller.scheduleAutoSync('edit');
+    await controller.runCloudSync('both');
+    assert.equal(syncCalls, 0);
+    assert.notEqual(dom.elements.get('sync-dot')!.dataset.state, 'error');
+  } finally {
+    dom.restore();
+  }
+});

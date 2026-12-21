@@ -66,6 +66,7 @@ export interface ChainsViewDeps {
   isServerCustomLlmConfigured?: () => boolean;
   getServerCustomLlmName?: () => string;
   onOpenLlmSettings?: () => void;
+  onOpenApiKeysSettings?: () => void;
   scheduleAutoSync: (reason: string) => void;
 }
 
@@ -103,6 +104,54 @@ export function initChainsView(deps: ChainsViewDeps): ChainsViewController {
   function refreshCustomLlmLabel() {
     const btn = $<HTMLButtonElement>('chain-engine-custom');
     if (btn) btn.textContent = getActiveCustomLlmLabel();
+    updateRunnerEngineReadiness();
+  }
+
+  function isRunnerEngineReady(mode: WorkspaceEngineId): boolean {
+    if (mode === 'gemini') return Boolean(deps.isGeminiConfigured?.());
+    if (mode === 'anthropic') return Boolean(deps.isAnthropicConfigured?.());
+    if (mode === 'openai') return Boolean(deps.isOpenAiConfigured?.());
+    if (mode === 'custom') {
+      const cfg = loadCustomLlmConfig();
+      if (cfg.mode === 'server') return Boolean(deps.isServerCustomLlmConfigured?.());
+      return Boolean(cfg.baseUrl && cfg.baseUrl.trim());
+    }
+    return true;
+  }
+
+  function updateRunnerEngineReadiness() {
+    const gemBtn = $<HTMLButtonElement>('chain-engine-gemini');
+    const anthBtn = $<HTMLButtonElement>('chain-engine-anthropic');
+    const oaiBtn = $<HTMLButtonElement>('chain-engine-openai');
+    const custBtn = $<HTMLButtonElement>('chain-engine-custom');
+    if (gemBtn) {
+      const ready = isRunnerEngineReady('gemini');
+      gemBtn.classList.toggle('is-unconfigured', !ready);
+      gemBtn.title = ready
+        ? 'Live AI optimization powered by Gemini'
+        : 'Needs a Gemini API key on the server';
+    }
+    if (anthBtn) {
+      const ready = isRunnerEngineReady('anthropic');
+      anthBtn.classList.toggle('is-unconfigured', !ready);
+      anthBtn.title = ready
+        ? `Live AI optimization powered by Claude (${loadProviderKeys().anthropicModel})`
+        : 'Add your Anthropic Claude API key in Settings';
+    }
+    if (oaiBtn) {
+      const ready = isRunnerEngineReady('openai');
+      oaiBtn.classList.toggle('is-unconfigured', !ready);
+      oaiBtn.title = ready
+        ? `Live AI optimization powered by OpenAI (${loadProviderKeys().openaiModel})`
+        : 'Add your OpenAI API key in Settings';
+    }
+    if (custBtn) {
+      const ready = isRunnerEngineReady('custom');
+      custBtn.classList.toggle('is-unconfigured', !ready);
+      custBtn.title = ready
+        ? `Live AI optimization powered by ${getActiveCustomLlmLabel()}`
+        : 'Configure a local or server AI model in Settings';
+    }
   }
 
   function render() {
@@ -119,7 +168,7 @@ export function initChainsView(deps: ChainsViewDeps): ChainsViewController {
 
     const pinnedCount = chains.filter(c => c.pinned).length;
     $('chains-summary').textContent = chains.length
-      ? `${chains.length} prompt chain${chains.length === 1 ? '' : 's'}${pinnedCount ? ` · ${pinnedCount} pinned` : ''} · ${deps.isSignedIn() ? 'Synced with Firestore' : 'Saved locally in this browser'}`
+      ? `${chains.length} prompt chain${chains.length === 1 ? '' : 's'}${pinnedCount ? ` · ${pinnedCount} pinned` : ''} · ${deps.isSignedIn() ? 'Cloud sync enabled' : 'Saved locally in this browser'}`
       : 'Build multi-step prompt workflows where each step feeds its output into the next step.';
 
     const listEl = $('chains-list');
@@ -321,18 +370,27 @@ export function initChainsView(deps: ChainsViewDeps): ChainsViewController {
         if (idx <= 0) return;
         [editorSteps[idx - 1], editorSteps[idx]] = [editorSteps[idx], editorSteps[idx - 1]];
         renderEditorSteps();
+        const nextCard = container.querySelector<HTMLElement>(`[data-step-idx="${idx - 1}"]`);
+        (nextCard?.querySelector<HTMLButtonElement>('[data-step-act="up"]:not([disabled])')
+          || nextCard?.querySelector<HTMLButtonElement>('[data-step-act="down"]:not([disabled])'))?.focus();
       });
       card.querySelector('[data-step-act="down"]')?.addEventListener('click', () => {
         editorSteps = readEditorStepsFromDom();
         if (idx >= editorSteps.length - 1) return;
         [editorSteps[idx + 1], editorSteps[idx]] = [editorSteps[idx], editorSteps[idx + 1]];
         renderEditorSteps();
+        const nextCard = container.querySelector<HTMLElement>(`[data-step-idx="${idx + 1}"]`);
+        (nextCard?.querySelector<HTMLButtonElement>('[data-step-act="down"]:not([disabled])')
+          || nextCard?.querySelector<HTMLButtonElement>('[data-step-act="up"]:not([disabled])'))?.focus();
       });
       card.querySelector('[data-step-act="remove"]')?.addEventListener('click', () => {
         editorSteps = readEditorStepsFromDom();
         if (editorSteps.length <= 1) return;
         editorSteps.splice(idx, 1);
         renderEditorSteps();
+        const targetIdx = Math.min(idx, editorSteps.length - 1);
+        const nextCard = container.querySelector<HTMLElement>(`[data-step-idx="${targetIdx}"]`);
+        nextCard?.querySelector<HTMLElement>('[data-field="title"]')?.focus();
       });
 
       container.appendChild(card);
@@ -421,21 +479,43 @@ export function initChainsView(deps: ChainsViewDeps): ChainsViewController {
   }
 
   function updateRunnerEngineHint() {
+    const banner = $('chain-engine-banner');
     const hintEl = $('chain-engine-hint');
+    const actionBtn = $<HTMLButtonElement>('chain-engine-action-btn');
+    const fallbackBtn = $<HTMLButtonElement>('chain-engine-fallback-btn');
     if (!hintEl) return;
-    if (runnerEngine === 'gemini' && deps.isGeminiConfigured && !deps.isGeminiConfigured()) {
-      hintEl.textContent = 'Gemini AI is not configured on this server yet. Switch to Instant for immediate results, or add a Claude/OpenAI key in Settings.';
+    if (actionBtn) {
+      actionBtn.hidden = true;
+      delete actionBtn.dataset.target;
+    }
+    if (fallbackBtn) fallbackBtn.hidden = true;
+    if (banner) delete banner.dataset.state;
+
+    const showWarn = (text: string, actionLabel: string, target: 'keys' | 'llm') => {
+      hintEl.textContent = text;
       hintEl.hidden = false;
+      if (banner) {
+        banner.dataset.state = 'warn';
+        banner.hidden = false;
+      }
+      if (actionBtn) {
+        actionBtn.textContent = actionLabel;
+        actionBtn.dataset.target = target;
+        actionBtn.hidden = false;
+      }
+      if (fallbackBtn) fallbackBtn.hidden = false;
+    };
+
+    if (runnerEngine === 'gemini' && deps.isGeminiConfigured && !deps.isGeminiConfigured()) {
+      showWarn('Gemini AI is not connected on this server yet. Switch to Instant for immediate results, or add a Claude/OpenAI key in Settings.', 'Add API key', 'keys');
       return;
     }
     if (runnerEngine === 'anthropic' && deps.isAnthropicConfigured && !deps.isAnthropicConfigured()) {
-      hintEl.textContent = 'Anthropic Claude API key is not configured yet. Add your key in Settings or switch to Instant mode.';
-      hintEl.hidden = false;
+      showWarn('Anthropic Claude API key is not configured yet. Add your key in Settings or switch to Instant mode.', 'Add Claude key', 'keys');
       return;
     }
     if (runnerEngine === 'openai' && deps.isOpenAiConfigured && !deps.isOpenAiConfigured()) {
-      hintEl.textContent = 'OpenAI API key is not configured yet. Add your key in Settings or switch to Instant mode.';
-      hintEl.hidden = false;
+      showWarn('OpenAI API key is not configured yet. Add your key in Settings or switch to Instant mode.', 'Add OpenAI key', 'keys');
       return;
     }
     if (runnerEngine === 'custom') {
@@ -443,15 +523,19 @@ export function initChainsView(deps: ChainsViewDeps): ChainsViewController {
       const missingLocal = cfg.mode === 'local' && !cfg.baseUrl.trim();
       const missingServer = cfg.mode === 'server' && !deps.isServerCustomLlmConfigured?.();
       if (missingLocal || missingServer) {
-        hintEl.textContent = missingServer
-          ? 'Server Custom LLM is not configured yet. Switch to Local gateway in Settings or use Instant mode.'
-          : 'No custom AI endpoint saved yet. Add your gateway URL in Settings or use Instant mode.';
-        hintEl.hidden = false;
+        showWarn(
+          missingServer
+            ? 'Server Custom LLM is not configured yet. Switch to Local gateway in Settings or use Instant mode.'
+            : 'No custom AI endpoint saved yet. Add your gateway URL in Settings or use Instant mode.',
+          'Open model settings',
+          'llm'
+        );
         return;
       }
     }
     hintEl.hidden = true;
     hintEl.textContent = '';
+    if (banner) banner.hidden = true;
   }
 
   function setRunnerEngine(next: WorkspaceEngineId) {
@@ -469,6 +553,7 @@ export function initChainsView(deps: ChainsViewDeps): ChainsViewController {
       btn.classList.toggle('is-active', next === mode);
       btn.setAttribute('aria-pressed', String(next === mode));
     }
+    updateRunnerEngineReadiness();
     updateRunnerEngineHint();
     persistCurrentDraft();
   }
@@ -549,7 +634,7 @@ export function initChainsView(deps: ChainsViewDeps): ChainsViewController {
         : runnerEngine === 'gemini' ? 'Gemini AI'
         : runnerEngine === 'anthropic' ? 'Claude'
         : runnerEngine === 'openai' ? 'OpenAI'
-        : 'Offline (instant)'
+        : 'Instant'
       }`,
       `- **Exported**: ${new Date().toISOString()}`
     ];
@@ -791,10 +876,10 @@ export function initChainsView(deps: ChainsViewDeps): ChainsViewController {
     const varsEl = $('chain-run-vars');
     varsEl.innerHTML = '';
     if (vars.length) {
-      for (const v of vars) {
+      vars.forEach((v, idx) => {
         const wrap = document.createElement('div');
         wrap.className = 'pc-field';
-        const id = `chain-var-${v.name.toLowerCase().replace(/[^a-z0-9]+/g, '-')}`;
+        const id = `chain-var-${v.name.toLowerCase().replace(/[^a-z0-9]+/g, '-')}-${idx}`;
         wrap.innerHTML = `<label class="pc-field__label" for="${id}">${escapeHtml(v.name)}</label>`;
         const restoredVal = savedDraft?.inputValues?.[v.name];
         if (v.type === 'select' && v.options.length) {
@@ -818,7 +903,7 @@ export function initChainsView(deps: ChainsViewDeps): ChainsViewController {
           wrap.appendChild(inp);
         }
         varsEl.appendChild(wrap);
-      }
+      });
     }
 
     setRunnerEngine(savedDraft?.engine || 'offline');
@@ -899,6 +984,16 @@ export function initChainsView(deps: ChainsViewDeps): ChainsViewController {
   $('chain-engine-anthropic').addEventListener('click', () => setRunnerEngine('anthropic'));
   $('chain-engine-openai').addEventListener('click', () => setRunnerEngine('openai'));
   $('chain-engine-custom').addEventListener('click', () => setRunnerEngine('custom'));
+  $('chain-engine-action-btn')?.addEventListener('click', () => {
+    const target = $('chain-engine-action-btn')?.dataset.target;
+    closeRunner();
+    if (target === 'keys') deps.onOpenApiKeysSettings?.();
+    else deps.onOpenLlmSettings?.();
+  });
+  $('chain-engine-fallback-btn')?.addEventListener('click', () => {
+    setRunnerEngine('offline');
+    toast('Switched chain runner to Instant mode', 'neutral');
+  });
 
   $('chain-repo-btn').addEventListener('click', () => {
     deps.getRepoContext?.().open();

@@ -285,3 +285,103 @@ test('executeCustomLlmListModels returns 503 when unconfigured and lists models 
   assert.deepEqual(ok.body.models, ['auto', 'llama-3.3-70b-free']);
   assert.equal(ok.body.providerName, 'FreeLLMAPI');
 });
+
+test('handleOpenAiOptimize handles reasoning models without temperature, enforces redirect error, and caps tokens', async () => {
+  const { handleOpenAiOptimize } = await import('../server/optimize-handler.ts');
+  const seen = [];
+  const mockFetch = async (_url, init) => {
+    seen.push({ redirect: init?.redirect, body: JSON.parse(String(init?.body || '{}')) });
+    return new Response(JSON.stringify({
+      model: seen[seen.length - 1].body.model,
+      choices: [{ message: { content: 'Sharpened output' } }]
+    }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+  };
+
+  const reasoningRes = await handleOpenAiOptimize(
+    { draft: 'Summarize incident', model: 'gpt-5-mini', apiKey: 'sk-test-key' },
+    { fetchImpl: mockFetch }
+  );
+  assert.equal(reasoningRes.status, 200);
+  assert.equal(seen[0].redirect, 'error');
+  assert.equal('temperature' in seen[0].body, false);
+  assert.equal(seen[0].body.max_completion_tokens, OPTIMIZE_LIMITS.MAX_OUTPUT_TOKENS);
+
+  const stdRes = await handleOpenAiOptimize(
+    { draft: 'Summarize incident', model: 'gpt-4o-mini', apiKey: 'sk-test-key' },
+    { fetchImpl: mockFetch }
+  );
+  assert.equal(stdRes.status, 200);
+  assert.equal(seen[1].redirect, 'error');
+  assert.equal(seen[1].body.temperature, 0.45);
+  assert.equal(seen[1].body.max_tokens, OPTIMIZE_LIMITS.MAX_OUTPUT_TOKENS);
+});
+
+test('handleGeminiOptimize returns 504 on timeout and masks secrets in codeContext', async () => {
+  const { handleGeminiOptimize } = await import('../server/optimize-handler.ts');
+  let capturedContents = '';
+  const okRes = await handleGeminiOptimize(
+    {
+      draft: 'Review code',
+      codeContext: 'const k = "sk-proj-1234567890abcdef1234567890abcdef";'
+    },
+    {
+      generateText: async ({ contents }) => {
+        capturedContents = contents;
+        return 'Safe output';
+      }
+    }
+  );
+  assert.equal(okRes.status, 200);
+  assert.ok(!capturedContents.includes('sk-proj-1234567890'));
+
+  const timedOut = await handleGeminiOptimize(
+    { draft: 'Slow prompt' },
+    {
+      timeoutMs: 25,
+      generateText: () => new Promise(resolve => setTimeout(() => resolve('too late'), 200))
+    }
+  );
+  assert.equal(timedOut.status, 504);
+});
+
+test('handleServerCustomLlmOptimize rejects key-shaped model overrides and listServerCustomLlmModels includes metadata and redirect error', async () => {
+  const { handleServerCustomLlmOptimize, listServerCustomLlmModels } = await import('../server/optimize-handler.ts');
+  let sentBody = null;
+  let optRedirect = '';
+  let listRedirect = '';
+  const cfg = { baseUrl: 'http://127.0.0.1:31415/v1', apiKey: 'tok', model: 'default-m', name: 'LocalGW' };
+
+  const optRes = await handleServerCustomLlmOptimize(
+    { draft: 'Test prompt', model: 'sk-proj-1234567890abcdef1234567890abcdef' },
+    {
+      config: cfg,
+      fetchImpl: async (_url, init) => {
+        optRedirect = init?.redirect || '';
+        sentBody = JSON.parse(String(init?.body || '{}'));
+        return new Response(JSON.stringify({
+          model: 'default-m',
+          choices: [{ message: { content: 'Optimized prompt' } }]
+        }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+      }
+    }
+  );
+  assert.equal(optRes.status, 200);
+  assert.equal(optRedirect, 'error');
+  assert.equal(sentBody.model, 'default-m');
+
+  const listRes = await listServerCustomLlmModels({
+    config: cfg,
+    fetchImpl: async (_url, init) => {
+      listRedirect = init?.redirect || '';
+      return new Response(JSON.stringify({ data: [{ id: 'm1' }] }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' }
+      });
+    }
+  });
+  assert.equal(listRes.status, 200);
+  assert.equal(listRedirect, 'error');
+  assert.equal(listRes.body.providerName, 'LocalGW');
+  assert.equal(listRes.body.activeModel, 'default-m');
+  assert.deepEqual(listRes.body.models, ['m1']);
+});

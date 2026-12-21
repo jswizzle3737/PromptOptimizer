@@ -105,6 +105,8 @@ function boot() {
     const nextTheme = themeSelect.value;
     applyThemeId(nextTheme);
     saveLocalSettings({ theme: nextTheme });
+    const statusEl = $('pref-save-status');
+    if (statusEl) statusEl.textContent = 'Saved just now';
     markSettingsDirty();
     scheduleAutoSync('theme change');
   });
@@ -200,6 +202,7 @@ function boot() {
     isServerCustomLlmConfigured: () => optimizerView.isServerCustomLlmConfigured(),
     getServerCustomLlmName: () => optimizerView.getServerCustomLlmName(),
     onOpenLlmSettings: openLlmSettings,
+    onOpenApiKeysSettings: openApiKeysSettings,
     scheduleAutoSync
   });
 
@@ -253,8 +256,8 @@ function boot() {
         id: 'act-custom-llm',
         group: 'Actions',
         title: 'Connect FreeLLMAPI / Custom LLM',
-        meta: 'Preferences',
-        search: 'freellmapi custom llm ollama lm studio openai endpoint model',
+        meta: 'Settings',
+        search: 'freellmapi custom llm ollama lm studio openai endpoint model settings',
         run: () => {
           activateTab('preferences');
           $('custom-llm-card')?.scrollIntoView({ behavior: 'smooth', block: 'center' });
@@ -290,7 +293,7 @@ function boot() {
       items.push({
         id: 'act-sync',
         group: 'Actions',
-        title: 'Sync with Firebase now',
+        title: 'Sync to cloud now',
         meta: 'Cloud sync',
         search: 'sync firebase cloud pull push',
         run: () => void syncController?.runCloudSync('both')
@@ -298,12 +301,12 @@ function boot() {
     }
 
     const tabNames: Record<TabId, string> = {
-      optimizer: 'Quick optimizer',
+      optimizer: 'Prompt optimizer',
       library: 'Prompt library',
       chains: 'Prompt chains',
       frameworks: 'Frameworks',
-      history: 'Sanitized history',
-      preferences: 'Portable preferences'
+      history: 'History',
+      preferences: 'Settings'
     };
     for (const tabId of TABS) {
       items.push({

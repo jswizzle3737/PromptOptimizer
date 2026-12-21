@@ -111,6 +111,7 @@ export function initOptimizerView(deps: OptimizerViewDeps): OptimizerViewControl
   }> = [];
   let activeVariantIndex = 0;
   let outputViewMode: 'preview' | 'edit' | 'diff' = 'preview';
+  let editedManually = false;
   let currentClarifyQuestions: string[] = [];
   let engineMode: OptimizerEngineMode = 'offline';
   let geminiConfigured = false;
@@ -118,6 +119,7 @@ export function initOptimizerView(deps: OptimizerViewDeps): OptimizerViewControl
   let serverOpenAiConfigured = false;
   let serverCustomLlmConfigured = false;
   let serverCustomLlmName = 'Custom LLM';
+  let apiAuthRequired = false;
   let optimizeBusy = false;
 
   const getSelectedTargetProfile = () => {
@@ -244,7 +246,14 @@ export function initOptimizerView(deps: OptimizerViewDeps): OptimizerViewControl
 
     if (next === 'gemini') {
       if (geminiConfigured) {
-        banner.hidden = true;
+        if (apiAuthRequired) {
+          banner.dataset.state = 'warn';
+          hintEl.textContent = 'Gemini AI is available after signing in (server requires authentication). Use Instant mode right now or sign in from Account.';
+          fallbackBtn.hidden = false;
+          banner.hidden = false;
+        } else {
+          banner.hidden = true;
+        }
       } else {
         banner.dataset.state = 'warn';
         hintEl.textContent = 'Gemini AI is not connected on this server yet. Use Instant mode right now, or add a Claude or OpenAI API key in Settings.';
@@ -257,14 +266,23 @@ export function initOptimizerView(deps: OptimizerViewDeps): OptimizerViewControl
     } else if (next === 'anthropic') {
       const keys = loadProviderKeys();
       if (hasAnthropicReady()) {
-        hintEl.textContent = `Using Anthropic Claude (${keys.anthropicModel})${keys.anthropicApiKey ? ' with your browser key' : ' via server key'}.`;
-        actionBtn.textContent = 'Claude settings';
-        actionBtn.dataset.target = 'keys';
-        actionBtn.hidden = false;
+        if (!keys.anthropicApiKey && apiAuthRequired) {
+          banner.dataset.state = 'warn';
+          hintEl.textContent = `Server Claude (${keys.anthropicModel}) requires signing in, or add your own browser API key in Settings.`;
+          actionBtn.textContent = 'Add API key';
+          actionBtn.dataset.target = 'keys';
+          actionBtn.hidden = false;
+          fallbackBtn.hidden = false;
+        } else {
+          hintEl.textContent = `Using Anthropic Claude (${keys.anthropicModel})${keys.anthropicApiKey ? ' with your browser key' : ' via server key'}.`;
+          actionBtn.textContent = 'Claude settings';
+          actionBtn.dataset.target = 'keys';
+          actionBtn.hidden = false;
+        }
         banner.hidden = false;
       } else {
         banner.dataset.state = 'warn';
-        hintEl.textContent = 'Add your Anthropic Claude API key in Settings to run live Claude rewrites, or use Instant mode right now.';
+        hintEl.textContent = 'Add your Anthropic Claude API key in Settings to run live Claude optimizations, or use Instant mode right now.';
         actionBtn.textContent = 'Add Claude API key';
         actionBtn.dataset.target = 'keys';
         actionBtn.hidden = false;
@@ -274,14 +292,23 @@ export function initOptimizerView(deps: OptimizerViewDeps): OptimizerViewControl
     } else if (next === 'openai') {
       const keys = loadProviderKeys();
       if (hasOpenAiReady()) {
-        hintEl.textContent = `Using OpenAI (${keys.openaiModel})${keys.openaiApiKey ? ' with your browser key' : ' via server key'}.`;
-        actionBtn.textContent = 'OpenAI settings';
-        actionBtn.dataset.target = 'keys';
-        actionBtn.hidden = false;
+        if (!keys.openaiApiKey && apiAuthRequired) {
+          banner.dataset.state = 'warn';
+          hintEl.textContent = `Server OpenAI (${keys.openaiModel}) requires signing in, or add your own browser API key in Settings.`;
+          actionBtn.textContent = 'Add API key';
+          actionBtn.dataset.target = 'keys';
+          actionBtn.hidden = false;
+          fallbackBtn.hidden = false;
+        } else {
+          hintEl.textContent = `Using OpenAI (${keys.openaiModel})${keys.openaiApiKey ? ' with your browser key' : ' via server key'}.`;
+          actionBtn.textContent = 'OpenAI settings';
+          actionBtn.dataset.target = 'keys';
+          actionBtn.hidden = false;
+        }
         banner.hidden = false;
       } else {
         banner.dataset.state = 'warn';
-        hintEl.textContent = 'Add your OpenAI API key in Settings to run live OpenAI rewrites, or use Instant mode right now.';
+        hintEl.textContent = 'Add your OpenAI API key in Settings to run live OpenAI optimizations, or use Instant mode right now.';
         actionBtn.textContent = 'Add OpenAI API key';
         actionBtn.dataset.target = 'keys';
         actionBtn.hidden = false;
@@ -564,29 +591,61 @@ export function initOptimizerView(deps: OptimizerViewDeps): OptimizerViewControl
     frameworkId: string,
     engine: OptimizerEngineMode = 'offline',
     targetName?: string,
-    providerLabel?: string
+    providerLabel?: string,
+    opts: { keepEditedFlag?: boolean } = {}
   ) {
     lastOptimized = { original: draft, optimized: output, framework: frameworkId, engine, providerLabel, targetName };
+    if (!opts.keepEditedFlag) editedManually = false;
     $<HTMLTextAreaElement>('opt-output-edit').value = output;
     setOutputActionsEnabled(true);
     updateOutputMetaAndChanges();
     setOutputViewMode(outputViewMode);
   }
 
-  function clearOptimizerOutput() {
+  function clearOptimizerOutput(allowUndo = false) {
+    const prev = lastOptimized ? { ...lastOptimized } : null;
+    const prevVariants = currentVariants.map(v => ({ ...v }));
+    const prevVariantIdx = activeVariantIndex;
+    const prevEdited = editedManually;
     lastOptimized = null;
+    editedManually = false;
     currentVariants = [];
     $('opt-variants-box').hidden = true;
-    $('opt-output').textContent = 'Your sharpened prompt will appear here. Paste a rough request on the left or pick an example to begin.';
+    $('opt-output').textContent = 'Your optimized prompt will appear here. Paste a rough request on the left or pick an example to begin.';
     $<HTMLTextAreaElement>('opt-output-edit').value = '';
     setOutputActionsEnabled(false);
     updateOutputMetaAndChanges();
     setOutputViewMode('preview');
+    if (allowUndo && prev) {
+      toast('Output cleared', 'neutral', {
+        actionLabel: 'Undo',
+        onAction: () => {
+          currentVariants = prevVariants;
+          activeVariantIndex = prevVariantIdx;
+          if (currentVariants.length > 1) renderVariantTabs(prev.original);
+          renderOptimizationResult(
+            prev.original,
+            prev.optimized,
+            prev.framework,
+            prev.engine,
+            prev.targetName,
+            prev.providerLabel,
+            { keepEditedFlag: true }
+          );
+          editedManually = prevEdited;
+          toast('Restored output', 'neutral');
+        }
+      });
+    }
   }
 
   // Live instant re-optimization when tuning options change while an Instant output is already visible
   function refreshInstantIfActive() {
     if (!lastOptimized || engineMode !== 'offline' || optimizeBusy) return;
+    if (editedManually) {
+      toast('Manual edits kept — click Optimize to regenerate with new options', 'neutral');
+      return;
+    }
     const draft = $<HTMLTextAreaElement>('opt-draft').value.trim();
     if (!draft) return;
     const frameworks = loadFrameworks();
@@ -609,18 +668,38 @@ export function initOptimizerView(deps: OptimizerViewDeps): OptimizerViewControl
 
   function renderVariantTabs(draft: string) {
     const box = $('opt-variants-box');
-    box.innerHTML = '';
     if (currentVariants.length <= 1) {
+      box.innerHTML = '';
       box.hidden = true;
       return;
     }
     box.hidden = false;
+    const existing = Array.from(box.querySelectorAll<HTMLButtonElement>('[role="tab"]'));
+    const sameSet =
+      existing.length === currentVariants.length
+      && box.dataset.draftKey === draft
+      && existing.every((btn, i) => btn.textContent === currentVariants[i].label);
+
+    if (sameSet) {
+      existing.forEach((btn, idx) => {
+        const isSelected = idx === activeVariantIndex;
+        btn.setAttribute('aria-selected', String(isSelected));
+        btn.classList.toggle('is-active', isSelected);
+        btn.tabIndex = isSelected ? 0 : -1;
+      });
+      return;
+    }
+
+    box.dataset.draftKey = draft;
+    box.innerHTML = '';
     currentVariants.forEach((v, idx) => {
       const btn = document.createElement('button');
       btn.type = 'button';
       btn.role = 'tab';
-      btn.className = 'pc-label-chip';
+      btn.id = `opt-variant-tab-${idx}`;
+      btn.setAttribute('aria-controls', 'opt-output');
       const isSelected = idx === activeVariantIndex;
+      btn.className = `pc-label-chip${isSelected ? ' is-active' : ''}`;
       btn.setAttribute('aria-selected', String(isSelected));
       btn.tabIndex = isSelected ? 0 : -1;
       btn.textContent = v.label;
@@ -794,7 +873,7 @@ export function initOptimizerView(deps: OptimizerViewDeps): OptimizerViewControl
           deps.onHistoryChanged();
           deps.scheduleAutoSync('history');
         }
-        toast(`Rewritten with ${providerLabel}${targetProfile ? ` for ${targetProfile.name}` : ''}`);
+        toast(`Optimized with ${providerLabel}${targetProfile ? ` for ${targetProfile.name}` : ''}`);
       } catch (err) {
         if (isAbortError(err) || controller.signal.aborted) {
           toast('Optimization cancelled', 'neutral');
@@ -848,7 +927,7 @@ export function initOptimizerView(deps: OptimizerViewDeps): OptimizerViewControl
       const targetSuffix = targetProfile ? ` for ${targetProfile.name}` : '';
       const repoCount = repoContext.getSelectedCount();
       const repoSuffix = repoCount ? ` · use Copy + code to include ${repoCount} attached file${repoCount === 1 ? '' : 's'}` : '';
-      toast((selectedFw === 'auto' ? `Sharpened with ${fwDisplayName}${targetSuffix}` : `Prompt sharpened${targetSuffix}`) + repoSuffix);
+      toast((selectedFw === 'auto' ? `Optimized with ${fwDisplayName}${targetSuffix}` : `Prompt optimized${targetSuffix}`) + repoSuffix);
     } catch (err) {
       toast(err instanceof Error ? err.message : 'Optimization failed', 'danger');
     }
@@ -1268,6 +1347,7 @@ export function initOptimizerView(deps: OptimizerViewDeps): OptimizerViewControl
   $('opt-output-edit').addEventListener('input', e => {
     if (!lastOptimized) return;
     const nextVal = (e.currentTarget as HTMLTextAreaElement).value;
+    editedManually = true;
     lastOptimized.optimized = nextVal;
     if (currentVariants[activeVariantIndex]) {
       currentVariants[activeVariantIndex].text = nextVal;
@@ -1326,7 +1406,7 @@ export function initOptimizerView(deps: OptimizerViewDeps): OptimizerViewControl
     }
   });
 
-  $('opt-clear-btn').addEventListener('click', clearOptimizerOutput);
+  $('opt-clear-btn').addEventListener('click', () => clearOptimizerOutput(true));
 
   // Probe /api/health so Gemini, Claude, OpenAI & Server Custom LLM readiness states are honest
   void fetchApiHealth().then(health => {
@@ -1335,6 +1415,7 @@ export function initOptimizerView(deps: OptimizerViewDeps): OptimizerViewControl
     serverOpenAiConfigured = health.openaiConfigured;
     serverCustomLlmConfigured = health.customLlmConfigured;
     serverCustomLlmName = health.customLlmName || 'Custom LLM';
+    apiAuthRequired = Boolean(health.apiAuthRequired);
     refreshEngineReadinessBadges();
     if (engineMode !== 'offline') setEngineMode(engineMode);
   });
@@ -1356,7 +1437,11 @@ export function initOptimizerView(deps: OptimizerViewDeps): OptimizerViewControl
               : result.engine && result.engine !== 'offline'
                 ? 'custom'
                 : 'offline';
-        renderOptimizationResult(draft, result.optimized, result.framework || 'smart-expand', mode);
+        const customProviderLabel = mode === 'custom' && result.engine && result.engine !== 'custom'
+          ? result.engine
+          : undefined;
+        setEngineMode(mode);
+        renderOptimizationResult(draft, result.optimized, result.framework || 'smart-expand', mode, undefined, customProviderLabel);
       }
     },
     setTargetProfile: profileId => {

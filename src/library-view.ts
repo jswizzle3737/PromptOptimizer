@@ -33,7 +33,7 @@ import {
   type SavedPromptItem,
   type VariablePreset
 } from './local-store';
-import { $, toast } from './ui-helpers';
+import { $, toast, bindListboxKeyboard } from './ui-helpers';
 import { getFrameworkDisplayName } from './prompt-ux';
 
 export interface LibraryViewDeps {
@@ -155,7 +155,7 @@ export function initLibraryView(deps: LibraryViewDeps): LibraryViewController {
       empty.className = 'pc-library__empty';
       empty.innerHTML = entries.length
         ? '<strong>No matching prompts</strong>Try a different search term or clear the active filter.'
-        : '<strong>Your prompt library is empty</strong>Click “New prompt” above or save an output from the Quick optimizer.';
+        : '<strong>Your prompt library is empty</strong>Click “New prompt” above or save an output from the Prompt optimizer.';
       listEl.appendChild(empty);
       deps.onCountChanged();
       return;
@@ -374,10 +374,10 @@ export function initLibraryView(deps: LibraryViewDeps): LibraryViewController {
       $('var-preview').textContent = fillTemplate(item.text, readVarValuesFromModal());
     };
 
-    for (const v of vars) {
+    vars.forEach((v, idx) => {
       const field = document.createElement('div');
       field.className = 'pc-field';
-      const id = `var-inp-${v.name.toLowerCase().replace(/[^a-z0-9]+/g, '-')}`;
+      const id = `var-inp-${v.name.toLowerCase().replace(/[^a-z0-9]+/g, '-')}-${idx}`;
       const labelHtml = `<label class="pc-field__label" for="${id}">${escapeHtml(v.name)}${v.defaultValue ? ` <span class="pc-field__hint">· default: ${escapeHtml(v.defaultValue)}</span>` : ''}</label>`;
 
       let control: HTMLElement;
@@ -416,7 +416,7 @@ export function initLibraryView(deps: LibraryViewDeps): LibraryViewController {
       field.innerHTML = labelHtml;
       field.appendChild(control);
       container.appendChild(field);
-    }
+    });
     updatePreview();
     $('var-modal-backdrop').hidden = false;
     container.querySelector<HTMLElement>('input, textarea, select')?.focus();
@@ -755,7 +755,7 @@ export function initLibraryView(deps: LibraryViewDeps): LibraryViewController {
     const filled = $('var-preview').textContent || '';
     closeVarModal();
     deps.onOpenDraftInOptimizer(filled);
-    toast('Loaded into Quick optimizer');
+    toast('Loaded into Prompt optimizer');
   });
   $('var-form').addEventListener('submit', async e => {
     e.preventDefault();
@@ -771,6 +771,7 @@ export function initLibraryView(deps: LibraryViewDeps): LibraryViewController {
   });
 
   // Version History Modal
+  bindListboxKeyboard($('ver-list'));
   $('ver-modal-close').addEventListener('click', closeVersionModal);
   $('ver-modal-cancel').addEventListener('click', closeVersionModal);
   $('ver-modal-backdrop').addEventListener('click', e => {

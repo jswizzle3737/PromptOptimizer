@@ -36,20 +36,62 @@ function getVisibleFocusable(container: HTMLElement): HTMLElement[] {
   );
 }
 
+const openBackdropStack: Array<{ backdrop: HTMLElement; opener: HTMLElement | null }> = [];
+const skipRestoreSet = new WeakSet<HTMLElement>();
+
+export function getTopOpenModalBackdropId(): string | null {
+  for (let i = openBackdropStack.length - 1; i >= 0; i--) {
+    const top = openBackdropStack[i];
+    if (top && !top.backdrop.hidden) return top.backdrop.id || null;
+  }
+  return null;
+}
+
+export function suppressNextModalFocusRestore(backdropId: string): void {
+  const el = document.getElementById(backdropId);
+  if (el) skipRestoreSet.add(el);
+}
+
 /**
  * Observe modal backdrops to automatically trap keyboard Tab focus inside the active
  * dialog and restore focus to the triggering control on close, plus allow Escape to
- * dismiss open <details> dropdown menus.
+ * dismiss open <details> dropdown menus and Arrow keys inside role="menu" lists.
  */
 export function initAccessibleModalsAndMenus(backdropIds: string[]): void {
-  const openStack: Array<{ backdrop: HTMLElement; opener: HTMLElement | null }> = [];
+  const backdropSet = new Set(
+    backdropIds.map(id => document.getElementById(id)).filter((el): el is HTMLElement => Boolean(el))
+  );
+  let lastOutsideFocus: HTMLElement | null = null;
+  const recordPotentialOpener = (target: EventTarget | null) => {
+    if (!(target instanceof HTMLElement)) return;
+    const interactive = target.closest<HTMLElement>(FOCUSABLE_SELECTOR) || target;
+    // Ignore targets that belong to an already-opening/hidden modal unless it's not hidden
+    const topOpen = openBackdropStack[openBackdropStack.length - 1];
+    if (topOpen && !topOpen.backdrop.hidden && !topOpen.backdrop.contains(interactive)) return;
+    lastOutsideFocus = interactive;
+  };
+  document.addEventListener('pointerdown', e => recordPotentialOpener(e.target), true);
+  document.addEventListener('focusin', e => {
+    const t = e.target;
+    if (!(t instanceof HTMLElement)) return;
+    for (const bd of backdropSet) {
+      if (!bd.hidden && bd.contains(t)) return;
+    }
+    lastOutsideFocus = t;
+  }, true);
 
   const handleVisibility = (backdrop: HTMLElement) => {
-    const existingIdx = openStack.findIndex(item => item.backdrop === backdrop);
+    const existingIdx = openBackdropStack.findIndex(item => item.backdrop === backdrop);
     if (!backdrop.hidden) {
       if (existingIdx < 0) {
         const active = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-        openStack.push({ backdrop, opener: active && !backdrop.contains(active) ? active : null });
+        let opener: HTMLElement | null = null;
+        if (active && active !== document.body && active !== document.documentElement && !backdrop.contains(active)) {
+          opener = active;
+        } else if (lastOutsideFocus && lastOutsideFocus.isConnected && !backdrop.contains(lastOutsideFocus)) {
+          opener = lastOutsideFocus;
+        }
+        openBackdropStack.push({ backdrop, opener });
         queueMicrotask(() => {
           if (backdrop.hidden) return;
           if (!backdrop.contains(document.activeElement)) {
@@ -60,10 +102,23 @@ export function initAccessibleModalsAndMenus(backdropIds: string[]): void {
         });
       }
     } else if (existingIdx >= 0) {
-      const [removed] = openStack.splice(existingIdx, 1);
-      if (removed.opener && removed.opener.isConnected) {
+      const [removed] = openBackdropStack.splice(existingIdx, 1);
+      const suppress = skipRestoreSet.has(backdrop);
+      skipRestoreSet.delete(backdrop);
+      if (!suppress && removed.opener && removed.opener.isConnected) {
+        const openerToRestore = removed.opener;
         queueMicrotask(() => {
-          if (!openStack.length) removed.opener?.focus();
+          const curr = document.activeElement;
+          const focusMovedExternally =
+            curr instanceof HTMLElement
+            && curr !== document.body
+            && curr !== document.documentElement
+            && !backdrop.contains(curr);
+          if (focusMovedExternally) return;
+          const topNow = openBackdropStack[openBackdropStack.length - 1];
+          if (!topNow || topNow.backdrop.contains(openerToRestore)) {
+            openerToRestore.focus();
+          }
         });
       }
     }
@@ -77,8 +132,8 @@ export function initAccessibleModalsAndMenus(backdropIds: string[]): void {
   }
 
   document.addEventListener('keydown', e => {
-    if (e.key === 'Tab' && openStack.length > 0) {
-      const top = openStack[openStack.length - 1];
+    if (e.key === 'Tab' && openBackdropStack.length > 0) {
+      const top = openBackdropStack[openBackdropStack.length - 1];
       if (!top || top.backdrop.hidden) return;
       const dialog = top.backdrop.querySelector<HTMLElement>('[role="dialog"]') || top.backdrop;
       const focusable = getVisibleFocusable(dialog);
@@ -98,11 +153,51 @@ export function initAccessibleModalsAndMenus(backdropIds: string[]): void {
       return;
     }
 
-    if (e.key === 'Escape') {
+    // Arrow/Home/End navigation inside open role="menu" popovers (launch menu, card menus)
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp' || e.key === 'Home' || e.key === 'End') {
+      const active = document.activeElement as HTMLElement | null;
+      const summary = active?.closest<HTMLElement>('details.pc-launch-menu > summary, details.pc-card-menu > summary');
+      if (summary && e.key === 'ArrowDown') {
+        const details = summary.parentElement as HTMLDetailsElement;
+        if (summary.getAttribute('aria-disabled') !== 'true') {
+          e.preventDefault();
+          details.open = true;
+          const items = Array.from(details.querySelectorAll<HTMLElement>('[role="menuitem"]:not([disabled])'));
+          items[0]?.focus();
+          return;
+        }
+      }
+      const menu = active?.closest<HTMLElement>('[role="menu"]');
+      if (menu) {
+        const items = Array.from(menu.querySelectorAll<HTMLElement>('[role="menuitem"]:not([disabled])')).filter(
+          el => !el.hidden && el.offsetParent !== null
+        );
+        if (!items.length) return;
+        const idx = items.indexOf(active!);
+        let nextIdx = 0;
+        if (e.key === 'ArrowDown') nextIdx = idx >= 0 ? (idx + 1) % items.length : 0;
+        else if (e.key === 'ArrowUp') nextIdx = idx >= 0 ? (idx - 1 + items.length) % items.length : items.length - 1;
+        else if (e.key === 'Home') nextIdx = 0;
+        else if (e.key === 'End') nextIdx = items.length - 1;
+        e.preventDefault();
+        items[nextIdx]?.focus();
+        return;
+      }
+    }
+
+    if (e.key === 'Escape' && !e.defaultPrevented) {
+      const syncPop = document.getElementById('sync-popover') as HTMLDetailsElement | null;
+      if (syncPop?.open) {
+        e.preventDefault();
+        syncPop.open = false;
+        document.getElementById('sync-popover-trigger')?.focus();
+        return;
+      }
       const openMenus = document.querySelectorAll<HTMLDetailsElement>(
         'details.pc-launch-menu[open], details.pc-card-menu[open]'
       );
       if (openMenus.length > 0) {
+        e.preventDefault();
         openMenus.forEach(menu => {
           menu.open = false;
           const summary = menu.querySelector<HTMLElement>('summary');
@@ -146,6 +241,28 @@ export function bindTablistKeyboard(
     e.preventDefault();
     tabs[nextIdx].focus();
     tabs[nextIdx].click();
+  });
+}
+
+/**
+ * Enable ArrowUp/ArrowDown/Home/End keyboard navigation on a role="listbox" container.
+ */
+export function bindListboxKeyboard(listbox: HTMLElement | null): void {
+  if (!listbox) return;
+  listbox.addEventListener('keydown', e => {
+    const options = Array.from(listbox.querySelectorAll<HTMLButtonElement>('[role="option"]'))
+      .filter(el => !el.disabled && !el.hidden);
+    if (!options.length) return;
+    const idx = options.indexOf(document.activeElement as HTMLButtonElement);
+    let nextIdx = -1;
+    if (e.key === 'ArrowDown') nextIdx = idx >= 0 ? (idx + 1) % options.length : 0;
+    else if (e.key === 'ArrowUp') nextIdx = idx >= 0 ? (idx - 1 + options.length) % options.length : options.length - 1;
+    else if (e.key === 'Home') nextIdx = 0;
+    else if (e.key === 'End') nextIdx = options.length - 1;
+    if (nextIdx < 0) return;
+    e.preventDefault();
+    options[nextIdx].focus();
+    options[nextIdx].click();
   });
 }
 
@@ -213,35 +330,49 @@ export interface ApiHealthStatus {
   customLlmConfigured: boolean;
   customLlmName?: string;
   customLlmModel?: string;
+  apiAuthRequired?: boolean;
 }
 
-export async function fetchApiHealth(): Promise<ApiHealthStatus> {
+let healthPromise: Promise<ApiHealthStatus> | null = null;
+let healthFetchedAt = 0;
+const HEALTH_CACHE_TTL_MS = 15_000;
+
+export async function fetchApiHealth(force = false): Promise<ApiHealthStatus> {
+  if (!force && healthPromise && Date.now() - healthFetchedAt < HEALTH_CACHE_TTL_MS) {
+    return healthPromise;
+  }
   const fallback: ApiHealthStatus = {
     ok: false,
     geminiConfigured: false,
     anthropicConfigured: false,
     openaiConfigured: false,
-    customLlmConfigured: false
+    customLlmConfigured: false,
+    apiAuthRequired: false
   };
-  try {
-    const res = await fetch('/api/health', { headers: { Accept: 'application/json' } });
-    if (!res.ok) return fallback;
-    const data = await res.json() as Partial<ApiHealthStatus>;
-    return {
-      ok: Boolean(data.ok),
-      geminiConfigured: Boolean(data.geminiConfigured),
-      model: data.model,
-      anthropicConfigured: Boolean(data.anthropicConfigured),
-      anthropicModel: data.anthropicModel,
-      openaiConfigured: Boolean(data.openaiConfigured),
-      openaiModel: data.openaiModel,
-      customLlmConfigured: Boolean(data.customLlmConfigured),
-      customLlmName: data.customLlmName,
-      customLlmModel: data.customLlmModel
-    };
-  } catch {
-    return fallback;
-  }
+  healthFetchedAt = Date.now();
+  healthPromise = (async () => {
+    try {
+      const res = await fetch('/api/health', { headers: { Accept: 'application/json' } });
+      if (!res.ok) return fallback;
+      const data = await res.json() as Partial<ApiHealthStatus>;
+      return {
+        ok: Boolean(data.ok),
+        geminiConfigured: Boolean(data.geminiConfigured),
+        model: data.model,
+        anthropicConfigured: Boolean(data.anthropicConfigured),
+        anthropicModel: data.anthropicModel,
+        openaiConfigured: Boolean(data.openaiConfigured),
+        openaiModel: data.openaiModel,
+        customLlmConfigured: Boolean(data.customLlmConfigured),
+        customLlmName: data.customLlmName,
+        customLlmModel: data.customLlmModel,
+        apiAuthRequired: Boolean(data.apiAuthRequired)
+      };
+    } catch {
+      return fallback;
+    }
+  })();
+  return healthPromise;
 }
 
 export interface OptimizeAiParams {
@@ -497,7 +628,8 @@ export async function requestServerCustomLlmOptimization(
     engine: 'custom',
     model: typeof payload.model === 'string' ? payload.model : 'auto',
     providerName: typeof payload.providerName === 'string' ? payload.providerName : 'Custom LLM',
-    frameworkId: typeof payload.frameworkId === 'string' ? payload.frameworkId : params.frameworkId
+    frameworkId: typeof payload.frameworkId === 'string' ? payload.frameworkId : params.frameworkId,
+    usage: parseUsage(payload.usage)
   };
 }
 
@@ -513,7 +645,7 @@ export async function requestDirectCustomLlmOptimization(
 ): Promise<OptimizeAiResponse> {
   const baseUrl = normalizeCustomLlmBaseUrl(cfg.baseUrl);
   if (!baseUrl) {
-    throw new Error('Configure a valid http(s) Base URL for your Custom LLM in Preferences.');
+    throw new Error('Configure a valid http(s) Base URL for your Custom LLM in Settings.');
   }
   const providerName = (cfg.name || '').trim() || 'FreeLLMAPI';
   const model = (cfg.model || '').trim() || 'auto';
@@ -557,7 +689,7 @@ export async function requestDirectCustomLlmOptimization(
   if (!res.ok) {
     if (res.status === 401 || res.status === 403) {
       throw new Error(
-        `${providerName} requires an API key (HTTP ${res.status}). To keep keys off the browser, set CUSTOM_LLM_BASE_URL and CUSTOM_LLM_API_KEY in Settings > Secrets (or .env locally) and choose Server-configured endpoint—or connect directly via the PromptOptimizer Chrome extension.`
+        `${providerName} requires an API key (HTTP ${res.status}). To keep keys off the browser, set CUSTOM_LLM_BASE_URL and CUSTOM_LLM_API_KEY in your server environment (or .env locally) and choose Server-configured endpoint—or connect directly via the PromptOptimizer Chrome extension.`
       );
     }
     const errObj = payload.error as Record<string, unknown> | undefined;
@@ -571,7 +703,7 @@ export async function requestDirectCustomLlmOptimization(
 
   const optimized = extractOpenAiChatText(payload);
   if (!optimized) {
-    throw new Error(`${providerName} returned an empty response. Check the selected model in Preferences.`);
+    throw new Error(`${providerName} returned an empty response. Check the selected model in Settings.`);
   }
 
   return {
@@ -595,7 +727,7 @@ export async function requestCustomLlmOptimization(
 ): Promise<OptimizeAiResponse> {
   if (cfg.mode === 'server') {
     if (!serverConfigured) {
-      throw new Error('Server Custom LLM is not configured. Set CUSTOM_LLM_BASE_URL in Settings > Secrets or switch Custom LLM mode to Local gateway in Preferences.');
+      throw new Error('Server Custom LLM is not configured. Set CUSTOM_LLM_BASE_URL in your server environment or switch connection mode to Local gateway in Settings.');
     }
     return requestServerCustomLlmOptimization(params, signal, cfg.model);
   }
@@ -654,7 +786,7 @@ export async function fetchCustomLlmModels(rawBaseUrl: string): Promise<string[]
   }
   if (!res.ok) {
     if (res.status === 401 || res.status === 403) {
-      throw new Error(`This endpoint requires an API key (HTTP ${res.status}). Configure CUSTOM_LLM_BASE_URL and CUSTOM_LLM_API_KEY in Settings > Secrets and switch to Server-configured endpoint.`);
+      throw new Error(`This endpoint requires an API key (HTTP ${res.status}). Configure CUSTOM_LLM_BASE_URL and CUSTOM_LLM_API_KEY in your server environment and switch to Server-configured endpoint.`);
     }
     throw new Error(`Model list request failed (HTTP ${res.status}).`);
   }

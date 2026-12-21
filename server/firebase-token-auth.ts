@@ -16,6 +16,8 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
 let cachedProjectId: string | null = null;
 let certCache: { certs: Record<string, string>; expiresAt: number } | null = null;
+let lastForcedCertRefreshAt = 0;
+const CERT_REFRESH_COOLDOWN_MS = 30_000;
 
 export function getFirebaseProjectId(env: NodeJS.ProcessEnv = process.env): string {
   const fromEnv = (env.FIREBASE_PROJECT_ID || '').trim();
@@ -39,10 +41,14 @@ function base64UrlDecode(segment: string): Buffer {
 
 async function fetchGooglePublicCerts(
   fetchImpl: typeof fetch = fetch,
-  now = Date.now()
+  now = Date.now(),
+  forceRefresh = false
 ): Promise<Record<string, string>> {
-  if (certCache && now < certCache.expiresAt) {
+  if (!forceRefresh && certCache && now < certCache.expiresAt) {
     return certCache.certs;
+  }
+  if (forceRefresh) {
+    lastForcedCertRefreshAt = now;
   }
   const res = await fetchImpl(GOOGLE_CERTS_URL, {
     headers: { Accept: 'application/json' },
@@ -108,8 +114,13 @@ export async function verifyFirebaseIdToken(
     throw new Error('Unsupported token signature algorithm.');
   }
 
-  const certs = opts.certs ?? await fetchGooglePublicCerts(opts.fetchImpl);
-  const certPem = certs[header.kid];
+  const nowMs = opts.nowSec !== undefined ? opts.nowSec * 1000 : Date.now();
+  let certs = opts.certs ?? await fetchGooglePublicCerts(opts.fetchImpl, nowMs);
+  let certPem = certs[header.kid];
+  if (!certPem && !opts.certs && nowMs - lastForcedCertRefreshAt >= CERT_REFRESH_COOLDOWN_MS) {
+    certs = await fetchGooglePublicCerts(opts.fetchImpl, nowMs, true);
+    certPem = certs[header.kid];
+  }
   if (!certPem) {
     throw new Error('Unknown signing key.');
   }

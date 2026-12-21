@@ -3,10 +3,10 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>PromptOptimizer</title>
-  <meta name="description" content="Turn rough prompts into structured, high-performance ones with Firebase Cloud Sync for saved prompts, custom frameworks, portable preferences, and sanitized history.">
-  <meta property="og:title" content="PromptOptimizer">
-  <meta property="og:description" content="Turn rough prompts into structured, high-performance ones with Firebase Cloud Sync for saved prompts, custom frameworks, portable preferences, and sanitized history.">
+  <title>PromptOptimizer — Structured Prompt Studio</title>
+  <meta name="description" content="Turn rough drafts into clear, structured prompts for ChatGPT, Claude, and Gemini — instant in your browser, with reusable library prompts, chains, and optional cloud sync.">
+  <meta property="og:title" content="PromptOptimizer — Structured Prompt Studio">
+  <meta property="og:description" content="Turn rough drafts into clear, structured prompts for ChatGPT, Claude, and Gemini — instant in your browser, with reusable library prompts, chains, and optional cloud sync.">
   <link rel="icon" type="image/png" href="/icons/icon-48.png">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -22,29 +22,31 @@
         <span class="po-brand__name">PromptOptimizer</span>
       </div>
 
-      <nav class="po-topnav" id="workspace-tablist" role="tablist" aria-label="Workspace" aria-orientation="horizontal">
-        <button type="button" role="tab" id="tab-optimizer" class="po-topnav__item is-active" aria-selected="true" aria-controls="panel-optimizer" tabindex="0">
-          <span>Optimizer</span>
-        </button>
-        <button type="button" role="tab" id="tab-library" class="po-topnav__item" aria-selected="false" aria-controls="panel-library" tabindex="-1">
-          <span>Library</span>
-          <span class="po-topnav__count" id="nav-count-library">0</span>
-        </button>
-        <button type="button" role="tab" id="tab-chains" class="po-topnav__item" aria-selected="false" aria-controls="panel-chains" tabindex="-1">
-          <span>Chains</span>
-          <span class="po-topnav__count" id="nav-count-chains">0</span>
-        </button>
-        <button type="button" role="tab" id="tab-frameworks" class="po-topnav__item" aria-selected="false" aria-controls="panel-frameworks" tabindex="-1">
-          <span>Frameworks</span>
-          <span class="po-topnav__count" id="nav-count-frameworks">0</span>
-        </button>
-        <button type="button" role="tab" id="tab-history" class="po-topnav__item" aria-selected="false" aria-controls="panel-history" tabindex="-1">
-          <span>History</span>
-          <span class="po-topnav__count" id="nav-count-history">0</span>
-        </button>
-        <button type="button" role="tab" id="tab-preferences" class="po-topnav__item" aria-selected="false" aria-controls="panel-preferences" tabindex="-1">
-          <span>Settings</span>
-        </button>
+      <nav class="po-topnav-wrap" aria-label="Workspace">
+        <div class="po-topnav" id="workspace-tablist" role="tablist" aria-orientation="horizontal">
+          <button type="button" role="tab" id="tab-optimizer" class="po-topnav__item is-active" aria-selected="true" aria-controls="panel-optimizer" tabindex="0">
+            <span>Optimizer</span>
+          </button>
+          <button type="button" role="tab" id="tab-library" class="po-topnav__item" aria-selected="false" aria-controls="panel-library" tabindex="-1">
+            <span>Library</span>
+            <span class="po-topnav__count" id="nav-count-library">0</span>
+          </button>
+          <button type="button" role="tab" id="tab-chains" class="po-topnav__item" aria-selected="false" aria-controls="panel-chains" tabindex="-1">
+            <span>Chains</span>
+            <span class="po-topnav__count" id="nav-count-chains">0</span>
+          </button>
+          <button type="button" role="tab" id="tab-frameworks" class="po-topnav__item" aria-selected="false" aria-controls="panel-frameworks" tabindex="-1">
+            <span>Frameworks</span>
+            <span class="po-topnav__count" id="nav-count-frameworks">0</span>
+          </button>
+          <button type="button" role="tab" id="tab-history" class="po-topnav__item" aria-selected="false" aria-controls="panel-history" tabindex="-1">
+            <span>History</span>
+            <span class="po-topnav__count" id="nav-count-history">0</span>
+          </button>
+          <button type="button" role="tab" id="tab-preferences" class="po-topnav__item" aria-selected="false" aria-controls="panel-preferences" tabindex="-1">
+            <span>Settings</span>
+          </button>
+        </div>
       </nav>
 
       <div class="po-topbar__actions">
@@ -55,7 +57,7 @@
         </button>
 
         <details id="sync-popover" class="po-sync-popover">
-          <summary id="sync-popover-trigger" class="po-sync-trigger" aria-label="Account, profile, and cloud sync">
+          <summary id="sync-popover-trigger" class="po-sync-trigger">
             <span id="sync-dot" class="pc-syncbar__dot" data-state="local" aria-hidden="true"></span>
             <img id="account-avatar" class="pc-syncbar__avatar" alt="" hidden>
             <span id="account-initials" class="po-avatar-initials po-avatar-initials--sm" aria-hidden="true" hidden></span>
@@ -163,11 +165,11 @@
         </div>
         <div class="po-section-head__actions">
           <div class="pc-seg po-engine-seg" role="group" aria-label="Optimization engine">
-            <button type="button" id="opt-engine-offline" class="pc-seg__btn is-active" aria-pressed="true" title="Instant structured rewrite right in your browser">Instant</button>
-            <button type="button" id="opt-engine-gemini" class="pc-seg__btn" aria-pressed="false" title="Live AI rewrite with Gemini">Gemini AI</button>
-            <button type="button" id="opt-engine-anthropic" class="pc-seg__btn" aria-pressed="false" title="Live AI rewrite with your Anthropic Claude API key">Claude</button>
-            <button type="button" id="opt-engine-openai" class="pc-seg__btn" aria-pressed="false" title="Live AI rewrite with your OpenAI API key">OpenAI</button>
-            <button type="button" id="opt-engine-custom" class="pc-seg__btn" aria-pressed="false" title="Live AI rewrite with your connected FreeLLMAPI or local LLM">FreeLLMAPI</button>
+            <button type="button" id="opt-engine-offline" class="pc-seg__btn is-active" aria-pressed="true" title="Instant structured optimization right in your browser">Instant</button>
+            <button type="button" id="opt-engine-gemini" class="pc-seg__btn" aria-pressed="false" title="Live AI optimization with Gemini">Gemini AI</button>
+            <button type="button" id="opt-engine-anthropic" class="pc-seg__btn" aria-pressed="false" title="Live AI optimization with your Anthropic Claude API key">Claude</button>
+            <button type="button" id="opt-engine-openai" class="pc-seg__btn" aria-pressed="false" title="Live AI optimization with your OpenAI API key">OpenAI</button>
+            <button type="button" id="opt-engine-custom" class="pc-seg__btn" aria-pressed="false" title="Live AI optimization with your connected FreeLLMAPI or local LLM">FreeLLMAPI</button>
           </div>
         </div>
       </header>
@@ -199,7 +201,7 @@
           </div>
 
           <div class="po-assist-row">
-            <div id="opt-draft-tips" class="pc-tips-row" aria-live="polite"></div>
+            <div id="opt-draft-tips" class="pc-tips-row" aria-live="off"></div>
             <button type="button" id="opt-apply-mode-btn" class="pc-link-btn po-mode-suggest" hidden></button>
           </div>
 
@@ -257,7 +259,7 @@
               <span data-icon="wand" data-icon-size="14"></span>
               <span>Optimize</span>
             </button>
-            <button type="button" id="opt-clarify-btn" class="pc-btn pc-btn--secondary pc-btn--md" title="Answer 2-3 quick questions to sharpen your draft">
+            <button type="button" id="opt-clarify-btn" class="pc-btn pc-btn--secondary pc-btn--md" title="Answer 2-3 quick questions to optimize your draft">
               <span>Clarify</span>
             </button>
             <button type="button" id="opt-variants-btn" class="pc-btn pc-btn--ghost pc-btn--md" title="Generate 3 different prompt styles side by side">
@@ -291,10 +293,10 @@
           </div>
 
           <div id="opt-result-meta" class="po-result-meta"></div>
-          <div id="opt-changes" class="pc-changes-row" aria-live="polite" hidden></div>
-          <div id="opt-variants-box" class="pc-variants-box" role="tablist" aria-label="Alternative rewrites" hidden></div>
+          <div id="opt-changes" class="pc-changes-row" aria-live="off" hidden></div>
+          <div id="opt-variants-box" class="pc-variants-box" role="tablist" aria-label="Alternative optimizations" hidden></div>
 
-          <pre id="opt-output" class="po-output-view is-empty" aria-live="polite">Your sharpened prompt will appear here. Paste a rough request on the left or pick an example to begin.</pre>
+          <pre id="opt-output" class="po-output-view is-empty" aria-live="off">Your optimized prompt will appear here. Paste a rough request on the left or pick an example to begin.</pre>
           <textarea id="opt-output-edit" class="po-editor po-output-edit" rows="10" aria-label="Edit optimized prompt" hidden></textarea>
           <div id="opt-diff-view" class="po-diff-view" aria-live="polite" hidden></div>
 
@@ -402,7 +404,7 @@
       <header class="po-section-head">
         <div class="po-section-head__copy">
           <h2 class="po-page-title">Frameworks</h2>
-          <p class="po-page-sub">Built-in and custom structures that guide how drafts are rewritten.</p>
+          <p class="po-page-sub">Built-in and custom structures that guide how drafts are optimized.</p>
         </div>
         <button type="button" id="new-framework-btn" class="pc-btn pc-btn--primary pc-btn--sm">
           <span data-icon="plus" data-icon-size="14"></span>
@@ -420,7 +422,7 @@
       <header class="po-section-head">
         <div class="po-section-head__copy">
           <h2 class="po-page-title">History</h2>
-          <p class="po-page-sub">Recent rewrites with recognized credentials and personal details scrubbed automatically.</p>
+          <p class="po-page-sub">Recent optimizations with recognized credentials and personal details scrubbed automatically.</p>
         </div>
         <button type="button" id="clear-hist-btn" class="pc-btn pc-btn--ghost pc-btn--sm pc-btn--danger-text">
           <span data-icon="trash" data-icon-size="13"></span>
@@ -444,7 +446,7 @@
       <header class="po-section-head">
         <div class="po-section-head__copy">
           <h2 class="po-page-title">Settings</h2>
-          <p class="po-page-sub">Changes save automatically and sync when signed in. API keys stay local and are never synced.</p>
+          <p class="po-page-sub">Workspace preferences save automatically and sync when signed in. API keys and local model settings stay in this browser and use Save.</p>
         </div>
         <span id="pref-save-status" class="pc-pref-autosave" role="status" aria-live="polite">Saved automatically</span>
       </header>
@@ -458,7 +460,7 @@
           <div class="po-settings-grid">
             <label class="pc-field" for="companion-theme">
               <span class="pc-field__label">Interface theme</span>
-              <select id="companion-theme" class="pc-input" aria-label="Interface design"></select>
+              <select id="companion-theme" class="pc-input"></select>
             </label>
             <label class="pc-field" for="pref-intensity">
               <span class="pc-field__label">Editing intensity</span>
@@ -469,7 +471,7 @@
               </select>
             </label>
             <label class="pc-field" for="pref-language">
-              <span class="pc-field__label">Rewrite language</span>
+              <span class="pc-field__label">Output language</span>
               <select id="pref-language" class="pc-input"></select>
             </label>
             <label class="pc-field" for="pref-max-history">
@@ -594,8 +596,6 @@
             <button type="button" id="usage-reset-btn" class="pc-btn pc-btn--ghost pc-btn--sm pc-btn--danger-text">Reset usage</button>
           </div>
 
-          <hr class="pc-divider">
-
           <div class="po-backup-row">
             <div class="po-backup-row__copy">
               <strong class="po-provider-block__title">Workspace backup (.json)</strong>
@@ -685,10 +685,10 @@
 
         <details class="po-settings-group po-ext-prefs">
           <summary class="pc-ext-prefs__summary">
-            <div>
-              <h3 class="po-settings-group__title">Chrome Extension settings</h3>
-              <p class="pc-field__hint">Synced for the PromptOptimizer browser extension — does not change this web workspace.</p>
-            </div>
+            <span class="pc-ext-prefs__copy">
+              <span class="po-settings-group__title">Chrome Extension settings</span>
+              <span class="pc-field__hint">Synced for the PromptOptimizer browser extension — does not change this web workspace.</span>
+            </span>
             <span class="pc-tune-details__chevron" data-icon="chevronDown" data-icon-size="15"></span>
           </summary>
 
@@ -934,8 +934,8 @@
         </div>
 
         <form id="repo-github-form" class="pc-repo-connect" hidden>
-          <input type="text" id="repo-gh-name" class="pc-input pc-repo-gh-input" placeholder="owner/repo (e.g. facebook/react)" autocomplete="off">
-          <input type="text" id="repo-gh-ref" class="pc-input pc-repo-gh-ref" placeholder="branch (optional)" autocomplete="off">
+          <input type="text" id="repo-gh-name" class="pc-input pc-repo-gh-input" placeholder="owner/repo (e.g. facebook/react)" aria-label="Public GitHub repository" autocomplete="off">
+          <input type="text" id="repo-gh-ref" class="pc-input pc-repo-gh-ref" placeholder="branch (optional)" aria-label="Branch or ref (optional)" autocomplete="off">
           <button type="submit" id="repo-gh-load-btn" class="pc-btn pc-btn--secondary pc-btn--sm">Load repo</button>
         </form>
 
@@ -953,7 +953,7 @@
           </div>
           <div class="pc-searchbox pc-searchbox--tight">
             <span class="pc-searchbox__icon" data-icon="search" data-icon-size="14"></span>
-            <input type="search" id="repo-file-search" class="pc-input" placeholder="Filter repository files…" autocomplete="off">
+            <input type="search" id="repo-file-search" class="pc-input" placeholder="Filter repository files…" aria-label="Filter repository files" autocomplete="off">
           </div>
           <div id="repo-file-list" class="pc-repo-file-list" role="group" aria-label="Repository files"></div>
           <div id="repo-selection-stats" class="pc-field__hint"></div>
@@ -1038,7 +1038,13 @@
             <button type="button" id="chain-engine-custom" class="pc-seg__btn" aria-pressed="false">FreeLLMAPI</button>
           </div>
         </div>
-        <p id="chain-engine-hint" class="pc-field__hint" hidden></p>
+        <div id="chain-engine-banner" class="pc-engine-banner" role="status" hidden>
+          <span id="chain-engine-hint" class="pc-engine-banner__text" hidden></span>
+          <div class="pc-btnrow">
+            <button type="button" id="chain-engine-action-btn" class="pc-btn pc-btn--secondary pc-btn--sm" hidden></button>
+            <button type="button" id="chain-engine-fallback-btn" class="pc-btn pc-btn--ghost pc-btn--sm" hidden>Use Instant mode</button>
+          </div>
+        </div>
 
         <div class="pc-chain-bridge-bar" id="chain-repo-row">
           <div class="pc-chain-bridge-left">
@@ -1102,7 +1108,7 @@
     <div class="pc-modal pc-cmd-modal" role="dialog" aria-modal="true" aria-label="Command palette">
       <div class="pc-cmd-head">
         <span data-icon="search" data-icon-size="15"></span>
-        <input type="search" id="cmd-input" class="pc-cmd-input" placeholder="Search prompts, chains, frameworks, target models, or actions…" aria-label="Filter commands and prompts" autocomplete="off">
+        <input type="search" id="cmd-input" class="pc-cmd-input" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="cmd-list" placeholder="Search prompts, chains, frameworks, target models, or actions…" aria-label="Filter commands and prompts" autocomplete="off">
         <button type="button" class="pc-icon-btn" id="cmd-modal-close" aria-label="Close command palette">
           <span data-icon="close" data-icon-size="14"></span>
         </button>
@@ -1111,7 +1117,6 @@
       <div class="pc-cmd-foot">
         <span><kbd class="pc-kbd">↑↓</kbd> navigate</span>
         <span><kbd class="pc-kbd">↵</kbd> run</span>
-        <span><kbd class="pc-kbd">/</kbd> library search</span>
         <span><kbd class="pc-kbd">esc</kbd> close</span>
       </div>
     </div>
