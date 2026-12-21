@@ -468,12 +468,25 @@ async function testReplyIntegration({ optionsClient, saveSiteSettings, requests,
     };
     const click = async selector => {
       const point = await waitFor(`(() => {
-        const b = ${shadow}?.querySelector(${JSON.stringify(selector)});
+        const sh = ${shadow};
+        const b = sh?.querySelector(${JSON.stringify(selector)});
         const r = b?.getBoundingClientRect();
-        return r?.width && r.height && !b.disabled && {x:r.x+r.width/2,y:r.y+r.height/2};
+        if (!r?.width || !r.height || b.disabled) return false;
+        const x = r.x + r.width / 2, y = r.y + r.height / 2;
+        const hit = sh.elementFromPoint?.(x, y);
+        if (hit && !b.contains(hit)) return false;
+        return { x, y };
       })()`,selector);
+      await sleep(50);
+      const settled = await evaluate(`(() => {
+        const sh = ${shadow};
+        const b = sh?.querySelector(${JSON.stringify(selector)});
+        const r = b?.getBoundingClientRect();
+        if (!r?.width || !r.height || b.disabled) return null;
+        return { x: r.x + r.width / 2, y: r.y + r.height / 2 };
+      })()`) || point;
       for(const type of ['mousePressed','mouseReleased']) {
-        await chat.send('Input.dispatchMouseEvent',{type,...point,button:'left',clickCount:1});
+        await chat.send('Input.dispatchMouseEvent',{type,...settled,button:'left',clickCount:1});
       }
     };
     try {
