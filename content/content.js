@@ -2005,6 +2005,73 @@
         buttons.push(button);
         quickMenu.append(button);
       }
+
+      const draftText = session.selection?.text || session.before || '';
+      if (draftText.trim()) {
+        const rubricBtn = document.createElement('button');
+        rubricBtn.type = 'button';
+        rubricBtn.setAttribute('role', 'menuitem');
+        rubricBtn.textContent = '📊 Rubric & Fluff Check';
+        rubricBtn.onclick = async () => {
+          closeQuickMenu();
+          if (!isCurrentEdit(session)) return toast('The draft changed. Open the menu again.', 'neutral');
+          const rubric = ds?.scorer?.evaluateRubric ? ds.scorer.evaluateRubric(draftText) : null;
+          if (rubric) {
+            const fluffCount = rubric.fluffCount || 0;
+            const fluffNote = fluffCount > 0 ? ` · ${fluffCount} filler phrase(s)` : ' · High efficiency';
+            toast(
+              `Rubric: ${rubric.overallScore}/100 (${rubric.rating}) · Clarity ${rubric.breakdown.clarity}% · Constraints ${rubric.breakdown.constraints}% · Density ${rubric.breakdown.efficiency}%${fluffNote}`,
+              'neutral',
+              {
+                actionLabel: fluffCount > 0 ? 'Strip fluff' : 'Open in editor',
+                onAction: async () => {
+                  if (fluffCount > 0 && ds?.scorer?.stripFluff) {
+                    const cleaned = ds.scorer.stripFluff(draftText);
+                    if (applyEdit(session, cleaned)) {
+                      toast('Conversational fluff stripped', 'neutral');
+                    } else {
+                      await openModal(cleaned, false, { session });
+                    }
+                  } else {
+                    await openModal(draftText, false, { session });
+                  }
+                }
+              }
+            );
+          }
+        };
+        buttons.push(rubricBtn);
+        quickMenu.append(rubricBtn);
+      }
+
+      if (suggestedReplies) {
+        const nextPromptBtn = document.createElement('button');
+        nextPromptBtn.type = 'button';
+        nextPromptBtn.setAttribute('role', 'menuitem');
+        nextPromptBtn.textContent = '💡 Next Prompt from Chat';
+        nextPromptBtn.onclick = async () => {
+          closeQuickMenu();
+          if (!isCurrentEdit(session)) return toast('Composer changed. Open the menu again.', 'neutral');
+          const adapter = suggestedReplies.createReplyAdapter ? suggestedReplies.createReplyAdapter(location.hostname) : null;
+          const snapshot = adapter ? (suggestedReplies.visibleReplySnapshot ? suggestedReplies.visibleReplySnapshot(adapter) : null) : null;
+          const ctx = ds?.suggestedRepliesCore?.extractConversationContext
+            ? ds.suggestedRepliesCore.extractConversationContext(snapshot?.context || [])
+            : null;
+          const prompt = ctx?.suggestedPrompts?.[0]?.text;
+          if (prompt) {
+            if (applyEdit(session, prompt)) {
+              toast(`Inserted (${ctx?.suggestedPrompts?.[0]?.category || 'Follow-up'}): ${prompt}`, 'neutral');
+            } else {
+              await openModal(prompt, false, { session });
+            }
+          } else {
+            toast('No eligible visible chat history found on this page.', 'neutral');
+          }
+        };
+        buttons.push(nextPromptBtn);
+        quickMenu.append(nextPromptBtn);
+      }
+
       quickMenu.hidden=false;
       starBtn.setAttribute('aria-expanded','true');
       quickMenu.style.left=Math.max(8,Math.min(innerWidth-quickMenu.offsetWidth-8,bounds.right-quickMenu.offsetWidth))+'px';

@@ -488,3 +488,6 @@ export function computeLineDiff(original, optimized) {
   while (j < n) diff.push({ type: 'add', text: b[j++] });
   return diff;
 }
+
+export { evaluateRubric, stripFluff } from './rubric-scorer.js';
+

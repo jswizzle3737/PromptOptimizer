@@ -431,3 +431,126 @@ export function replyDirection(turns) {
   const [label,,hint] = rules.find(([,re]) => re.test(answer)) || ['Build next',null,'Advance one concrete step from the last answer.'];
   return { label, hint };
 }
+
+/**
+ * Classify conversation context from visible turns and extract key signals for in-page assistant.
+ */
+export function extractConversationContext(turns = []) {
+  if (!Array.isArray(turns) || !turns.length) {
+    return {
+      classification: 'general',
+      label: 'Build next',
+      hint: 'Advance one concrete step from the last answer.',
+      hasCode: false,
+      hasQuestion: false,
+      hasPlan: false,
+      hasDraft: false,
+      hasErrors: false,
+      suggestedPrompts: [
+        { intent: 'advance', category: 'Deepen', text: 'Break this down into practical next steps.' },
+        { intent: 'verify', category: 'Review', text: 'What assumptions or constraints should we verify?' },
+        { intent: 'alternative', category: 'Alternative', text: 'What is an alternative approach worth considering?' }
+      ]
+    };
+  }
+
+  const lastAssistant = turns.findLast(t => t.role === 'assistant')?.text?.trim() || '';
+
+  const hasCode = /```|\b(?:function|class|def|const|interface|type|async|await|return|import|export)\b/i.test(lastAssistant);
+  const hasErrors = /\b(?:error|exception|traceback|failure|syntaxerror|typeerror|failed|crash|bug)\b/i.test(lastAssistant);
+  const hasQuestion = /[?？](\s*$|\n)/.test(lastAssistant) || /\b(?:which (?:one|option)|do you prefer|would you like|should we)\b/i.test(lastAssistant);
+  const hasPlan = /\b(?:milestone|step 1|phase 1|implementation plan|roadmap|checklist)\b/i.test(lastAssistant) || /^\s*1\.\s+/m.test(lastAssistant);
+  const hasDraft = /\b(?:subject:|dear |best regards|draft|summary:|tldr)\b/i.test(lastAssistant);
+  const isResolved = /\b(?:fixed|resolved|all tests pass(?:ed)?|completed|finished)\b/i.test(lastAssistant);
+
+  let classification = 'general';
+  let label = 'Build next';
+  let hint = 'Advance one concrete step from the last answer.';
+  let suggestedPrompts = [];
+
+  if (hasErrors) {
+    classification = 'code';
+    label = 'Fix error';
+    hint = 'Ask for the root cause and a regression test.';
+    suggestedPrompts = [
+      { intent: 'advance', category: 'Fix', text: 'Provide a targeted fix for this error and explain the root cause.' },
+      { intent: 'verify', category: 'Review', text: 'Show a minimal reproduction case and test to verify the fix.' },
+      { intent: 'alternative', category: 'Alternative', text: 'Is there a safer pattern to avoid this failure mode entirely?' }
+    ];
+  } else if (hasQuestion) {
+    classification = 'decision';
+    label = 'Decide';
+    hint = 'Ask for a recommendation with tradeoffs before choosing.';
+    suggestedPrompts = [
+      { intent: 'advance', category: 'Deepen', text: 'Recommend the best option with concrete pros, cons, and tradeoffs.' },
+      { intent: 'verify', category: 'Review', text: 'What are the main risks and performance implications of each choice?' },
+      { intent: 'alternative', category: 'Alternative', text: 'Can we implement a lightweight compromise that balances both?' }
+    ];
+  } else if (hasPlan) {
+    classification = 'plan';
+    label = 'Implement';
+    hint = 'Ask to implement the first milestone and verify it.';
+    suggestedPrompts = [
+      { intent: 'advance', category: 'Next Step', text: 'Implement Step 1 with clean code and verification steps.' },
+      { intent: 'verify', category: 'Review', text: 'Audit this plan for edge cases, failure points, and rollbacks.' },
+      { intent: 'alternative', category: 'Alternative', text: 'How can we simplify this plan into a smaller initial MVP?' }
+    ];
+  } else if (hasCode) {
+    classification = 'code';
+    label = 'Test code';
+    hint = 'Exercise the code with edge cases and realistic inputs.';
+    suggestedPrompts = [
+      { intent: 'advance', category: 'Deepen', text: 'Add robust input validation, boundary checks, and error handling.' },
+      { intent: 'verify', category: 'Review', text: 'Write automated unit tests verifying standard and edge cases.' },
+      { intent: 'alternative', category: 'Alternative', text: 'Refactor for cleaner modularity, readability, and performance.' }
+    ];
+  } else if (hasDraft) {
+    classification = 'draft';
+    label = 'Polish';
+    hint = 'Improve clarity, conciseness, and tone.';
+    suggestedPrompts = [
+      { intent: 'advance', category: 'Deepen', text: 'Expand the key points with concrete examples and data.' },
+      { intent: 'verify', category: 'Review', text: 'Critique this draft for tone, brevity, and missing assumptions.' },
+      { intent: 'alternative', category: 'Alternative', text: 'Summarize into a punchy executive overview with bullet points.' }
+    ];
+  } else if (isResolved) {
+    classification = 'summary';
+    label = 'Verify';
+    hint = 'Verify completed work against boundary cases.';
+    suggestedPrompts = [
+      { intent: 'advance', category: 'Next Step', text: 'What is the logical next capability to build on top of this?' },
+      { intent: 'verify', category: 'Review', text: 'Verify that all acceptance criteria and edge cases are satisfied.' },
+      { intent: 'alternative', category: 'Alternative', text: 'How can we document and test this so it stays maintainable?' }
+    ];
+  } else {
+    suggestedPrompts = [
+      { intent: 'advance', category: 'Deepen', text: 'Expand on this with concrete examples and practical details.' },
+      { intent: 'verify', category: 'Review', text: 'What potential edge cases or failure modes should we check?' },
+      { intent: 'alternative', category: 'Alternative', text: 'What is a simpler or more direct way to achieve this goal?' }
+    ];
+  }
+
+  return {
+    classification,
+    label,
+    hint,
+    hasCode,
+    hasQuestion,
+    hasPlan,
+    hasDraft,
+    hasErrors,
+    suggestedPrompts
+  };
+}
+
+/**
+ * Generate context-aware suggestions directly from conversation turns.
+ */
+export function generateContextualSuggestions(turns = [], locale = 'Auto') {
+  const ctx = extractConversationContext(turns);
+  return ctx.suggestedPrompts.map(p => ({
+    intent: p.intent,
+    category: p.category,
+    text: p.text
+  }));
+}

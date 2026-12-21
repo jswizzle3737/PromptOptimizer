@@ -1,5 +1,5 @@
 export { repliesAllowed } from './suggested-replies.js';
-import { recoverReplies, REPLY_INTENTS, replyDirection, REPLY_PORT, REPLY_HOSTS, REPLY_INTENT_LABELS, continuationText, byteLength, validateReplyContext, validateSuggestedReplies } from './suggested-replies.js';
+import { recoverReplies, REPLY_INTENTS, replyDirection, REPLY_PORT, REPLY_HOSTS, REPLY_INTENT_LABELS, continuationText, byteLength, validateReplyContext, validateSuggestedReplies, extractConversationContext, generateContextualSuggestions } from './suggested-replies.js';
 
 // Live-host selectors are candidates; fail closed on ambiguous roots/editors.
 const PERPLEXITY_ADAPTER = [
@@ -254,8 +254,6 @@ export function mountSuggestedReplies({root,readDraft,insert,canUse,notify,local
   const expand=document.createElement('button');expand.type='button';expand.className='pc-sr-chip';expand.textContent='4';
   items.id='pc-suggested-reply-items';
   expand.hidden=true;expand.setAttribute('aria-label','Expand suggested replies');expand.setAttribute('aria-controls',items.id);expand.setAttribute('aria-expanded','false');
-  // This shortcut uses only the visible conversation on this device. It is
-  // independent of approval, provider availability and generation cooldown.
   const localContinue = button('Continue', () => {
     const target = geometry?.target;
     if (!target || !canUse() || dock.hidden || document.hidden || !document.hasFocus() ||
@@ -269,7 +267,24 @@ export function mountSuggestedReplies({root,readDraft,insert,canUse,notify,local
   });
   localContinue.classList.add('pc-sr-local');
   localContinue.title='Insert a continuation locally, without a model request';
-  dock.append(toggle,expand,items,localContinue,status);root.append(dock);
+
+  const localContextAction = button('Next prompt', () => {
+    const target = geometry?.target;
+    if (!target || !canUse() || dock.hidden || document.hidden || !document.hasFocus() ||
+        !consentPanel.hidden || adapter.composer() !== target || !isEmptyReplyComposer(target,readDraft)) return;
+    if (adapter.streaming()) { problem('Wait for the response to finish.'); return; }
+    const snapshot = snapshotNow();
+    const ctx = extractConversationContext(snapshot?.context || []);
+    const promptObj = ctx.suggestedPrompts?.[0];
+    const text = promptObj?.text || continuationText(snapshot?.context || [], locale());
+    if (pending || timer) { cancel(); lastAttempt=null; state=cache?'ready':'idle'; render(); }
+    if (!insertReplyIntoEmptyComposer(adapter, target, text, readDraft, insert)) problem('Could not insert. Check your draft.');
+    else if(onInserted) onInserted(target, ''); else notify?.(`Suggested (${promptObj?.category || 'Next step'}): ${text}`);
+  });
+  localContextAction.classList.add('pc-sr-local', 'pc-sr-smart-context');
+  localContextAction.title='Insert a context-aware next prompt based on the chat history';
+
+  dock.append(toggle,expand,items,localContextAction,localContinue,status);root.append(dock);
   // User-opened, non-modal extension-owned disclosure. Native confirm() can
   // be suppressed by browsers/hosts, and the old mock bypassed that path.
   const consentPanel=document.createElement('section');
@@ -483,6 +498,7 @@ export function mountSuggestedReplies({root,readDraft,insert,canUse,notify,local
       dock.classList.toggle('is-vertical',layout==='vertical');items.hidden=layout==='compact';
       view.hidden = !(enabled && state==='ready' && cache && !items.hidden);
       localContinue.hidden = !items.hidden && Boolean(items.querySelector('.pc-sr-continue'));
+      localContextAction.hidden = !items.hidden && Boolean(items.querySelector('[data-direction]'));
       expand.hidden=!(enabled&&items.hidden&&items.childElementCount);
       expand.setAttribute('aria-expanded',String(!items.hidden));
       const r=chooseReplyDockPosition({anchor,star,width:dock.offsetWidth,height:dock.offsetHeight,bounds:viewport(),blockers,preferred,clear});

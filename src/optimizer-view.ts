@@ -19,7 +19,9 @@ import {
   rankVariants,
   suggestImprovements,
   summarizeChanges,
-  computeLineDiff
+  computeLineDiff,
+  evaluateRubric,
+  stripFluff
 } from '../shared/scorer.js';
 import { getOfflineClarifyQuestions, withAnswers } from '../shared/clarify.js';
 import { compareTokenCounts } from '../shared/estimate.js';
@@ -456,10 +458,80 @@ export function initOptimizerView(deps: OptimizerViewDeps): OptimizerViewControl
     }
   }
 
+  function updateRubricScore(text: string) {
+    const card = $('opt-rubric-card');
+    if (!card) return;
+    if (!text || !text.trim()) {
+      card.hidden = true;
+      return;
+    }
+    const res = evaluateRubric(text);
+    card.hidden = false;
+
+    const badge = $('opt-rubric-badge');
+    badge.textContent = `${res.overallScore}/100 · ${res.grade}`;
+    badge.dataset.grade = res.grade;
+
+    $('opt-rubric-clarity-val').textContent = `${res.clarity.score}% (${res.clarity.grade})`;
+    $('opt-rubric-clarity-bar').style.width = `${res.clarity.score}%`;
+
+    $('opt-rubric-constraints-val').textContent = `${res.constraints.score}% (${res.constraints.grade})`;
+    $('opt-rubric-constraints-bar').style.width = `${res.constraints.score}%`;
+
+    $('opt-rubric-efficiency-val').textContent = `${res.efficiency.score}% (${res.efficiency.grade})`;
+    $('opt-rubric-efficiency-bar').style.width = `${res.efficiency.score}%`;
+
+    const stripBtn = $<HTMLButtonElement>('opt-rubric-strip-fluff');
+    if (res.efficiency.fluffFound.length > 0) {
+      stripBtn.hidden = false;
+      stripBtn.title = `Remove detected filler: ${res.efficiency.fluffFound.join(', ')}`;
+    } else {
+      stripBtn.hidden = true;
+    }
+
+    const tipsContainer = $('opt-rubric-tips');
+    tipsContainer.innerHTML = '';
+    const topRecs = res.recommendations.slice(0, 2);
+    if (!topRecs.length) {
+      const tipRow = document.createElement('div');
+      tipRow.className = 'po-rubric-tip-row';
+      tipRow.textContent = '✨ Excellent prompt quality across clarity, constraints, and efficiency.';
+      tipsContainer.appendChild(tipRow);
+    } else {
+      for (const rec of topRecs) {
+        const row = document.createElement('div');
+        row.className = 'po-rubric-tip-row';
+        const label = document.createElement('span');
+        label.innerHTML = `<strong>${escapeHtml(rec.title)}:</strong> ${escapeHtml(rec.tip)}`;
+        row.appendChild(label);
+
+        if (rec.cueToInsert) {
+          const addBtn = document.createElement('button');
+          addBtn.type = 'button';
+          addBtn.className = 'pc-link-btn';
+          addBtn.textContent = '+ Add cue';
+          addBtn.addEventListener('click', () => {
+            if (!lastOptimized) return;
+            const updated = (lastOptimized.optimized + rec.cueToInsert).trim();
+            lastOptimized.optimized = updated;
+            $<HTMLTextAreaElement>('opt-output-edit').value = updated;
+            setOutputViewMode(outputViewMode);
+            updateOutputMetaAndChanges();
+            toast(`Added ${rec.title} guideline`, 'neutral');
+          });
+          row.appendChild(addBtn);
+        }
+        tipsContainer.appendChild(row);
+      }
+    }
+  }
+
   function updateOutputMetaAndChanges() {
     if (!lastOptimized) {
       $('opt-result-meta').textContent = '';
       $('opt-changes').hidden = true;
+      const card = $('opt-rubric-card');
+      if (card) card.hidden = true;
       return;
     }
     const frameworks = loadFrameworks();
@@ -477,6 +549,8 @@ export function initOptimizerView(deps: OptimizerViewDeps): OptimizerViewControl
     if (targetName) parts.push(`for ${targetName}`);
     parts.push(`~${tok.after} tokens`);
     $('opt-result-meta').textContent = parts.join(' · ');
+
+    updateRubricScore(optimized);
 
     const changes = summarizeChanges(original, optimized, { frameworkId: framework });
     const changesEl = $('opt-changes');
@@ -1273,6 +1347,19 @@ export function initOptimizerView(deps: OptimizerViewDeps): OptimizerViewControl
       currentVariants[activeVariantIndex].text = nextVal;
     }
     updateOutputMetaAndChanges();
+  });
+
+  $('opt-rubric-strip-fluff').addEventListener('click', () => {
+    if (!lastOptimized) return;
+    const cleaned = stripFluff(lastOptimized.optimized);
+    lastOptimized.optimized = cleaned;
+    $<HTMLTextAreaElement>('opt-output-edit').value = cleaned;
+    if (currentVariants[activeVariantIndex]) {
+      currentVariants[activeVariantIndex].text = cleaned;
+    }
+    setOutputViewMode(outputViewMode);
+    updateOutputMetaAndChanges();
+    toast('Conversational filler removed', 'success');
   });
 
   $('opt-save-btn').addEventListener('click', () => {

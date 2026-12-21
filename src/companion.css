@@ -1846,6 +1846,91 @@ body.po-studio {
   gap: 8px;
 }
 
+.pc-chain-branch-details {
+  border-top: 1px dashed var(--border-subtle);
+  padding-top: 8px;
+  font-size: 12px;
+}
+
+.pc-chain-branch-summary {
+  cursor: pointer;
+  color: var(--text-secondary);
+  font-weight: 500;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  user-select: none;
+}
+
+.pc-chain-branch-summary:hover {
+  color: var(--text-primary);
+}
+
+.pc-chain-branch-badge {
+  display: inline-block;
+  padding: 1px 6px;
+  border-radius: 999px;
+  font-size: 10.5px;
+  background: var(--accent-soft);
+  color: var(--accent-fg);
+  font-weight: 600;
+  margin-left: 4px;
+}
+
+.pc-chain-branch-opt {
+  font-size: 11px;
+  color: var(--text-tertiary);
+}
+
+.pc-chain-branch-body {
+  display: grid;
+  gap: 8px;
+  margin-top: 8px;
+  padding: 8px 10px;
+  border-radius: var(--radius-sm);
+  background: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+}
+
+.pc-chain-branch-toggle {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  cursor: pointer;
+  font-weight: 500;
+  color: var(--text-primary);
+}
+
+.pc-chain-branch-controls {
+  display: grid;
+  gap: 8px;
+  transition: opacity 0.15s ease;
+}
+
+.pc-chain-branch-row {
+  display: grid;
+  gap: 4px;
+}
+
+.pc-chain-branch-inputs {
+  display: grid;
+  grid-template-columns: 180px minmax(0, 1fr);
+  gap: 8px;
+}
+
+.pc-chain-branch-tag {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 7px;
+  border-radius: 4px;
+  font-size: 11px;
+  background: var(--accent-soft);
+  color: var(--accent-fg);
+  border: 1px solid var(--accent-border);
+  margin-left: 6px;
+  font-weight: 500;
+}
+
 .pc-chain-runner-card.is-done {
   border-color: var(--accent-border);
 }
@@ -2512,3 +2597,140 @@ body.po-studio {
     max-width: calc(100vw - 24px);
   }
 }
+
+/* --------------------------------------------------------------------------
+   Automated Rubric Quality Card
+   -------------------------------------------------------------------------- */
+.po-rubric-card {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 14px 16px;
+  border-radius: var(--radius-md);
+  background: var(--bg-surface);
+  border: 1px solid var(--border-default);
+  margin-top: 10px;
+}
+
+.po-rubric-card[hidden] {
+  display: none !important;
+}
+
+.po-rubric-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.po-rubric-title-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--text-primary);
+  font-size: 13.5px;
+}
+
+.po-rubric-badge {
+  font-size: 11.5px;
+  font-weight: 600;
+  padding: 2px 8px;
+  border-radius: var(--radius-full);
+  background: var(--bg-sunken);
+  color: var(--accent-fg);
+  border: 1px solid var(--border-subtle);
+}
+
+.po-rubric-badge[data-grade="Exceptional"] {
+  background: var(--success-soft);
+  color: var(--success-fg);
+  border-color: var(--success);
+}
+
+.po-rubric-badge[data-grade="Strong"] {
+  background: var(--accent-soft);
+  color: var(--accent-fg);
+  border-color: var(--accent);
+}
+
+.po-rubric-badge[data-grade="Needs Work"] {
+  background: var(--danger-soft);
+  color: var(--danger-fg);
+  border-color: var(--danger);
+}
+
+.po-rubric-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+}
+
+@media (max-width: 640px) {
+  .po-rubric-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.po-rubric-metric {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.po-rubric-metric__top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  font-size: 12px;
+}
+
+.po-rubric-metric__label {
+  color: var(--text-secondary);
+}
+
+.po-rubric-metric__val {
+  color: var(--text-primary);
+  font-weight: 600;
+  font-size: 11.5px;
+}
+
+.po-rubric-bar {
+  width: 100%;
+  height: 5px;
+  background: var(--bg-sunken);
+  border-radius: var(--radius-full);
+  overflow: hidden;
+}
+
+.po-rubric-bar__fill {
+  height: 100%;
+  width: 0%;
+  background: var(--accent);
+  border-radius: var(--radius-full);
+  transition: width var(--dur-normal) var(--ease-standard);
+}
+
+.po-rubric-tips {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding-top: 6px;
+  border-top: 1px solid var(--border-subtle);
+}
+
+.po-rubric-tip-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  font-size: 12.5px;
+  color: var(--text-secondary);
+}
+
+.po-rubric-tip-row strong {
+  color: var(--text-primary);
+  font-weight: 550;
+}
+

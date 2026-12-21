@@ -86,6 +86,7 @@
         "shared/clarify.js",
         "shared/templates.js",
         "shared/scorer.js",
+        "shared/rubric-scorer.js",
         "shared/target-profiles.js",
         "shared/modes.js",
         "shared/intensity.js",

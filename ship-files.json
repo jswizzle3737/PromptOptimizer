@@ -63,6 +63,7 @@
     "shared/optimizer-engine.js",
     "shared/pco-controls.js",
     "shared/repo-context.js",
+    "shared/rubric-scorer.js",
     "shared/run-client.js",
     "shared/save-sheet.js",
     "shared/scorer.js",

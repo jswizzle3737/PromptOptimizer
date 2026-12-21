@@ -13,7 +13,8 @@ import {
   extractChainInputVariables,
   resolveChainStepPrompt,
   runOfflineChainStep,
-  sanitizeOutputVar
+  sanitizeOutputVar,
+  evaluateStepCondition
 } from '../shared/chains.js';
 import { TARGET_PROFILES } from '../shared/target-profiles.js';
 import {
@@ -248,13 +249,29 @@ export function initChainsView(deps: ChainsViewDeps): ChainsViewController {
   /* --------------------------------------------------- Chain Editor Modal */
   function readEditorStepsFromDom(): Array<Partial<PromptChainStep>> {
     const cards = $('chain-steps-editor').querySelectorAll<HTMLElement>('[data-step-idx]');
-    return Array.from(cards).map((card, idx) => ({
-      id: card.dataset.stepId || `step_${idx + 1}`,
-      title: card.querySelector<HTMLInputElement>('[data-field="title"]')?.value || `Step ${idx + 1}`,
-      framework: card.querySelector<HTMLSelectElement>('[data-field="framework"]')?.value || 'smart-expand',
-      outputVar: card.querySelector<HTMLInputElement>('[data-field="outputVar"]')?.value || `step${idx + 1}_output`,
-      promptText: card.querySelector<HTMLTextAreaElement>('[data-field="promptText"]')?.value || ''
-    }));
+    return Array.from(cards).map((card, idx) => {
+      const condEnabled = Boolean(card.querySelector<HTMLInputElement>('[data-field="cond-enabled"]')?.checked);
+      const condType = (card.querySelector<HTMLSelectElement>('[data-field="cond-type"]')?.value || 'contains') as any;
+      const condValue = card.querySelector<HTMLInputElement>('[data-field="cond-value"]')?.value || '';
+      const condAction = (card.querySelector<HTMLSelectElement>('[data-field="cond-action"]')?.value || 'continue') as any;
+      const condFallback = card.querySelector<HTMLInputElement>('[data-field="cond-fallback"]')?.value || '';
+      const condition = condEnabled ? {
+        enabled: true,
+        type: condType,
+        value: condValue,
+        action: condAction,
+        fallbackText: condFallback
+      } : undefined;
+
+      return {
+        id: card.dataset.stepId || `step_${idx + 1}`,
+        title: card.querySelector<HTMLInputElement>('[data-field="title"]')?.value || `Step ${idx + 1}`,
+        framework: card.querySelector<HTMLSelectElement>('[data-field="framework"]')?.value || 'smart-expand',
+        outputVar: card.querySelector<HTMLInputElement>('[data-field="outputVar"]')?.value || `step${idx + 1}_output`,
+        promptText: card.querySelector<HTMLTextAreaElement>('[data-field="promptText"]')?.value || '',
+        condition
+      };
+    });
   }
 
   function renderEditorSteps() {
@@ -276,6 +293,10 @@ export function initChainsView(deps: ChainsViewDeps): ChainsViewController {
       card.dataset.stepIdx = String(idx);
       card.dataset.stepId = step.id || `step_${idx + 1}`;
 
+      const isCondActive = Boolean(step.condition?.enabled);
+      const condType = step.condition?.type || 'contains';
+      const condAction = step.condition?.action || 'continue';
+
       card.innerHTML = `
         <div class="pc-chain-step-card__head">
           <span class="pc-chain-step-card__title">Step ${idx + 1}</span>
@@ -292,12 +313,58 @@ export function initChainsView(deps: ChainsViewDeps): ChainsViewController {
           <input type="text" class="pc-input" data-field="outputVar" maxlength="40" placeholder="output_var" value="${escapeHtml(step.outputVar || `step${idx + 1}_output`)}" aria-label="Step ${idx + 1} output variable">
         </div>
         <textarea class="pc-textarea" data-field="promptText" rows="3" maxlength="12000" placeholder="Prompt template for step ${idx + 1}. Reference earlier outputs with {{prev_output}} or {{step_var}}…">${escapeHtml(step.promptText || '')}</textarea>
+        <details class="pc-chain-branch-details" ${isCondActive ? 'open' : ''}>
+          <summary class="pc-chain-branch-summary">
+            <span>Branch rule & fallback ${isCondActive ? '<strong class="pc-chain-branch-badge">Active</strong>' : '<span class="pc-chain-branch-opt">(optional)</span>'}</span>
+          </summary>
+          <div class="pc-chain-branch-body">
+            <label class="pc-chain-branch-toggle">
+              <input type="checkbox" data-field="cond-enabled" ${isCondActive ? 'checked' : ''}>
+              <span>Evaluate condition before executing step</span>
+            </label>
+            <div class="pc-chain-branch-controls" style="${isCondActive ? '' : 'opacity: 0.6; pointer-events: none;'}">
+              <div class="pc-chain-branch-row">
+                <label class="pc-field__label">When previous output</label>
+                <div class="pc-chain-branch-inputs">
+                  <select class="pc-input pc-chain-cond-type" data-field="cond-type" aria-label="Step ${idx + 1} condition type">
+                    <option value="contains" ${condType === 'contains' ? 'selected' : ''}>contains text</option>
+                    <option value="not_contains" ${condType === 'not_contains' ? 'selected' : ''}>does not contain text</option>
+                    <option value="regex" ${condType === 'regex' ? 'selected' : ''}>matches regex</option>
+                    <option value="min_length" ${condType === 'min_length' ? 'selected' : ''}>has min character length</option>
+                    <option value="is_json" ${condType === 'is_json' ? 'selected' : ''}>is valid JSON</option>
+                  </select>
+                  <input type="text" class="pc-input pc-chain-cond-val" data-field="cond-value" placeholder="Match string, regex pattern, or min length…" value="${escapeHtml(step.condition?.value || '')}" aria-label="Step ${idx + 1} condition match value">
+                </div>
+              </div>
+              <div class="pc-chain-branch-row">
+                <label class="pc-field__label">If condition fails</label>
+                <div class="pc-chain-branch-inputs">
+                  <select class="pc-input pc-chain-cond-action" data-field="cond-action" aria-label="Step ${idx + 1} condition action">
+                    <option value="continue" ${condAction === 'continue' ? 'selected' : ''}>Continue anyway</option>
+                    <option value="use_fallback" ${condAction === 'use_fallback' ? 'selected' : ''}>Use fallback text</option>
+                    <option value="skip_to_step" ${condAction === 'skip_to_step' ? 'selected' : ''}>Skip this step</option>
+                  </select>
+                  <input type="text" class="pc-input pc-chain-cond-fallback" data-field="cond-fallback" placeholder="Fallback text to output instead…" value="${escapeHtml(step.condition?.fallbackText || '')}" aria-label="Step ${idx + 1} fallback text">
+                </div>
+              </div>
+            </div>
+          </div>
+        </details>
       `;
 
       const fwSelect = card.querySelector<HTMLSelectElement>('[data-field="framework"]')!;
       if (step.framework && frameworks.some(f => f.id === step.framework)) {
         fwSelect.value = step.framework;
       }
+
+      const condToggle = card.querySelector<HTMLInputElement>('[data-field="cond-enabled"]');
+      const condControls = card.querySelector<HTMLElement>('.pc-chain-branch-controls');
+      condToggle?.addEventListener('change', () => {
+        if (condControls) {
+          condControls.style.opacity = condToggle.checked ? '1' : '0.6';
+          condControls.style.pointerEvents = condToggle.checked ? 'auto' : 'none';
+        }
+      });
 
       const libSelect = card.querySelector<HTMLSelectElement>(`[data-step-lib="${idx}"]`);
       libSelect?.addEventListener('change', () => {
@@ -605,6 +672,7 @@ export function initChainsView(deps: ChainsViewDeps): ChainsViewController {
           <div>
             <span class="pc-chain-step-card__title">${idx + 1}. ${escapeHtml(step.title.replace(/^\s*\d+[.):-]\s+/, ''))}</span>
             <span class="pc-saved__meta"> · ${escapeHtml(fwLabel)} · saves to <code>{{${escapeHtml(step.outputVar)}}}</code></span>
+            ${step.condition?.enabled ? `<span class="pc-chain-branch-tag" title="Condition: ${escapeHtml(step.condition.type)} ${escapeHtml(step.condition.value || '')}">🔀 Branch (${escapeHtml(step.condition.type)})</span>` : ''}
           </div>
           <div class="pc-btnrow">
             <button type="button" class="pc-btn pc-btn--secondary pc-btn--sm" data-run-step="${idx}" ${runnerBusy ? 'disabled' : ''}>${isRunning ? 'Running…' : 'Run step'}</button>
@@ -689,6 +757,27 @@ export function initChainsView(deps: ChainsViewDeps): ChainsViewController {
     const targetProfile = TARGET_PROFILES.find(p => p.id === settings.preferredTarget) || null;
     const repo = deps.getRepoContext?.();
     const includeFiles = Boolean(repo && repo.getSelectedCount() > 0 && $<HTMLInputElement>('chain-repo-include')?.checked);
+
+    // Evaluate conditional branch rule before running step
+    if (step.condition?.enabled) {
+      const condEval = evaluateStepCondition(step.condition, prevOutput);
+      if (!condEval.matched) {
+        if (condEval.action === 'use_fallback') {
+          const fallback = condEval.fallbackText || '[Branch fallback: condition not met]';
+          runnerOutputs[stepIndex] = fallback;
+          toast(`Step ${stepIndex + 1}: condition "${step.condition.type}" not met — applied fallback`, 'neutral');
+          renderRunnerSteps();
+          persistCurrentDraft();
+          return true;
+        } else if (condEval.action === 'skip_to_step') {
+          runnerOutputs[stepIndex] = `[Skipped: condition "${step.condition.type}" not met]`;
+          toast(`Step ${stepIndex + 1}: skipped by branch rule`, 'neutral');
+          renderRunnerSteps();
+          persistCurrentDraft();
+          return true;
+        }
+      }
+    }
 
     if (runnerEngine !== 'offline') {
       runnerBusy = true;

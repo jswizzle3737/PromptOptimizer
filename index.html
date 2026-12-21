@@ -306,6 +306,45 @@
             <button type="button" class="pc-refine-btn" data-refine="friendlier">Friendlier</button>
           </div>
 
+          <!-- Automated Rubric Quality Score Card -->
+          <div id="opt-rubric-card" class="po-rubric-card" hidden>
+            <div class="po-rubric-header">
+              <div class="po-rubric-title-row">
+                <span data-icon="sparkle" data-icon-size="14"></span>
+                <strong>Rubric Quality Score</strong>
+                <span id="opt-rubric-badge" class="po-rubric-badge">--/100</span>
+              </div>
+              <button type="button" id="opt-rubric-strip-fluff" class="pc-btn pc-btn--ghost pc-btn--sm" title="Remove detected conversational filler phrases" hidden>
+                <span data-icon="wand" data-icon-size="12"></span>
+                <span>Strip fluff</span>
+              </button>
+            </div>
+            <div class="po-rubric-grid">
+              <div class="po-rubric-metric">
+                <div class="po-rubric-metric__top">
+                  <span class="po-rubric-metric__label">Clarity &amp; Specificity</span>
+                  <span id="opt-rubric-clarity-val" class="po-rubric-metric__val">--</span>
+                </div>
+                <div class="po-rubric-bar"><div id="opt-rubric-clarity-bar" class="po-rubric-bar__fill"></div></div>
+              </div>
+              <div class="po-rubric-metric">
+                <div class="po-rubric-metric__top">
+                  <span class="po-rubric-metric__label">Constraints &amp; Guardrails</span>
+                  <span id="opt-rubric-constraints-val" class="po-rubric-metric__val">--</span>
+                </div>
+                <div class="po-rubric-bar"><div id="opt-rubric-constraints-bar" class="po-rubric-bar__fill"></div></div>
+              </div>
+              <div class="po-rubric-metric">
+                <div class="po-rubric-metric__top">
+                  <span class="po-rubric-metric__label">Context Efficiency</span>
+                  <span id="opt-rubric-efficiency-val" class="po-rubric-metric__val">--</span>
+                </div>
+                <div class="po-rubric-bar"><div id="opt-rubric-efficiency-bar" class="po-rubric-bar__fill"></div></div>
+              </div>
+            </div>
+            <div id="opt-rubric-tips" class="po-rubric-tips" aria-live="polite"></div>
+          </div>
+
           <div class="po-pane__foot po-pane__foot--output">
             <button type="button" id="opt-save-btn" class="pc-btn pc-btn--secondary pc-btn--sm" disabled>
               <span data-icon="bookmark" data-icon-size="13"></span>

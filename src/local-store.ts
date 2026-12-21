@@ -97,12 +97,22 @@ export interface VariablePreset {
   updatedAt?: number;
 }
 
+export interface StepBranchCondition {
+  enabled: boolean;
+  type: 'contains' | 'not_contains' | 'regex' | 'min_length' | 'is_json';
+  value?: string;
+  action: 'continue' | 'skip_to_step' | 'use_fallback';
+  targetStepIndex?: number;
+  fallbackText?: string;
+}
+
 export interface PromptChainStep {
   id: string;
   title: string;
   promptText: string;
   framework: string;
   outputVar: string;
+  condition?: StepBranchCondition;
 }
 
 export interface PromptChainItem {
