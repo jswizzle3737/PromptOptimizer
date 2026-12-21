@@ -26,13 +26,30 @@ test('tall pages split into tiles that cover every pixel exactly once', () => {
   }
 });
 
+test('tile edges land on whole device pixels at fractional scales', () => {
+  for (const dpr of [1.25, 1.2500000149011612, 1.5, 1.75, 2.5, 3]) {
+    const tiles = planTiles(1280, 20000, dpr).flatMap(seg => seg.tiles);
+    assert.ok(tiles.length > 1);
+    for (const tile of tiles.slice(0, -1)) {
+      const px = tile.height * Math.round(dpr * 1000) / 1000;
+      assert.ok(Math.abs(px - Math.round(px)) < 1e-6, `dpr ${dpr}: tile ${tile.height} is ${px} device px`);
+    }
+  }
+});
+
 function fakeDebugger({ failOn } = {}) {
   const calls = [];
+  let attached = false;
   const png = Buffer.from('fake-png').toString('base64');
   return {
     calls,
-    async attach(target, version) { calls.push(['attach', target.tabId, version]); },
-    async detach(target) { calls.push(['detach', target.tabId]); },
+    async attach(target, version) {
+      calls.push(['attach', target.tabId, version]);
+      if (attached) throw new Error('Another debugger is already attached to the tab with id: ' + target.tabId);
+      attached = true;
+    },
+    async detach(target) { calls.push(['detach', target.tabId]); attached = false; },
+    leaveAttached() { attached = true; },
     async sendCommand(target, method, params) {
       calls.push([method, params]);
       if (method === failOn) throw new Error('boom');
@@ -62,6 +79,15 @@ test('detaches even when the capture fails', async () => {
   const dbg = fakeDebugger({ failOn: 'Page.captureScreenshot' });
   await assert.rejects(captureFullPage(3, dbg), /boom/);
   assert.deepEqual(dbg.calls.at(-1), ['detach', 3]);
+});
+
+test('a session left attached by a closed panel is released and retried', async () => {
+  const dbg = fakeDebugger();
+  dbg.leaveAttached();
+  const images = await captureFullPage(5, dbg);
+  assert.equal(images.length, 1);
+  assert.deepEqual(dbg.calls.slice(0, 3), [['attach', 5, '1.3'], ['detach', 5], ['attach', 5, '1.3']]);
+  assert.deepEqual(dbg.calls.at(-1), ['detach', 5]);
 });
 
 test('restricted pages get a plain explanation', () => {

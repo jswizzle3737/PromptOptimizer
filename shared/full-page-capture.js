@@ -5,6 +5,7 @@
  */
 
 const PROTOCOL = '1.3';
+const PRELOAD_TIMEOUT_MS = 20000;
 // One capture beyond ~8k device pixels can come back blank on some GPUs.
 const MAX_TILE_PX = 8192;
 // Chrome's canvas limits for stitching tiles into one PNG.
@@ -37,8 +38,13 @@ const PRELOAD = `(async () => {
 export function planTiles(width, height, dpr = 1) {
   const w = Math.max(1, Math.ceil(width));
   const h = Math.max(1, Math.ceil(height));
-  const scale = dpr > 0 ? dpr : 1;
-  const tileH = Math.max(1, Math.floor(MAX_TILE_PX / scale));
+  // Chrome reports ratios with float noise (1.2500000149); round so tile alignment can match.
+  const scale = dpr > 0 ? Math.round(dpr * 1000) / 1000 : 1;
+  // Chrome rounds each capture to whole device pixels, so tile edges must land on whole device pixels.
+  let tileH = Math.max(1, Math.floor(MAX_TILE_PX / scale));
+  for (let h = tileH; h > tileH - 1000 && h > 0; h--) {
+    if (Math.abs(h * scale - Math.round(h * scale)) < 1e-6) { tileH = h; break; }
+  }
   const segH = Math.max(tileH, Math.floor(Math.min(MAX_CANVAS_SIDE, MAX_CANVAS_AREA / (w * scale)) / scale / tileH) * tileH);
   const segments = [];
   for (let y = 0; y < h; y += segH) {
@@ -84,11 +90,23 @@ export function captureErrorMessage(error) {
 export async function captureFullPage(tabId, dbg = globalThis.chrome?.debugger) {
   const target = { tabId };
   const send = (method, params = {}) => dbg.sendCommand(target, method, params);
-  await dbg.attach(target, PROTOCOL);
+  try {
+    await dbg.attach(target, PROTOCOL);
+  } catch (error) {
+    // A side panel closed mid-capture can leave our own session attached: release it and retry once.
+    if (!/already attached/i.test(String(error?.message || error))) throw error;
+    await dbg.detach(target).catch(() => {});
+    await dbg.attach(target, PROTOCOL);
+  }
   try {
     await send('Emulation.setScrollbarsHidden', { hidden: true }).catch(() => {});
-    const preload = await send('Runtime.evaluate', { expression: PRELOAD, awaitPromise: true, returnByValue: true });
-    const dpr = Number(preload?.result?.value) || 1;
+    let timer;
+    const preload = await Promise.race([
+      send('Runtime.evaluate', { expression: PRELOAD, awaitPromise: true, returnByValue: true }),
+      new Promise(resolve => { timer = setTimeout(resolve, PRELOAD_TIMEOUT_MS, null); })
+    ]).finally(() => clearTimeout(timer));
+    const ratio = preload ?? await send('Runtime.evaluate', { expression: 'devicePixelRatio', returnByValue: true });
+    const dpr = Number(ratio?.result?.value) || 1;
     const { cssContentSize: size } = await send('Page.getLayoutMetrics');
     const width = Math.ceil(size.width);
     const images = [];
