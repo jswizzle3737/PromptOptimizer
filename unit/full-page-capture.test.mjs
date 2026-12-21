@@ -28,7 +28,7 @@ test('tall pages split into tiles that cover every pixel exactly once', () => {
 
 test('tile edges land on whole device pixels at fractional scales', () => {
   // Zoom levels times device scales, including float32 noise as Chrome reports it.
-  for (const dpr of [1.25, 1.2500000149011612, 1.5, 1.75, 2.5, 3, 0.8375, Math.fround(2 / 3), Math.fround(1 / 3), 1.1, 1.125]) {
+  for (const dpr of [1.25, 1.2500000149011612, 1.5, 1.75, 2.5, 3, 0.8375, Math.fround(2 / 3), Math.fround(1 / 3), 5 / 3, 1.1, 1.125]) {
     const tiles = planTiles(1280, 200000, dpr).flatMap(seg => seg.tiles);
     assert.ok(tiles.length > 1);
     for (const tile of tiles.slice(0, -1)) {
@@ -169,4 +169,9 @@ test('the worker confirms ownership before the panel attaches', () => {
   port.send({ type: 'start', tabId: 3 });
   assert.deepEqual(port.posted, [{ type: 'ready' }]);
   port.send({ type: 'done' });
+});
+
+test('a 12000 px page at 5/3 stitches to exactly 20000 rows under per-tile rounding', () => {
+  const tiles = planTiles(1280, 12000, 5 / 3).flatMap(seg => seg.tiles);
+  assert.equal(tiles.reduce((rows, t) => rows + Math.round(t.height * 5 / 3), 0), 20000);
 });
