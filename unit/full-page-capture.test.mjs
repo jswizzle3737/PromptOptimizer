@@ -116,6 +116,8 @@ function fakePort() {
   return {
     onMessage: { addListener: f => on.message.push(f) },
     onDisconnect: { addListener: f => on.disconnect.push(f) },
+    posted: [],
+    postMessage(m) { this.posted.push(m); },
     send: m => on.message.forEach(f => f(m)),
     close: () => on.disconnect.forEach(f => f()),
   };
@@ -158,4 +160,13 @@ test('the delayed detach spares a newer capture on the same tab', async () => {
   reopened.close();
   await new Promise(r => setTimeout(r, 20));
   assert.deepEqual(detached, [11, 11, 11]);
+});
+
+test('the worker confirms ownership before the panel attaches', () => {
+  const port = fakePort();
+  guardCapturePort(port, { detach: () => Promise.resolve() }, 0);
+  assert.deepEqual(port.posted, []);
+  port.send({ type: 'start', tabId: 3 });
+  assert.deepEqual(port.posted, [{ type: 'ready' }]);
+  port.send({ type: 'done' });
 });

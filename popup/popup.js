@@ -1537,7 +1537,11 @@ document.addEventListener('DOMContentLoaded', async () => {
     setStatus('Capturing the full page…');
     // Closing the panel ends this page before captureFullPage can detach; the service worker owns that cleanup.
     const guard = chrome.runtime.connect({ name: 'screenshot-capture' });
-    guard.postMessage({ type: 'start', tabId: tab.id });
+    await new Promise(resolve => {
+      guard.onMessage.addListener(m => { if (m?.type === 'ready') resolve(); });
+      guard.postMessage({ type: 'start', tabId: tab.id });
+      setTimeout(resolve, 2000);
+    });
     try {
       const images = await captureFullPage(tab.id);
       const when = new Date();

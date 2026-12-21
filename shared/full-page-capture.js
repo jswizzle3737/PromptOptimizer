@@ -146,7 +146,11 @@ const captureOwners = new Map();
 export function guardCapturePort(port, dbg = globalThis.chrome?.debugger, retryMs = 1500) {
   let tabId = null;
   port.onMessage.addListener(msg => {
-    if (msg?.type === 'start' && Number.isInteger(msg.tabId)) captureOwners.set(tabId = msg.tabId, port);
+    if (msg?.type === 'start' && Number.isInteger(msg.tabId)) {
+      captureOwners.set(tabId = msg.tabId, port);
+      // The panel waits for this before attaching, so no older cleanup can catch the new session.
+      try { port.postMessage({ type: 'ready' }); } catch { /* panel already gone */ }
+    }
     else if (msg?.type === 'done') {
       if (captureOwners.get(tabId) === port) captureOwners.delete(tabId);
       tabId = null;
