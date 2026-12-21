@@ -112,7 +112,18 @@ function boot() {
   for (const id of TABS) {
     $(`tab-${id}`).addEventListener('click', () => activateTab(id));
   }
-  bindTablistKeyboard($('workspace-tablist'), 'vertical');
+  bindTablistKeyboard($('workspace-tablist'), 'horizontal');
+
+  document.addEventListener('click', e => {
+    const target = e.target as Node;
+    const syncPop = document.getElementById('sync-popover') as HTMLDetailsElement | null;
+    if (syncPop?.open && !syncPop.contains(target)) {
+      syncPop.open = false;
+    }
+    document.querySelectorAll<HTMLDetailsElement>('.pc-card-menu[open]').forEach(menu => {
+      if (!menu.contains(target)) menu.open = false;
+    });
+  });
 
   // Initialize modular workspace views
   const historyPrefsView = initHistoryPreferencesView({

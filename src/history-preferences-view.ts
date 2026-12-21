@@ -98,22 +98,42 @@ export function initHistoryPreferencesView(deps: HistoryPreferencesDeps): Histor
   function renderHistory() {
     const entries = loadHistory();
     const listEl = $('hist-list');
+    const searchEl = $<HTMLInputElement>('hist-search');
+    const query = (searchEl?.value || '').trim().toLowerCase();
     listEl.innerHTML = '';
 
-    if (!entries.length) {
-      listEl.innerHTML = `
-        <div class="pc-library__empty">
-          <strong>No optimization history yet</strong>
-          Run a prompt in Quick optimizer or pull your synced history from Firebase.
-        </div>
-      `;
+    const frameworks = loadFrameworks();
+    const filtered = query
+      ? entries.filter(item => {
+          const fwLabel = getFrameworkDisplayName(item.framework || 'smart-expand', frameworks).toLowerCase();
+          return (
+            String(item.original ?? '').toLowerCase().includes(query)
+            || String(item.optimized ?? '').toLowerCase().includes(query)
+            || fwLabel.includes(query)
+            || String(item.engine ?? '').toLowerCase().includes(query)
+          );
+        })
+      : entries;
+
+    if (!filtered.length) {
+      listEl.innerHTML = entries.length
+        ? `
+          <div class="pc-library__empty">
+            <strong>No matching history</strong>
+            Try a different search term to find past drafts or outputs.
+          </div>
+        `
+        : `
+          <div class="pc-library__empty">
+            <strong>No optimization history yet</strong>
+            Run a prompt in the optimizer or sign in to pull your synced history.
+          </div>
+        `;
       deps.onCountChanged();
       return;
     }
 
-    const frameworks = loadFrameworks();
-
-    for (const item of entries) {
+    for (const item of filtered) {
       const card = document.createElement('article');
       card.className = 'pc-saved';
       const timeStr = new Date(item.timestamp).toLocaleString();
@@ -125,25 +145,27 @@ export function initHistoryPreferencesView(deps: HistoryPreferencesDeps): Histor
           : 'Instant';
       card.innerHTML = `
         <div class="pc-saved__head">
-          <div class="pc-history-entry__meta">
-            <span class="pc-badge pc-badge--accent">${escapeHtml(fwLabel)}</span>
-            <span class="pc-badge">${escapeHtml(engineLabel)}</span>
-            <span class="pc-saved__meta">${escapeHtml(timeStr)}</span>
+          <div class="po-inline-meta">
+            <span class="po-inline-meta__accent">${escapeHtml(fwLabel)}</span>
+            <span aria-hidden="true">·</span>
+            <span>${escapeHtml(engineLabel)}</span>
+            <span aria-hidden="true">·</span>
+            <span>${escapeHtml(timeStr)}</span>
           </div>
           <div class="pc-saved__actions">
-            <button type="button" class="pc-btn pc-btn--ghost pc-btn--sm" data-act="reuse">Reuse</button>
+            <button type="button" class="pc-btn pc-btn--secondary pc-btn--sm" data-act="reuse">Reuse</button>
             <button type="button" class="pc-icon-btn" data-act="delete" aria-label="Delete history entry from ${escapeHtml(timeStr)}" title="Delete">
               ${icon('trash', { size: 14 })}
             </button>
           </div>
         </div>
-        <div class="pc-history-entry__grid">
-          <div class="pc-history-entry__pane">
-            <span class="pc-history-entry__label">Original</span>
+        <div class="po-history-grid">
+          <div class="po-history-col">
+            <span class="po-history-col__label">Draft</span>
             <p class="pc-saved__text">${escapeHtml(String(item.original ?? '').replace(/\n{2,}/g, '\n'))}</p>
           </div>
-          <div class="pc-history-entry__pane">
-            <span class="pc-history-entry__label">Optimized</span>
+          <div class="po-history-col">
+            <span class="po-history-col__label">Improved</span>
             <p class="pc-saved__text">${escapeHtml(String(item.optimized ?? '').replace(/\n{2,}/g, '\n'))}</p>
           </div>
         </div>
@@ -233,7 +255,7 @@ export function initHistoryPreferencesView(deps: HistoryPreferencesDeps): Histor
     deps.scheduleAutoSync('preferences');
   }
 
-  $('pref-save-btn').addEventListener('click', () => persistPreferences(true));
+  $('hist-search').addEventListener('input', renderHistory);
 
   [
     'pref-intensity',

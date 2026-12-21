@@ -2,7 +2,7 @@
  * Frameworks tab & custom framework editor modal controller.
  */
 
-import { icon, iconValue } from '../shared/icons.js';
+import { icon } from '../shared/icons.js';
 import { escapeHtml } from '../shared/select.js';
 import {
   loadFrameworks,
@@ -36,7 +36,6 @@ export function initFrameworksView(deps: FrameworksViewDeps): FrameworksViewCont
       const card = document.createElement('div');
       card.className = 'pc-framework';
       card.innerHTML = `
-        <span class="pc-framework__glyph">${icon(iconValue(fw.icon), { size: 16 })}</span>
         <div class="pc-framework__body">
           <div class="pc-framework__title">
             <span class="pc-framework__name">${escapeHtml(fw.name)}</span>

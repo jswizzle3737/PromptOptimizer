@@ -130,23 +130,22 @@ export function initChainsView(deps: ChainsViewDeps): ChainsViewController {
     for (const chain of filtered) {
       const card = document.createElement('article');
       card.className = `pc-saved${chain.pinned ? ' is-pinned' : ''}`;
-      const labelBadges = (chain.labels || [])
-        .map(l => `<span class="pc-badge pc-badge--mono">${escapeHtml(l)}</span>`)
-        .join('');
-      const stepPills = chain.steps
-        .map((s, idx) => {
-          const cleanTitle = s.title.replace(/^\s*\d+[.):-]\s+/, '');
-          return `<span class="pc-chain-step-pill">${idx + 1}. ${escapeHtml(cleanTitle)} → {{${escapeHtml(s.outputVar)}}}</span>`;
-        })
-        .join('');
+      const stepFlow = chain.steps
+        .map((s, idx) => `${idx + 1}. ${s.title.replace(/^\s*\d+[.):-]\s+/, '')}`)
+        .join('  →  ');
       const updatedStr = chain.updatedAt ? new Date(chain.updatedAt).toLocaleDateString() : '';
+      const metaParts = [
+        `${chain.steps.length} step${chain.steps.length === 1 ? '' : 's'}`,
+        updatedStr || '',
+        (chain.labels || []).length ? (chain.labels || []).join(', ') : ''
+      ].filter(Boolean);
 
       card.innerHTML = `
         <div class="pc-saved__head">
           <div class="pc-saved__lead">
             <div class="pc-saved__title-block">
               <h3 class="pc-saved__title">${escapeHtml(chain.title)}</h3>
-              <span class="pc-saved__meta">${chain.steps.length} step${chain.steps.length === 1 ? '' : 's'}${updatedStr ? ` · ${escapeHtml(updatedStr)}` : ''}</span>
+              <span class="pc-saved__meta">${escapeHtml(metaParts.join(' · '))}</span>
             </div>
           </div>
           <div class="pc-saved__actions">
@@ -154,33 +153,54 @@ export function initChainsView(deps: ChainsViewDeps): ChainsViewController {
               ${icon('zap', { size: 13 })}
               <span>Run</span>
             </button>
-            <button type="button" class="pc-icon-btn${chain.pinned ? ' is-pinned' : ''}" data-act="pin" aria-label="${chain.pinned ? 'Unpin' : 'Pin'} '${escapeHtml(chain.title)}'" aria-pressed="${Boolean(chain.pinned)}" title="${chain.pinned ? 'Unpin' : 'Pin favorite'}">
-              ${icon('pin', { size: 14 })}
-            </button>
-            <button type="button" class="pc-icon-btn" data-act="duplicate" aria-label="Duplicate '${escapeHtml(chain.title)}'" title="Duplicate">
-              ${icon('copy', { size: 14 })}
-            </button>
-            <button type="button" class="pc-icon-btn" data-act="edit" aria-label="Edit '${escapeHtml(chain.title)}'" title="Edit">
-              ${icon('edit', { size: 14 })}
-            </button>
-            <button type="button" class="pc-icon-btn" data-act="delete" aria-label="Delete '${escapeHtml(chain.title)}'" title="Delete">
-              ${icon('trash', { size: 14 })}
-            </button>
+            <details class="pc-card-menu">
+              <summary class="pc-card-menu__trigger" aria-label="More actions for '${escapeHtml(chain.title)}'" title="More actions">⋯</summary>
+              <div class="pc-card-menu__list" role="menu">
+                <button type="button" class="pc-card-menu__item" role="menuitem" data-act="pin">
+                  ${icon('pin', { size: 13 })}
+                  <span>${chain.pinned ? 'Unpin' : 'Pin to top'}</span>
+                </button>
+                <button type="button" class="pc-card-menu__item" role="menuitem" data-act="edit">
+                  ${icon('edit', { size: 13 })}
+                  <span>Edit</span>
+                </button>
+                <button type="button" class="pc-card-menu__item" role="menuitem" data-act="duplicate">
+                  ${icon('copy', { size: 13 })}
+                  <span>Duplicate</span>
+                </button>
+                <button type="button" class="pc-card-menu__item pc-card-menu__item--danger" role="menuitem" data-act="delete">
+                  ${icon('trash', { size: 13 })}
+                  <span>Delete</span>
+                </button>
+              </div>
+            </details>
           </div>
         </div>
         ${chain.description ? `<p class="pc-saved__text">${escapeHtml(chain.description)}</p>` : ''}
-        <div class="pc-chain-steps-preview">${stepPills}</div>
-        ${labelBadges ? `<div class="pc-saved__labels">${labelBadges}</div>` : ''}
+        <p class="po-chain-flow">${escapeHtml(stepFlow)}</p>
       `;
+
+      const menuDetails = card.querySelector<HTMLDetailsElement>('.pc-card-menu');
+      const closeMenu = () => {
+        if (menuDetails) menuDetails.open = false;
+      };
+      menuDetails?.addEventListener('toggle', () => {
+        if (!menuDetails.open) return;
+        listEl.querySelectorAll<HTMLDetailsElement>('.pc-card-menu[open]').forEach(other => {
+          if (other !== menuDetails) other.open = false;
+        });
+      });
 
       card.querySelector('[data-act="run"]')!.addEventListener('click', () => openRunner(chain));
       card.querySelector('[data-act="pin"]')!.addEventListener('click', () => {
+        closeMenu();
         const next = togglePinLocalChain(chain.id);
         render();
         toast(next.pinned ? 'Chain pinned' : 'Chain unpinned', 'neutral');
         deps.scheduleAutoSync('chain pin');
       });
       card.querySelector('[data-act="duplicate"]')!.addEventListener('click', () => {
+        closeMenu();
         try {
           const copy = duplicateLocalChain(chain.id);
           render();
@@ -190,8 +210,12 @@ export function initChainsView(deps: ChainsViewDeps): ChainsViewController {
           toast(err instanceof Error ? err.message : 'Duplicate failed', 'danger');
         }
       });
-      card.querySelector('[data-act="edit"]')!.addEventListener('click', () => openEditor(chain));
+      card.querySelector('[data-act="edit"]')!.addEventListener('click', () => {
+        closeMenu();
+        openEditor(chain);
+      });
       card.querySelector('[data-act="delete"]')!.addEventListener('click', () => {
+        closeMenu();
         const deletedCopy = { ...chain, steps: chain.steps.map(s => ({ ...s })) };
         deleteLocalChain(chain.id);
         render();

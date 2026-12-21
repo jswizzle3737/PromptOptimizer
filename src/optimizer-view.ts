@@ -11,7 +11,6 @@ import { escapeHtml } from '../shared/select.js';
 import {
   generateOfflineOptimization,
   chooseFramework,
-  detectPromptIntent,
   recommendFramework
 } from '../shared/frameworks.js';
 import {
@@ -154,26 +153,6 @@ export function initOptimizerView(deps: OptimizerViewDeps): OptimizerViewControl
     if (engineMode === 'custom') setEngineMode('custom');
   }
 
-  function updateTuneSummary() {
-    const summaryEl = $('opt-tune-summary');
-    if (!summaryEl) return;
-    const frameworks = loadFrameworks();
-    const fwVal = $<HTMLSelectElement>('opt-framework')?.value || 'auto';
-    const modeVal = $<HTMLSelectElement>('opt-mode')?.value || 'auto';
-    const target = getSelectedTargetProfile();
-    const fwLabel = fwVal === 'auto' ? 'Auto style' : getFrameworkDisplayName(fwVal, frameworks);
-    const modeObj = MODES.find(m => m.id === modeVal);
-    const modeLabel = modeVal === 'auto' || !modeObj ? '' : modeObj.name;
-    const targetLabel = target ? target.name : 'Any AI';
-    const repoCount = repoContext.getSelectedCount();
-
-    const parts = [fwLabel];
-    if (modeLabel) parts.push(modeLabel);
-    parts.push(targetLabel);
-    if (repoCount > 0) parts.push(`${repoCount} code file${repoCount === 1 ? '' : 's'}`);
-    summaryEl.textContent = `Tune options · ${parts.join(' · ')}`;
-  }
-
   const repoContext: RepoContextController = initRepoContextUI({
     getPromptText: () => lastOptimized?.optimized || $<HTMLTextAreaElement>('opt-draft').value.trim(),
     onInsertPreset: text => {
@@ -182,7 +161,6 @@ export function initOptimizerView(deps: OptimizerViewDeps): OptimizerViewControl
     },
     onChange: () => {
       updateRepoIndicator();
-      updateTuneSummary();
       deps.onRepoContextChanged?.();
     }
   });
@@ -303,7 +281,7 @@ export function initOptimizerView(deps: OptimizerViewDeps): OptimizerViewControl
     const fwSelect = $<HTMLSelectElement>('opt-framework');
     const prevFw = fwSelect.value;
     fwSelect.innerHTML = [
-      '<option value="auto">Auto (recommended)</option>',
+      '<option value="auto">Auto (smart)</option>',
       ...frameworks.map(fw => `<option value="${escapeHtml(fw.id)}">${escapeHtml(getFrameworkDisplayName(fw.id, frameworks))}</option>`)
     ].join('');
     if (prevFw === 'auto' || frameworks.some(f => f.id === prevFw)) fwSelect.value = prevFw || 'auto';
@@ -324,17 +302,14 @@ export function initOptimizerView(deps: OptimizerViewDeps): OptimizerViewControl
     const savedTarget = String(loadSettings().preferredTarget || '');
     targetSelect.value = savedTarget && TARGET_PROFILES.some(p => p.id === savedTarget) ? savedTarget : '';
     refreshCustomLlmLabel();
-    updateTuneSummary();
   }
 
   function updateLiveDraftFeedback() {
     const draft = $<HTMLTextAreaElement>('opt-draft').value.trim();
     const selectedFw = $<HTMLSelectElement>('opt-framework').value;
     const scoreEl = $('opt-draft-score');
-    const fillEl = $('opt-draft-meter-fill');
     const tipsEl = $('opt-draft-tips');
     const warnEl = $('opt-secret-warning');
-    const intentBar = $('opt-intent-bar');
     const applyModeBtn = $<HTMLButtonElement>('opt-apply-mode-btn');
     const startersWrap = $('opt-starters');
 
@@ -343,43 +318,21 @@ export function initOptimizerView(deps: OptimizerViewDeps): OptimizerViewControl
     }
 
     if (!draft) {
-      scoreEl.textContent = 'Ready when you are';
-      fillEl.style.width = '0%';
-      delete fillEl.dataset.tier;
+      scoreEl.textContent = 'Ctrl/⌘ + Enter to optimize';
       tipsEl.innerHTML = '';
       warnEl.hidden = true;
-      intentBar.hidden = true;
-      intentBar.innerHTML = '';
       applyModeBtn.hidden = true;
       return;
     }
 
     const frameworks = loadFrameworks();
     const rec = recommendFramework(draft, frameworks, frameworks[0]?.id || 'smart-expand');
-    const intent = detectPromptIntent(draft, frameworks, frameworks[0]?.id || 'smart-expand');
     const resolvedId = selectedFw === 'auto' ? rec.frameworkId : selectedFw;
     const resolvedName = getFrameworkDisplayName(resolvedId, frameworks);
     const scored = scorePrompt(draft, { traitIds: contractTraitIds(resolvedId) });
     const strength = formatDraftStrength(scored.score, resolvedName, selectedFw === 'auto');
 
     scoreEl.textContent = strength.summaryText;
-    fillEl.style.width = `${strength.meterPercent}%`;
-    fillEl.dataset.tier = strength.tier;
-
-    // Quiet unboxed inline metadata (no dangling separators or raw internal jargon)
-    const cleanReason = intent.reasons.length
-      ? intent.reasons[0].replace(/^Intent:\s*/i, '')
-      : '';
-    if (cleanReason) {
-      intentBar.innerHTML = `<span class="pc-intent-reason">Detected: ${escapeHtml(cleanReason)}</span>`;
-      intentBar.hidden = false;
-    } else if (intent.intent) {
-      intentBar.innerHTML = `<span class="pc-intent-reason">Detected: ${escapeHtml(intent.intent)}</span>`;
-      intentBar.hidden = false;
-    } else {
-      intentBar.innerHTML = '';
-      intentBar.hidden = true;
-    }
 
     const currentMode = $<HTMLSelectElement>('opt-mode').value;
     const recModeObj = MODES.find(m => m.id === rec.modeId);
@@ -482,6 +435,7 @@ export function initOptimizerView(deps: OptimizerViewDeps): OptimizerViewControl
     const diffEl = $('opt-diff-view');
 
     outEl.hidden = nextMode !== 'preview';
+    outEl.classList.toggle('is-empty', !hasOutput);
     editEl.hidden = !hasOutput || nextMode !== 'edit';
     diffEl.hidden = !hasOutput || nextMode !== 'diff';
 
@@ -505,6 +459,7 @@ export function initOptimizerView(deps: OptimizerViewDeps): OptimizerViewControl
   function setOutputActionsEnabled(enabled: boolean) {
     $<HTMLButtonElement>('opt-copy-btn').disabled = !enabled;
     $<HTMLButtonElement>('opt-save-btn').disabled = !enabled;
+    $<HTMLButtonElement>('opt-iterate-btn').disabled = !enabled;
     $<HTMLButtonElement>('opt-to-chain-btn').disabled = !enabled;
     $<HTMLButtonElement>('opt-clear-btn').disabled = !enabled;
     const launchTrigger = $('opt-launch-trigger');
@@ -537,11 +492,34 @@ export function initOptimizerView(deps: OptimizerViewDeps): OptimizerViewControl
     lastOptimized = null;
     currentVariants = [];
     $('opt-variants-box').hidden = true;
-    $('opt-output').textContent = 'Paste a rough prompt on the left (or click an example) and press Optimize.';
+    $('opt-output').textContent = 'Your sharpened prompt will appear here. Paste a rough request on the left or pick an example to begin.';
     $<HTMLTextAreaElement>('opt-output-edit').value = '';
     setOutputActionsEnabled(false);
     updateOutputMetaAndChanges();
     setOutputViewMode('preview');
+  }
+
+  // Live instant re-optimization when tuning options change while an Instant output is already visible
+  function refreshInstantIfActive() {
+    if (!lastOptimized || engineMode !== 'offline' || optimizeBusy) return;
+    const draft = $<HTMLTextAreaElement>('opt-draft').value.trim();
+    if (!draft) return;
+    const frameworks = loadFrameworks();
+    const selectedFw = $<HTMLSelectElement>('opt-framework').value;
+    const frameworkId = selectedFw === 'auto'
+      ? chooseFramework(draft, frameworks, frameworks[0]?.id || 'smart-expand')
+      : selectedFw;
+    const modeId = $<HTMLSelectElement>('opt-mode').value;
+    const deepen = $<HTMLInputElement>('opt-deepen-toggle').checked;
+    const targetProfile = getSelectedTargetProfile();
+    const output = generateOfflineOptimization(draft, frameworkId, frameworks, {
+      modeId,
+      deepen,
+      targetNote: targetProfile?.offlineNote
+    });
+    currentVariants = [];
+    $('opt-variants-box').hidden = true;
+    renderOptimizationResult(draft, output, frameworkId, 'offline', targetProfile?.name);
   }
 
   function renderVariantTabs(draft: string) {
@@ -1042,18 +1020,21 @@ export function initOptimizerView(deps: OptimizerViewDeps): OptimizerViewControl
   $('opt-draft').addEventListener('input', updateLiveDraftFeedback);
   $('opt-framework').addEventListener('change', () => {
     updateLiveDraftFeedback();
-    updateTuneSummary();
+    refreshInstantIfActive();
   });
   $('opt-mode').addEventListener('change', () => {
     updateLiveDraftFeedback();
-    updateTuneSummary();
+    refreshInstantIfActive();
+  });
+  $('opt-deepen-toggle').addEventListener('change', () => {
+    refreshInstantIfActive();
   });
   $('opt-target').addEventListener('change', () => {
     const targetId = $<HTMLSelectElement>('opt-target').value;
     saveLocalSettings({ preferredTarget: targetId });
     deps.onSettingsDirty();
     deps.scheduleAutoSync('target model');
-    updateTuneSummary();
+    refreshInstantIfActive();
     const profile = getSelectedTargetProfile();
     if (profile) toast(`Tuned for ${profile.name}`, 'neutral');
   });
@@ -1062,7 +1043,7 @@ export function initOptimizerView(deps: OptimizerViewDeps): OptimizerViewControl
     if (!modeId) return;
     $<HTMLSelectElement>('opt-mode').value = modeId;
     updateLiveDraftFeedback();
-    updateTuneSummary();
+    refreshInstantIfActive();
     toast(`Task switched to ${MODES.find(m => m.id === modeId)?.name || modeId}`, 'neutral');
   });
   $('opt-draft').addEventListener('keydown', e => {
@@ -1157,6 +1138,23 @@ export function initOptimizerView(deps: OptimizerViewDeps): OptimizerViewControl
     deps.scheduleAutoSync('saved prompt');
   });
 
+  $('opt-iterate-btn').addEventListener('click', () => {
+    if (!lastOptimized) return;
+    const draftEl = $<HTMLTextAreaElement>('opt-draft');
+    const prevDraft = draftEl.value;
+    draftEl.value = lastOptimized.optimized;
+    draftEl.focus();
+    updateLiveDraftFeedback();
+    toast('Moved improved prompt into Draft', 'neutral', {
+      actionLabel: 'Undo',
+      onAction: () => {
+        draftEl.value = prevDraft;
+        updateLiveDraftFeedback();
+        toast('Restored previous draft', 'neutral');
+      }
+    });
+  });
+
   $('opt-to-chain-btn').addEventListener('click', () => {
     if (!lastOptimized) return;
     deps.onSendToChain?.(lastOptimized.optimized, lastOptimized.framework);
@@ -1205,12 +1203,12 @@ export function initOptimizerView(deps: OptimizerViewDeps): OptimizerViewControl
       saveLocalSettings({ preferredTarget: profileId });
       deps.onSettingsDirty();
       deps.scheduleAutoSync('target model');
-      updateTuneSummary();
+      refreshInstantIfActive();
     },
     setFramework: frameworkId => {
       $<HTMLSelectElement>('opt-framework').value = frameworkId;
       updateLiveDraftFeedback();
-      updateTuneSummary();
+      refreshInstantIfActive();
     },
     openRepoModal: () => repoContext.open(),
     closeRepoModal: () => repoContext.close(),

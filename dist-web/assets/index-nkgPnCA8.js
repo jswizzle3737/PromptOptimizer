@@ -2546,6 +2546,12 @@ function createFirebaseSync(sdk) {
     auth,
     firebaseConfig,
     signInWithGoogle,
+    signUpWithEmail,
+    signInWithEmail,
+    sendPasswordReset,
+    resendVerificationEmail,
+    refreshEmailVerification,
+    supportsGoogleSignIn = typeof signInWithGoogle === "function",
     logOut,
     subscribeAuth,
     onConnectionStateChange,
@@ -2616,7 +2622,7 @@ function createFirebaseSync(sdk) {
   }
   function requireUid(user) {
     const active = auth.currentUser;
-    if (!(active == null ? void 0 : active.uid)) throw new Error("Sign in with Google to use cloud sync.");
+    if (!(active == null ? void 0 : active.uid)) throw new Error("Sign in to use cloud sync.");
     if (active.uid !== (user == null ? void 0 : user.uid)) throw new Error("Account changed. Restart cloud sync.");
     if (active.emailVerified !== true || user.emailVerified !== true) {
       throw new Error("auth/email-not-verified");
@@ -3295,8 +3301,15 @@ function createFirebaseSync(sdk) {
     };
   }
   return {
+    auth,
     firebaseConfig,
     signInWithGoogle,
+    supportsGoogleSignIn: Boolean(supportsGoogleSignIn),
+    signUpWithEmail,
+    signInWithEmail,
+    sendPasswordReset,
+    resendVerificationEmail,
+    refreshEmailVerification,
     logOut,
     subscribeAuth,
     onConnectionStateChange,
@@ -3951,10 +3964,15 @@ function createSyncController(deps) {
     if (signedIn) setSyncHelpLink(null);
     const nameEl = $("account-name");
     const avatar = $("account-avatar");
+    const triggerLabel = document.getElementById("sync-trigger-label");
     if (signedIn && currentUser) {
-      nameEl.textContent = currentUser.displayName || "Signed in";
+      const displayName = currentUser.displayName || "Signed in";
+      nameEl.textContent = displayName;
       nameEl.title = currentUser.email || "";
       nameEl.hidden = false;
+      if (triggerLabel) {
+        triggerLabel.textContent = displayName.split(/\s+/)[0] || "Synced";
+      }
       if (typeof currentUser.photoURL === "string" && /^https:\/\//i.test(currentUser.photoURL)) {
         avatar.src = currentUser.photoURL;
         avatar.hidden = false;
@@ -3965,6 +3983,9 @@ function createSyncController(deps) {
       nameEl.hidden = true;
       nameEl.title = "";
       avatar.hidden = true;
+      if (triggerLabel) {
+        triggerLabel.textContent = "Sync";
+      }
     }
     setSyncBusy(syncBusy);
   }
@@ -6116,25 +6137,6 @@ function initOptimizerView(deps) {
     refreshEngineReadinessBadges();
     if (engineMode === "custom") setEngineMode("custom");
   }
-  function updateTuneSummary() {
-    var _a, _b;
-    const summaryEl = $("opt-tune-summary");
-    if (!summaryEl) return;
-    const frameworks = loadFrameworks();
-    const fwVal = ((_a = $("opt-framework")) == null ? void 0 : _a.value) || "auto";
-    const modeVal = ((_b = $("opt-mode")) == null ? void 0 : _b.value) || "auto";
-    const target = getSelectedTargetProfile();
-    const fwLabel = fwVal === "auto" ? "Auto style" : getFrameworkDisplayName(fwVal, frameworks);
-    const modeObj = MODES.find((m) => m.id === modeVal);
-    const modeLabel = modeVal === "auto" || !modeObj ? "" : modeObj.name;
-    const targetLabel = target ? target.name : "Any AI";
-    const repoCount = repoContext.getSelectedCount();
-    const parts = [fwLabel];
-    if (modeLabel) parts.push(modeLabel);
-    parts.push(targetLabel);
-    if (repoCount > 0) parts.push(`${repoCount} code file${repoCount === 1 ? "" : "s"}`);
-    summaryEl.textContent = `Tune options · ${parts.join(" · ")}`;
-  }
   const repoContext = initRepoContextUI({
     getPromptText: () => (lastOptimized == null ? void 0 : lastOptimized.optimized) || $("opt-draft").value.trim(),
     onInsertPreset: (text) => {
@@ -6144,7 +6146,6 @@ function initOptimizerView(deps) {
     onChange: () => {
       var _a;
       updateRepoIndicator();
-      updateTuneSummary();
       (_a = deps.onRepoContextChanged) == null ? void 0 : _a.call(deps);
     }
   });
@@ -6272,51 +6273,33 @@ function initOptimizerView(deps) {
     const savedTarget = String(loadSettings().preferredTarget || "");
     targetSelect.value = savedTarget && TARGET_PROFILES.some((p) => p.id === savedTarget) ? savedTarget : "";
     refreshCustomLlmLabel();
-    updateTuneSummary();
   }
   function updateLiveDraftFeedback() {
-    var _a, _b;
+    var _a;
     const draft = $("opt-draft").value.trim();
     const selectedFw = $("opt-framework").value;
     const scoreEl = $("opt-draft-score");
-    const fillEl = $("opt-draft-meter-fill");
     const tipsEl = $("opt-draft-tips");
     const warnEl = $("opt-secret-warning");
-    const intentBar = $("opt-intent-bar");
     const applyModeBtn = $("opt-apply-mode-btn");
     const startersWrap = $("opt-starters");
     if (startersWrap) {
       startersWrap.hidden = Boolean(draft);
     }
     if (!draft) {
-      scoreEl.textContent = "Ready when you are";
-      fillEl.style.width = "0%";
-      delete fillEl.dataset.tier;
+      scoreEl.textContent = "Ctrl/⌘ + Enter to optimize";
       tipsEl.innerHTML = "";
       warnEl.hidden = true;
-      intentBar.hidden = true;
-      intentBar.innerHTML = "";
       applyModeBtn.hidden = true;
       return;
     }
     const frameworks = loadFrameworks();
     const rec = recommendFramework(draft, frameworks, ((_a = frameworks[0]) == null ? void 0 : _a.id) || "smart-expand");
-    const intent = detectPromptIntent(draft, frameworks, ((_b = frameworks[0]) == null ? void 0 : _b.id) || "smart-expand");
     const resolvedId = selectedFw === "auto" ? rec.frameworkId : selectedFw;
     const resolvedName = getFrameworkDisplayName(resolvedId, frameworks);
     const scored = scorePrompt(draft, { traitIds: contractTraitIds(resolvedId) });
     const strength = formatDraftStrength(scored.score, resolvedName, selectedFw === "auto");
     scoreEl.textContent = strength.summaryText;
-    fillEl.style.width = `${strength.meterPercent}%`;
-    fillEl.dataset.tier = strength.tier;
-    const cleanReason = intent.reasons.length ? intent.reasons[0].replace(/^Intent:\s*/i, "") : "";
-    if (cleanReason) {
-      intentBar.innerHTML = `<span class="pc-intent-reason">Detected: ${escapeHtml(cleanReason)}</span>`;
-      intentBar.hidden = false;
-    } else {
-      intentBar.innerHTML = `<span class="pc-intent-reason">Detected: ${escapeHtml(intent.intent)}</span>`;
-      intentBar.hidden = false;
-    }
     const currentMode = $("opt-mode").value;
     const recModeObj = MODES.find((m) => m.id === rec.modeId);
     if (recModeObj && rec.modeId !== currentMode) {
@@ -6409,6 +6392,7 @@ function initOptimizerView(deps) {
     const editEl = $("opt-output-edit");
     const diffEl = $("opt-diff-view");
     outEl.hidden = nextMode !== "preview";
+    outEl.classList.toggle("is-empty", !hasOutput);
     editEl.hidden = !hasOutput || nextMode !== "edit";
     diffEl.hidden = !hasOutput || nextMode !== "diff";
     if (hasOutput && lastOptimized) {
@@ -6428,6 +6412,7 @@ function initOptimizerView(deps) {
   function setOutputActionsEnabled(enabled) {
     $("opt-copy-btn").disabled = !enabled;
     $("opt-save-btn").disabled = !enabled;
+    $("opt-iterate-btn").disabled = !enabled;
     $("opt-to-chain-btn").disabled = !enabled;
     $("opt-clear-btn").disabled = !enabled;
     const launchTrigger = $("opt-launch-trigger");
@@ -6451,11 +6436,31 @@ function initOptimizerView(deps) {
     lastOptimized = null;
     currentVariants = [];
     $("opt-variants-box").hidden = true;
-    $("opt-output").textContent = "Paste a rough prompt on the left (or click an example) and press Optimize.";
+    $("opt-output").textContent = "Your sharpened prompt will appear here. Paste a rough request on the left or pick an example to begin.";
     $("opt-output-edit").value = "";
     setOutputActionsEnabled(false);
     updateOutputMetaAndChanges();
     setOutputViewMode("preview");
+  }
+  function refreshInstantIfActive() {
+    var _a;
+    if (!lastOptimized || engineMode !== "offline" || optimizeBusy) return;
+    const draft = $("opt-draft").value.trim();
+    if (!draft) return;
+    const frameworks = loadFrameworks();
+    const selectedFw = $("opt-framework").value;
+    const frameworkId = selectedFw === "auto" ? chooseFramework(draft, frameworks, ((_a = frameworks[0]) == null ? void 0 : _a.id) || "smart-expand") : selectedFw;
+    const modeId = $("opt-mode").value;
+    const deepen = $("opt-deepen-toggle").checked;
+    const targetProfile = getSelectedTargetProfile();
+    const output = generateOfflineOptimization(draft, frameworkId, frameworks, {
+      modeId,
+      deepen,
+      targetNote: targetProfile == null ? void 0 : targetProfile.offlineNote
+    });
+    currentVariants = [];
+    $("opt-variants-box").hidden = true;
+    renderOptimizationResult(draft, output, frameworkId, "offline", targetProfile == null ? void 0 : targetProfile.name);
   }
   function renderVariantTabs(draft) {
     const box = $("opt-variants-box");
@@ -6911,18 +6916,21 @@ function initOptimizerView(deps) {
   $("opt-draft").addEventListener("input", updateLiveDraftFeedback);
   $("opt-framework").addEventListener("change", () => {
     updateLiveDraftFeedback();
-    updateTuneSummary();
+    refreshInstantIfActive();
   });
   $("opt-mode").addEventListener("change", () => {
     updateLiveDraftFeedback();
-    updateTuneSummary();
+    refreshInstantIfActive();
+  });
+  $("opt-deepen-toggle").addEventListener("change", () => {
+    refreshInstantIfActive();
   });
   $("opt-target").addEventListener("change", () => {
     const targetId = $("opt-target").value;
     saveLocalSettings({ preferredTarget: targetId });
     deps.onSettingsDirty();
     deps.scheduleAutoSync("target model");
-    updateTuneSummary();
+    refreshInstantIfActive();
     const profile = getSelectedTargetProfile();
     if (profile) toast(`Tuned for ${profile.name}`, "neutral");
   });
@@ -6932,7 +6940,7 @@ function initOptimizerView(deps) {
     if (!modeId) return;
     $("opt-mode").value = modeId;
     updateLiveDraftFeedback();
-    updateTuneSummary();
+    refreshInstantIfActive();
     toast(`Task switched to ${((_a = MODES.find((m) => m.id === modeId)) == null ? void 0 : _a.name) || modeId}`, "neutral");
   });
   $("opt-draft").addEventListener("keydown", (e) => {
@@ -7024,6 +7032,22 @@ function initOptimizerView(deps) {
     toast("Saved to prompt library");
     deps.scheduleAutoSync("saved prompt");
   });
+  $("opt-iterate-btn").addEventListener("click", () => {
+    if (!lastOptimized) return;
+    const draftEl = $("opt-draft");
+    const prevDraft = draftEl.value;
+    draftEl.value = lastOptimized.optimized;
+    draftEl.focus();
+    updateLiveDraftFeedback();
+    toast("Moved improved prompt into Draft", "neutral", {
+      actionLabel: "Undo",
+      onAction: () => {
+        draftEl.value = prevDraft;
+        updateLiveDraftFeedback();
+        toast("Restored previous draft", "neutral");
+      }
+    });
+  });
   $("opt-to-chain-btn").addEventListener("click", () => {
     var _a;
     if (!lastOptimized) return;
@@ -7064,12 +7088,12 @@ function initOptimizerView(deps) {
       saveLocalSettings({ preferredTarget: profileId });
       deps.onSettingsDirty();
       deps.scheduleAutoSync("target model");
-      updateTuneSummary();
+      refreshInstantIfActive();
     },
     setFramework: (frameworkId) => {
       $("opt-framework").value = frameworkId;
       updateLiveDraftFeedback();
-      updateTuneSummary();
+      refreshInstantIfActive();
     },
     openRepoModal: () => repoContext.open(),
     closeRepoModal: () => repoContext.close(),
@@ -7177,19 +7201,29 @@ function initLibraryView(deps) {
       const card = document.createElement("article");
       card.className = `pc-saved${item.pinned ? " is-pinned" : ""}${selectedIds.has(item.id) ? " is-selected" : ""}`;
       const fwLabel = getFrameworkDisplayName(item.framework || "custom", frameworks);
-      const labelBadges = (item.labels || []).map((l) => `<span class="pc-badge pc-badge--mono">${escapeHtml(l)}</span>`).join("");
       const updatedStr = item.updatedAt ? new Date(item.updatedAt).toLocaleDateString() : "";
       const vars = parseTemplateVariables(item.text);
-      const varBadge = vars.length ? `<span class="pc-var-tag" title="Typed variables: ${escapeHtml(vars.map((v) => v.raw).join(", "))}">${vars.length} var${vars.length === 1 ? "" : "s"}</span>` : "";
       const verCount = Array.isArray(item.versions) ? item.versions.length : 0;
-      const verBadge = verCount > 0 ? `<span class="pc-ver-tag" title="${verCount} saved snapshot${verCount === 1 ? "" : "s"}">v${verCount + 1}</span>` : "";
+      const metaParts = [escapeHtml(fwLabel)];
+      if (updatedStr) metaParts.push(escapeHtml(updatedStr));
+      if (vars.length) {
+        metaParts.push(
+          `<span class="po-inline-meta__accent" title="Typed variables: ${escapeHtml(vars.map((v) => v.raw).join(", "))}">${vars.length} variable${vars.length === 1 ? "" : "s"}</span>`
+        );
+      }
+      if (verCount > 0) {
+        metaParts.push(`<span title="${verCount} saved snapshot${verCount === 1 ? "" : "s"}">v${verCount + 1}</span>`);
+      }
+      if ((item.labels || []).length) {
+        metaParts.push(escapeHtml((item.labels || []).join(", ")));
+      }
       card.innerHTML = `
         <div class="pc-saved__head">
           <div class="pc-saved__lead">
             <input type="checkbox" class="pc-saved__check" data-act="select" ${selectedIds.has(item.id) ? "checked" : ""} aria-label="Select '${escapeHtml(item.title)}'">
             <div class="pc-saved__title-block">
               <h3 class="pc-saved__title">${escapeHtml(item.title)}</h3>
-              <span class="pc-saved__meta">${escapeHtml(fwLabel)}${updatedStr ? ` · ${escapeHtml(updatedStr)}` : ""} ${varBadge} ${verBadge}</span>
+              <span class="pc-saved__meta">${metaParts.join(" · ")}</span>
             </div>
           </div>
           <div class="pc-saved__actions">
@@ -7224,7 +7258,6 @@ function initLibraryView(deps) {
             </details>
           </div>
         </div>
-        ${labelBadges ? `<div class="pc-saved__labels">${labelBadges}</div>` : ""}
         <p class="pc-saved__text">${escapeHtml(String(item.text ?? "").replace(/\n{2,}/g, "\n"))}</p>
       `;
       const menuDetails = card.querySelector(".pc-card-menu");
@@ -7791,18 +7824,19 @@ function initChainsView(deps) {
     for (const chain of filtered) {
       const card = document.createElement("article");
       card.className = `pc-saved${chain.pinned ? " is-pinned" : ""}`;
-      const labelBadges = (chain.labels || []).map((l) => `<span class="pc-badge pc-badge--mono">${escapeHtml(l)}</span>`).join("");
-      const stepPills = chain.steps.map((s, idx) => {
-        const cleanTitle = s.title.replace(/^\s*\d+[.):-]\s+/, "");
-        return `<span class="pc-chain-step-pill">${idx + 1}. ${escapeHtml(cleanTitle)} → {{${escapeHtml(s.outputVar)}}}</span>`;
-      }).join("");
+      const stepFlow = chain.steps.map((s, idx) => `${idx + 1}. ${s.title.replace(/^\s*\d+[.):-]\s+/, "")}`).join("  →  ");
       const updatedStr = chain.updatedAt ? new Date(chain.updatedAt).toLocaleDateString() : "";
+      const metaParts = [
+        `${chain.steps.length} step${chain.steps.length === 1 ? "" : "s"}`,
+        updatedStr || "",
+        (chain.labels || []).length ? (chain.labels || []).join(", ") : ""
+      ].filter(Boolean);
       card.innerHTML = `
         <div class="pc-saved__head">
           <div class="pc-saved__lead">
             <div class="pc-saved__title-block">
               <h3 class="pc-saved__title">${escapeHtml(chain.title)}</h3>
-              <span class="pc-saved__meta">${chain.steps.length} step${chain.steps.length === 1 ? "" : "s"}${updatedStr ? ` · ${escapeHtml(updatedStr)}` : ""}</span>
+              <span class="pc-saved__meta">${escapeHtml(metaParts.join(" · "))}</span>
             </div>
           </div>
           <div class="pc-saved__actions">
@@ -7810,32 +7844,52 @@ function initChainsView(deps) {
               ${icon("zap", { size: 13 })}
               <span>Run</span>
             </button>
-            <button type="button" class="pc-icon-btn${chain.pinned ? " is-pinned" : ""}" data-act="pin" aria-label="${chain.pinned ? "Unpin" : "Pin"} '${escapeHtml(chain.title)}'" aria-pressed="${Boolean(chain.pinned)}" title="${chain.pinned ? "Unpin" : "Pin favorite"}">
-              ${icon("pin", { size: 14 })}
-            </button>
-            <button type="button" class="pc-icon-btn" data-act="duplicate" aria-label="Duplicate '${escapeHtml(chain.title)}'" title="Duplicate">
-              ${icon("copy", { size: 14 })}
-            </button>
-            <button type="button" class="pc-icon-btn" data-act="edit" aria-label="Edit '${escapeHtml(chain.title)}'" title="Edit">
-              ${icon("edit", { size: 14 })}
-            </button>
-            <button type="button" class="pc-icon-btn" data-act="delete" aria-label="Delete '${escapeHtml(chain.title)}'" title="Delete">
-              ${icon("trash", { size: 14 })}
-            </button>
+            <details class="pc-card-menu">
+              <summary class="pc-card-menu__trigger" aria-label="More actions for '${escapeHtml(chain.title)}'" title="More actions">⋯</summary>
+              <div class="pc-card-menu__list" role="menu">
+                <button type="button" class="pc-card-menu__item" role="menuitem" data-act="pin">
+                  ${icon("pin", { size: 13 })}
+                  <span>${chain.pinned ? "Unpin" : "Pin to top"}</span>
+                </button>
+                <button type="button" class="pc-card-menu__item" role="menuitem" data-act="edit">
+                  ${icon("edit", { size: 13 })}
+                  <span>Edit</span>
+                </button>
+                <button type="button" class="pc-card-menu__item" role="menuitem" data-act="duplicate">
+                  ${icon("copy", { size: 13 })}
+                  <span>Duplicate</span>
+                </button>
+                <button type="button" class="pc-card-menu__item pc-card-menu__item--danger" role="menuitem" data-act="delete">
+                  ${icon("trash", { size: 13 })}
+                  <span>Delete</span>
+                </button>
+              </div>
+            </details>
           </div>
         </div>
         ${chain.description ? `<p class="pc-saved__text">${escapeHtml(chain.description)}</p>` : ""}
-        <div class="pc-chain-steps-preview">${stepPills}</div>
-        ${labelBadges ? `<div class="pc-saved__labels">${labelBadges}</div>` : ""}
+        <p class="po-chain-flow">${escapeHtml(stepFlow)}</p>
       `;
+      const menuDetails = card.querySelector(".pc-card-menu");
+      const closeMenu = () => {
+        if (menuDetails) menuDetails.open = false;
+      };
+      menuDetails == null ? void 0 : menuDetails.addEventListener("toggle", () => {
+        if (!menuDetails.open) return;
+        listEl.querySelectorAll(".pc-card-menu[open]").forEach((other) => {
+          if (other !== menuDetails) other.open = false;
+        });
+      });
       card.querySelector('[data-act="run"]').addEventListener("click", () => openRunner(chain));
       card.querySelector('[data-act="pin"]').addEventListener("click", () => {
+        closeMenu();
         const next = togglePinLocalChain(chain.id);
         render();
         toast(next.pinned ? "Chain pinned" : "Chain unpinned", "neutral");
         deps.scheduleAutoSync("chain pin");
       });
       card.querySelector('[data-act="duplicate"]').addEventListener("click", () => {
+        closeMenu();
         try {
           const copy = duplicateLocalChain(chain.id);
           render();
@@ -7845,8 +7899,12 @@ function initChainsView(deps) {
           toast(err instanceof Error ? err.message : "Duplicate failed", "danger");
         }
       });
-      card.querySelector('[data-act="edit"]').addEventListener("click", () => openEditor(chain));
+      card.querySelector('[data-act="edit"]').addEventListener("click", () => {
+        closeMenu();
+        openEditor(chain);
+      });
       card.querySelector('[data-act="delete"]').addEventListener("click", () => {
+        closeMenu();
         const deletedCopy = { ...chain, steps: chain.steps.map((s) => ({ ...s })) };
         deleteLocalChain(chain.id);
         render();
@@ -8583,7 +8641,6 @@ function initFrameworksView(deps) {
       const card = document.createElement("div");
       card.className = "pc-framework";
       card.innerHTML = `
-        <span class="pc-framework__glyph">${icon(iconValue(fw.icon), { size: 16 })}</span>
         <div class="pc-framework__body">
           <div class="pc-framework__title">
             <span class="pc-framework__name">${escapeHtml(fw.name)}</span>
@@ -8722,19 +8779,30 @@ function initHistoryPreferencesView(deps) {
   function renderHistory() {
     const entries = loadHistory();
     const listEl = $("hist-list");
+    const searchEl = $("hist-search");
+    const query = ((searchEl == null ? void 0 : searchEl.value) || "").trim().toLowerCase();
     listEl.innerHTML = "";
-    if (!entries.length) {
-      listEl.innerHTML = `
-        <div class="pc-library__empty">
-          <strong>No optimization history yet</strong>
-          Run a prompt in Quick optimizer or pull your synced history from Firebase.
-        </div>
-      `;
+    const frameworks = loadFrameworks();
+    const filtered = query ? entries.filter((item) => {
+      const fwLabel = getFrameworkDisplayName(item.framework || "smart-expand", frameworks).toLowerCase();
+      return String(item.original ?? "").toLowerCase().includes(query) || String(item.optimized ?? "").toLowerCase().includes(query) || fwLabel.includes(query) || String(item.engine ?? "").toLowerCase().includes(query);
+    }) : entries;
+    if (!filtered.length) {
+      listEl.innerHTML = entries.length ? `
+          <div class="pc-library__empty">
+            <strong>No matching history</strong>
+            Try a different search term to find past drafts or outputs.
+          </div>
+        ` : `
+          <div class="pc-library__empty">
+            <strong>No optimization history yet</strong>
+            Run a prompt in the optimizer or sign in to pull your synced history.
+          </div>
+        `;
       deps.onCountChanged();
       return;
     }
-    const frameworks = loadFrameworks();
-    for (const item of entries) {
+    for (const item of filtered) {
       const card = document.createElement("article");
       card.className = "pc-saved";
       const timeStr = new Date(item.timestamp).toLocaleString();
@@ -8742,25 +8810,27 @@ function initHistoryPreferencesView(deps) {
       const engineLabel = item.engine === "gemini" ? "Gemini AI" : item.engine === "custom" ? "Custom AI" : "Instant";
       card.innerHTML = `
         <div class="pc-saved__head">
-          <div class="pc-history-entry__meta">
-            <span class="pc-badge pc-badge--accent">${escapeHtml(fwLabel)}</span>
-            <span class="pc-badge">${escapeHtml(engineLabel)}</span>
-            <span class="pc-saved__meta">${escapeHtml(timeStr)}</span>
+          <div class="po-inline-meta">
+            <span class="po-inline-meta__accent">${escapeHtml(fwLabel)}</span>
+            <span aria-hidden="true">·</span>
+            <span>${escapeHtml(engineLabel)}</span>
+            <span aria-hidden="true">·</span>
+            <span>${escapeHtml(timeStr)}</span>
           </div>
           <div class="pc-saved__actions">
-            <button type="button" class="pc-btn pc-btn--ghost pc-btn--sm" data-act="reuse">Reuse</button>
+            <button type="button" class="pc-btn pc-btn--secondary pc-btn--sm" data-act="reuse">Reuse</button>
             <button type="button" class="pc-icon-btn" data-act="delete" aria-label="Delete history entry from ${escapeHtml(timeStr)}" title="Delete">
               ${icon("trash", { size: 14 })}
             </button>
           </div>
         </div>
-        <div class="pc-history-entry__grid">
-          <div class="pc-history-entry__pane">
-            <span class="pc-history-entry__label">Original</span>
+        <div class="po-history-grid">
+          <div class="po-history-col">
+            <span class="po-history-col__label">Draft</span>
             <p class="pc-saved__text">${escapeHtml(String(item.original ?? "").replace(/\n{2,}/g, "\n"))}</p>
           </div>
-          <div class="pc-history-entry__pane">
-            <span class="pc-history-entry__label">Optimized</span>
+          <div class="po-history-col">
+            <span class="po-history-col__label">Improved</span>
             <p class="pc-saved__text">${escapeHtml(String(item.optimized ?? "").replace(/\n{2,}/g, "\n"))}</p>
           </div>
         </div>
@@ -8846,7 +8916,7 @@ function initHistoryPreferencesView(deps) {
     if (showToast) toast("Settings saved");
     deps.scheduleAutoSync("preferences");
   }
-  $("pref-save-btn").addEventListener("click", () => persistPreferences(true));
+  $("hist-search").addEventListener("input", renderHistory);
   [
     "pref-intensity",
     "pref-language",
@@ -9038,7 +9108,13 @@ function boot() {
   for (const id of TABS) {
     $(`tab-${id}`).addEventListener("click", () => activateTab(id));
   }
-  bindTablistKeyboard($("workspace-tablist"), "vertical");
+  bindTablistKeyboard($("workspace-tablist"), "horizontal");
+  document.addEventListener("click", (e) => {
+    const syncPop = document.getElementById("sync-popover");
+    if ((syncPop == null ? void 0 : syncPop.open) && !syncPop.contains(e.target)) {
+      syncPop.open = false;
+    }
+  });
   const historyPrefsView = initHistoryPreferencesView({
     onCountChanged: updateNavCounts,
     onReuseHistory: (original, optimized, framework, engine) => {

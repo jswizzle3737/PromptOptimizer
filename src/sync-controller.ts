@@ -179,10 +179,15 @@ export function createSyncController(deps: SyncControllerDeps): SyncController {
 
     const nameEl = $('account-name');
     const avatar = $<HTMLImageElement>('account-avatar');
+    const triggerLabel = document.getElementById('sync-trigger-label');
     if (signedIn && currentUser) {
-      nameEl.textContent = currentUser.displayName || 'Signed in';
+      const displayName = currentUser.displayName || 'Signed in';
+      nameEl.textContent = displayName;
       nameEl.title = currentUser.email || '';
       nameEl.hidden = false;
+      if (triggerLabel) {
+        triggerLabel.textContent = displayName.split(/\s+/)[0] || 'Synced';
+      }
       if (typeof currentUser.photoURL === 'string' && /^https:\/\//i.test(currentUser.photoURL)) {
         avatar.src = currentUser.photoURL;
         avatar.hidden = false;
@@ -193,6 +198,9 @@ export function createSyncController(deps: SyncControllerDeps): SyncController {
       nameEl.hidden = true;
       nameEl.title = '';
       avatar.hidden = true;
+      if (triggerLabel) {
+        triggerLabel.textContent = 'Sync';
+      }
     }
     setSyncBusy(syncBusy);
   }

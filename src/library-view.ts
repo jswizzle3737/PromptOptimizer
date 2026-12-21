@@ -166,19 +166,23 @@ export function initLibraryView(deps: LibraryViewDeps): LibraryViewController {
       const card = document.createElement('article');
       card.className = `pc-saved${item.pinned ? ' is-pinned' : ''}${selectedIds.has(item.id) ? ' is-selected' : ''}`;
       const fwLabel = getFrameworkDisplayName(item.framework || 'custom', frameworks);
-      const labelBadges = (item.labels || [])
-        .map(l => `<span class="pc-badge pc-badge--mono">${escapeHtml(l)}</span>`)
-        .join('');
       const updatedStr = item.updatedAt ? new Date(item.updatedAt).toLocaleDateString() : '';
-
       const vars = parseTemplateVariables(item.text);
-      const varBadge = vars.length
-        ? `<span class="pc-var-tag" title="Typed variables: ${escapeHtml(vars.map(v => v.raw).join(', '))}">${vars.length} var${vars.length === 1 ? '' : 's'}</span>`
-        : '';
       const verCount = Array.isArray(item.versions) ? item.versions.length : 0;
-      const verBadge = verCount > 0
-        ? `<span class="pc-ver-tag" title="${verCount} saved snapshot${verCount === 1 ? '' : 's'}">v${verCount + 1}</span>`
-        : '';
+
+      const metaParts: string[] = [escapeHtml(fwLabel)];
+      if (updatedStr) metaParts.push(escapeHtml(updatedStr));
+      if (vars.length) {
+        metaParts.push(
+          `<span class="po-inline-meta__accent" title="Typed variables: ${escapeHtml(vars.map(v => v.raw).join(', '))}">${vars.length} variable${vars.length === 1 ? '' : 's'}</span>`
+        );
+      }
+      if (verCount > 0) {
+        metaParts.push(`<span title="${verCount} saved snapshot${verCount === 1 ? '' : 's'}">v${verCount + 1}</span>`);
+      }
+      if ((item.labels || []).length) {
+        metaParts.push(escapeHtml((item.labels || []).join(', ')));
+      }
 
       card.innerHTML = `
         <div class="pc-saved__head">
@@ -186,7 +190,7 @@ export function initLibraryView(deps: LibraryViewDeps): LibraryViewController {
             <input type="checkbox" class="pc-saved__check" data-act="select" ${selectedIds.has(item.id) ? 'checked' : ''} aria-label="Select '${escapeHtml(item.title)}'">
             <div class="pc-saved__title-block">
               <h3 class="pc-saved__title">${escapeHtml(item.title)}</h3>
-              <span class="pc-saved__meta">${escapeHtml(fwLabel)}${updatedStr ? ` · ${escapeHtml(updatedStr)}` : ''} ${varBadge} ${verBadge}</span>
+              <span class="pc-saved__meta">${metaParts.join(' · ')}</span>
             </div>
           </div>
           <div class="pc-saved__actions">
@@ -223,7 +227,6 @@ export function initLibraryView(deps: LibraryViewDeps): LibraryViewController {
             </details>
           </div>
         </div>
-        ${labelBadges ? `<div class="pc-saved__labels">${labelBadges}</div>` : ''}
         <p class="pc-saved__text">${escapeHtml(String(item.text ?? '').replace(/\n{2,}/g, '\n'))}</p>
       `;
 
