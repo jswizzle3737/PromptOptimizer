@@ -111,14 +111,15 @@ export async function createApp(options: CreateAppOptions = {}) {
   async function requireAuthIfEnabled(req: express.Request, res: express.Response): Promise<boolean> {
     if (!requireApiAuth) return true;
     const authHeader = req.get('authorization') || '';
-    const match = authHeader.match(/^Bearer\s+(.+)$/i);
-    if (!match) {
+    const credentials = authHeader.slice(6);
+    const token = credentials.trim();
+    if (authHeader.slice(0, 6).toLowerCase() !== 'bearer' || !/^\s/.test(credentials) || !token) {
       res.status(401).json({ error: 'Sign in required to use server AI optimization.' });
       return false;
     }
     try {
       const verifier = options.verifyToken ?? ((tok: string) => verifyFirebaseIdToken(tok));
-      const user = await verifier(match[1].trim());
+      const user = await verifier(token);
       if (!user.emailVerified) {
         res.status(403).json({ error: 'Verified email required for server AI optimization.' });
         return false;
