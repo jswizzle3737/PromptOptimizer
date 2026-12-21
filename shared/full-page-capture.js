@@ -85,6 +85,7 @@ export function captureErrorMessage(error) {
     return 'Chrome does not allow screenshots of this page. Try a regular website.';
   }
   if (/too wide/i.test(text)) return 'This page is too wide to capture (over 8192 screen pixels across).';
+  if (/helper did not respond/i.test(text)) return 'The screenshot helper did not start. Reload the extension and try again.';
   if (/Another debugger/i.test(text)) return 'Close the other debugging tool on this tab and try again.';
   if (/No tab|tab was closed|Target closed|detached/i.test(text)) return 'The tab closed or changed during the screenshot.';
   return 'Screenshot failed: ' + (text || 'unknown error');
@@ -165,6 +166,20 @@ export function guardCapturePort(port, dbg = globalThis.chrome?.debugger, retryM
       release();
       if (captureOwners.get(id) === port) captureOwners.delete(id);
     }, retryMs);
+  });
+}
+
+/**
+ * Panel side of the handshake: resolve once the service worker owns `tabId`.
+ * Without that owner nothing would clean up after a closed panel, so refuse to capture.
+ */
+export function claimCapture(port, tabId, timeoutMs = 2000) {
+  return new Promise((resolve, reject) => {
+    const fail = () => { clearTimeout(timer); reject(new Error('Screenshot helper did not respond')); };
+    const timer = setTimeout(fail, timeoutMs);
+    port.onMessage.addListener(m => { if (m?.type === 'ready') { clearTimeout(timer); resolve(); } });
+    port.onDisconnect.addListener(fail);
+    port.postMessage({ type: 'start', tabId });
   });
 }
 

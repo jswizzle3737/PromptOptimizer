@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { planTiles, captureFullPage, captureErrorMessage, screenshotFileName, guardCapturePort } from '../shared/full-page-capture.js';
+import { planTiles, captureFullPage, captureErrorMessage, screenshotFileName, guardCapturePort, claimCapture } from '../shared/full-page-capture.js';
 
 test('a normal page is one image of one tile', () => {
   assert.deepEqual(planTiles(1280, 3000, 2), [{ y: 0, height: 3000, tiles: [{ y: 0, height: 3000 }] }]);
@@ -174,4 +174,24 @@ test('the worker confirms ownership before the panel attaches', () => {
 test('a 12000 px page at 5/3 stitches to exactly 20000 rows under per-tile rounding', () => {
   const tiles = planTiles(1280, 12000, 5 / 3).flatMap(seg => seg.tiles);
   assert.equal(tiles.reduce((rows, t) => rows + Math.round(t.height * 5 / 3), 0), 20000);
+});
+
+test('the panel attaches only after the worker confirms; otherwise it fails', async () => {
+  // Real round trip through the worker's guard.
+  const panelSide = fakePort(), workerSide = fakePort();
+  panelSide.postMessage = m => workerSide.send(m);
+  workerSide.postMessage = m => panelSide.send(m);
+  guardCapturePort(workerSide, { detach: () => Promise.resolve() }, 0);
+  await claimCapture(panelSide, 21, 50);
+  workerSide.send({ type: 'done' });
+
+  // Worker never answers (start delivered late or lost): no capture.
+  await assert.rejects(claimCapture(fakePort(), 22, 20), /did not respond/);
+
+  // Worker port drops before answering: no capture.
+  const dropped = fakePort();
+  const claim = claimCapture(dropped, 23, 1000);
+  dropped.close();
+  await assert.rejects(claim, /did not respond/);
+  assert.match(captureErrorMessage(new Error('Screenshot helper did not respond')), /did not start/);
 });

@@ -25,7 +25,7 @@ import { scorePrompt, contractTraitIds, reviewPromptIntent, intentReviewSummary 
 import { getTargetProfile, TARGET_PROFILES } from '../shared/target-profiles.js';
 import { createAdvancedControls, createResultTabs } from '../shared/pco-controls.js';
 import { GMAIL_ORIGIN } from '../shared/email-draft.js';
-import { captureFullPage, captureErrorMessage, screenshotFileName } from '../shared/full-page-capture.js';
+import { captureFullPage, captureErrorMessage, screenshotFileName, claimCapture } from '../shared/full-page-capture.js';
 
 import { requireProtectedStorageUI } from '../shared/storage-guard.js';
 
@@ -1537,12 +1537,8 @@ document.addEventListener('DOMContentLoaded', async () => {
     setStatus('Capturing the full page…');
     // Closing the panel ends this page before captureFullPage can detach; the service worker owns that cleanup.
     const guard = chrome.runtime.connect({ name: 'screenshot-capture' });
-    await new Promise(resolve => {
-      guard.onMessage.addListener(m => { if (m?.type === 'ready') resolve(); });
-      guard.postMessage({ type: 'start', tabId: tab.id });
-      setTimeout(resolve, 2000);
-    });
     try {
+      await claimCapture(guard, tab.id);
       const images = await captureFullPage(tab.id);
       const when = new Date();
       images.forEach((blob, i) => {
@@ -1558,7 +1554,7 @@ document.addEventListener('DOMContentLoaded', async () => {
       toast(message, 'danger');
       setStatus(message, 'danger');
     } finally {
-      guard.postMessage({ type: 'done' });
+      try { guard.postMessage({ type: 'done' }); } catch { /* worker port already closed */ }
       guard.disconnect();
       captureBtn.disabled = false;
     }
