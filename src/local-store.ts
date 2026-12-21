@@ -201,24 +201,38 @@ function writeJson(key: string, value: unknown) {
     jsonCache.set(key, { raw: serialized, parsed: value });
   } catch (err) {
     if (!isQuotaExceededError(err)) throw err;
-    // Free space by trimming oldest history entries first, then retry once
-    if (key !== KEYS.history) {
+    // Free space by trimming oldest history entries first, then retry
+    const retryWithHistoryCap = (cap: number): boolean => {
+      if (key === KEYS.history) return false;
       const existingHistory = readJson<unknown[]>(KEYS.history, []);
-      if (Array.isArray(existingHistory) && existingHistory.length > 20) {
-        const pruned = existingHistory.slice(0, 20);
-        const prunedRaw = JSON.stringify(pruned);
-        try {
-          localStorage.setItem(KEYS.history, prunedRaw);
-          jsonCache.set(KEYS.history, { raw: prunedRaw, parsed: pruned });
-        } catch {
-          // Ignore secondary failure while freeing room
-        }
+      if (!Array.isArray(existingHistory) || existingHistory.length <= cap) return false;
+      const sorted = existingHistory
+        .slice()
+        .sort((a, b) => (Number((b as { timestamp?: number })?.timestamp) || 0) - (Number((a as { timestamp?: number })?.timestamp) || 0));
+      const pruned = sorted.slice(0, cap);
+      const prunedRaw = JSON.stringify(pruned);
+      try {
+        localStorage.setItem(KEYS.history, prunedRaw);
+        jsonCache.set(KEYS.history, { raw: prunedRaw, parsed: pruned });
+        return true;
+      } catch {
+        return false;
       }
-    }
+    };
+    retryWithHistoryCap(20);
     try {
       localStorage.setItem(key, serialized);
       jsonCache.set(key, { raw: serialized, parsed: value });
-    } catch {
+    } catch (retryErr) {
+      if (isQuotaExceededError(retryErr) && retryWithHistoryCap(5)) {
+        try {
+          localStorage.setItem(key, serialized);
+          jsonCache.set(key, { raw: serialized, parsed: value });
+          return;
+        } catch {
+          // Fall through to user-facing full-storage message
+        }
+      }
       throw new Error('Browser storage is full. Export a JSON backup and clear old history or prompts to free space.');
     }
   }
@@ -489,7 +503,10 @@ export function loadHistory(): HistoryItem[] {
 
 export function saveLocalHistory(entries: HistoryItem[]): HistoryItem[] {
   const cap = clampMaxHistory(loadSettings().maxHistoryItems, 20);
-  const clean = entries.slice(0, cap).sort((a, b) => (b.timestamp || 0) - (a.timestamp || 0));
+  const clean = entries
+    .slice()
+    .sort((a, b) => (b.timestamp || 0) - (a.timestamp || 0))
+    .slice(0, cap);
   writeJson(KEYS.history, clean);
   return clean;
 }

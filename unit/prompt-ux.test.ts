@@ -59,6 +59,12 @@ test('applyQuickRefinement transforms output deterministically for all 4 refinem
 
   const shorter = applyQuickRefinement(base, 'shorter');
   assert.match(shorter.text, /concise/i);
+  assert.ok(shorter.text.length < base.length, 'Expected shorter refinement to reduce prompt length');
+
+  const alreadyConcise = 'Write a concise email asking my manager for Friday off to handle a family appointment.';
+  const conciseRes = applyQuickRefinement(alreadyConcise, 'shorter');
+  assert.ok(conciseRes.text.length <= alreadyConcise.length, 'Shorter must never lengthen an already concise prompt');
+  assert.equal(conciseRes.text, alreadyConcise);
 
   const specific = applyQuickRefinement(base, 'specific');
   assert.match(specific.text, /Specifics & Constraints/);

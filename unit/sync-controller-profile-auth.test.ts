@@ -238,3 +238,52 @@ test('profile editing updates user display name and re-renders initials avatar',
     dom.restore();
   }
 });
+
+test('profile save and email verification handle getter-only User objects and update auth autocomplete/ARIA', async () => {
+  const dom = setupMockDom();
+  try {
+    let verified = false;
+    let name = 'Init';
+    const user: any = { uid: 'u_ro', email: 'ro@example.com', photoURL: '' };
+    Object.defineProperty(user, 'emailVerified', { get: () => verified, enumerable: true });
+    Object.defineProperty(user, 'displayName', { get: () => name, enumerable: true });
+
+    const controller = createSyncController({
+      cloudSync: {
+        firebaseConfig: { projectId: 'prompt-e0dc6' },
+        subscribeAuth: cb => cb(user),
+        refreshEmailVerification: async () => {
+          verified = true;
+          return true;
+        },
+        updateUserDisplayName: async next => {
+          name = next;
+          return next;
+        },
+        ensureUserProfile: async () => {},
+        syncAll: async () => ({ syncedAt: Date.now(), counts: { prompts: 0, frameworks: 0, history: 0 } }),
+        logOut: async () => {}
+      },
+      toast: () => {},
+      applyThemeId: () => {},
+      renderAllViews: () => {},
+      store: makeStore()
+    });
+
+    controller.init();
+    dom.elements.get('sync-verify-refresh-btn')!.trigger('click');
+    await new Promise(r => setTimeout(r, 10));
+    assert.equal(dom.elements.get('sync-signed-in')!.hidden, false);
+
+    dom.elements.get('profile-edit-btn')!.trigger('click');
+    dom.elements.get('profile-name-input')!.value = 'ReadOnly Safe';
+    dom.elements.get('profile-edit-form')!.trigger('submit');
+    await new Promise(r => setTimeout(r, 10));
+    assert.equal(dom.elements.get('profile-display-name')!.textContent, 'ReadOnly Safe');
+
+    dom.elements.get('auth-mode-toggle')!.trigger('click');
+    assert.equal((dom.elements.get('auth-password') as any).autocomplete, 'new-password');
+  } finally {
+    dom.restore();
+  }
+});

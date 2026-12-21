@@ -126,7 +126,29 @@ export function createSyncController(deps: SyncControllerDeps): SyncController {
   })();
   let autoSyncTimer: ReturnType<typeof setTimeout> | undefined;
   let autoSyncQueued = false;
-  let localSettingsDirty = false;
+  let settingsDirtyGen = 0;
+  let lastSyncedSettingsGen = 0;
+  let verifiedOverrideUid: string | null = null;
+  let displayNameOverride: { uid: string; name: string } | null = null;
+
+  function clearUserOverrides() {
+    verifiedOverrideUid = null;
+    displayNameOverride = null;
+  }
+
+  function isUserEmailVerified(user: SyncUser | null): boolean {
+    if (!user) return false;
+    if (verifiedOverrideUid === user.uid) return true;
+    return user.emailVerified !== false;
+  }
+
+  function getUserDisplayName(user: SyncUser | null): string | null | undefined {
+    if (!user) return '';
+    if (displayNameOverride && displayNameOverride.uid === user.uid) {
+      return displayNameOverride.name;
+    }
+    return user.displayName;
+  }
 
   function getAuthErrorContext(authProvider?: 'google' | 'password') {
     const base = cloudSync.firebaseConfig || {};
@@ -196,7 +218,8 @@ export function createSyncController(deps: SyncControllerDeps): SyncController {
 
   function renderAuthUI() {
     const signedIn = Boolean(authReady && currentUser);
-    const isUnverified = Boolean(currentUser && currentUser.emailVerified === false);
+    const isUnverified = Boolean(currentUser && !isUserEmailVerified(currentUser));
+    const effectiveDisplayName = getUserDisplayName(currentUser);
 
     const signedOutEl = document.getElementById('sync-signed-out');
     const signedInEl = document.getElementById('sync-signed-in');
@@ -234,8 +257,8 @@ export function createSyncController(deps: SyncControllerDeps): SyncController {
     const profileVerifiedBadge = document.getElementById('profile-verified-badge');
 
     if (signedIn && currentUser) {
-      const displayName = currentUser.displayName || (currentUser.email ? currentUser.email.split('@')[0] : 'Signed in');
-      const initials = computeInitials(currentUser.displayName, currentUser.email);
+      const displayName = effectiveDisplayName || (currentUser.email ? currentUser.email.split('@')[0] : 'Signed in');
+      const initials = computeInitials(effectiveDisplayName, currentUser.email);
       if (nameEl) {
         nameEl.textContent = displayName;
         nameEl.title = currentUser.email || '';
@@ -263,7 +286,7 @@ export function createSyncController(deps: SyncControllerDeps): SyncController {
         }
       }
 
-      if (profileDisplayName) profileDisplayName.textContent = currentUser.displayName || (currentUser.email ? currentUser.email.split('@')[0] : 'User');
+      if (profileDisplayName) profileDisplayName.textContent = effectiveDisplayName || (currentUser.email ? currentUser.email.split('@')[0] : 'User');
       if (profileEmail) profileEmail.textContent = currentUser.email || '';
       if (profileVerifiedBadge) profileVerifiedBadge.hidden = isUnverified;
       if (profileAvatarLg) {
@@ -298,6 +321,7 @@ export function createSyncController(deps: SyncControllerDeps): SyncController {
 
   function scheduleAutoSync(reason = 'edit') {
     if (!authReady || !currentUser || !autoSyncEnabled) return;
+    if (!isUserEmailVerified(currentUser)) return;
     if (typeof navigator !== 'undefined' && navigator.onLine === false) {
       autoSyncQueued = true;
       setSyncStatus(`Offline · pending ${reason} will sync when reconnected.`, 'offline');
@@ -321,19 +345,21 @@ export function createSyncController(deps: SyncControllerDeps): SyncController {
     opts: { silent?: boolean } = {}
   ) {
     if (!authReady || !currentUser || syncBusy) return;
+    if (!isUserEmailVerified(currentUser)) return;
     clearTimeout(autoSyncTimer);
     autoSyncQueued = false;
     setSyncBusy(true);
     setSyncStatus(
       direction === 'pull'
-        ? 'Pulling from Firestore…'
+        ? 'Pulling from cloud…'
         : direction === 'push'
-          ? 'Pushing to Firestore…'
-          : 'Syncing with Firestore…',
+          ? 'Pushing to cloud…'
+          : 'Syncing with cloud…',
       'syncing'
     );
+    const syncStartSettingsGen = settingsDirtyGen;
     try {
-      const preferLocalSettings = localSettingsDirty && direction !== 'pull';
+      const preferLocalSettings = syncStartSettingsGen > lastSyncedSettingsGen && direction !== 'pull';
       const report = await cloudSync.syncAll({
         user: currentUser,
         direction,
@@ -358,7 +384,7 @@ export function createSyncController(deps: SyncControllerDeps): SyncController {
         }
       });
       if (preferLocalSettings || direction === 'pull' || direction === 'push') {
-        localSettingsDirty = false;
+        lastSyncedSettingsGen = Math.max(lastSyncedSettingsGen, syncStartSettingsGen);
       }
       lastSyncAt = report.syncedAt;
       const timeStr = new Date(report.syncedAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
@@ -390,12 +416,26 @@ export function createSyncController(deps: SyncControllerDeps): SyncController {
 
   let authMode: 'signin' | 'signup' = 'signin';
 
-  function setAuthError(message: string | null) {
+  function clearAuthFieldErrors() {
+    for (const id of ['auth-email', 'auth-password']) {
+      const el = document.getElementById(id);
+      el?.removeAttribute?.('aria-invalid');
+      el?.removeAttribute?.('aria-describedby');
+    }
+  }
+
+  function setAuthError(message: string | null, fieldId?: 'auth-email' | 'auth-password') {
     const errorEl = document.getElementById('auth-form-error');
+    clearAuthFieldErrors();
     if (!errorEl) return;
     if (message) {
       errorEl.textContent = message;
       errorEl.hidden = false;
+      if (fieldId) {
+        const inputEl = document.getElementById(fieldId);
+        inputEl?.setAttribute?.('aria-invalid', 'true');
+        inputEl?.setAttribute?.('aria-describedby', 'auth-form-error');
+      }
     } else {
       errorEl.textContent = '';
       errorEl.hidden = true;
@@ -404,17 +444,26 @@ export function createSyncController(deps: SyncControllerDeps): SyncController {
 
   function updateAuthModeUI() {
     const nameField = document.getElementById('auth-name-field');
+    const passwordInput = document.getElementById('auth-password') as HTMLInputElement | null;
     const submitBtn = document.getElementById('auth-email-submit');
     const toggleBtn = document.getElementById('auth-mode-toggle');
     const resetBtn = document.getElementById('auth-reset-btn');
 
     if (authMode === 'signup') {
       if (nameField) nameField.hidden = false;
+      if (passwordInput) {
+        passwordInput.autocomplete = 'new-password';
+        passwordInput.setAttribute?.('autocomplete', 'new-password');
+      }
       if (submitBtn) submitBtn.textContent = 'Create account';
       if (toggleBtn) toggleBtn.textContent = 'Have an account? Sign in';
       if (resetBtn) resetBtn.hidden = true;
     } else {
       if (nameField) nameField.hidden = true;
+      if (passwordInput) {
+        passwordInput.autocomplete = 'current-password';
+        passwordInput.setAttribute?.('autocomplete', 'current-password');
+      }
       if (submitBtn) submitBtn.textContent = 'Sign in with email';
       if (toggleBtn) toggleBtn.textContent = 'Create account';
       if (resetBtn) resetBtn.hidden = false;
@@ -436,17 +485,17 @@ export function createSyncController(deps: SyncControllerDeps): SyncController {
     const displayName = (nameInput?.value || '').trim();
 
     if (!email) {
-      setAuthError('Please enter your email address.');
+      setAuthError('Please enter your email address.', 'auth-email');
       emailInput?.focus();
       return;
     }
     if (!password) {
-      setAuthError('Please enter your password.');
+      setAuthError('Please enter your password.', 'auth-password');
       passwordInput?.focus();
       return;
     }
     if (authMode === 'signup' && password.length < 8) {
-      setAuthError('Password must be at least 8 characters long.');
+      setAuthError('Password must be at least 8 characters long.', 'auth-password');
       passwordInput?.focus();
       return;
     }
@@ -461,23 +510,25 @@ export function createSyncController(deps: SyncControllerDeps): SyncController {
           throw new Error('Email sign up is not configured in this environment.');
         }
         const cred = await cloudSync.signUpWithEmail(email, password, displayName);
+        clearUserOverrides();
         currentUser = cred?.user ?? null;
         signInInProgress = false;
         setSyncBusy(false);
         renderAuthUI();
         if (passwordInput) passwordInput.value = '';
-        toast('Account created! Please check your email for a verification link.', 'neutral');
+        toast('Account created. Check your email for a verification link.', 'neutral');
         setSyncStatus('Account created · Confirm your email to unlock cloud sync.', 'pending');
       } else {
         if (typeof cloudSync.signInWithEmail !== 'function') {
           throw new Error('Email sign in is not configured in this environment.');
         }
         const cred = await cloudSync.signInWithEmail(email, password);
+        clearUserOverrides();
         currentUser = cred?.user ?? null;
         renderAuthUI();
         if (passwordInput) passwordInput.value = '';
 
-        if (currentUser?.emailVerified === false) {
+        if (currentUser && !isUserEmailVerified(currentUser)) {
           signInInProgress = false;
           setSyncBusy(false);
           setSyncStatus('Confirm your email to unlock cloud sync.', 'pending');
@@ -513,7 +564,7 @@ export function createSyncController(deps: SyncControllerDeps): SyncController {
     const emailInput = document.getElementById('auth-email') as HTMLInputElement | null;
     const email = (emailInput?.value || '').trim();
     if (!email) {
-      setAuthError('Enter your email address above first, then click Forgot password.');
+      setAuthError('Enter your email address above first, then click Forgot password.', 'auth-email');
       emailInput?.focus();
       return;
     }
@@ -540,9 +591,9 @@ export function createSyncController(deps: SyncControllerDeps): SyncController {
     try {
       const verified = await cloudSync.refreshEmailVerification();
       if (verified) {
-        if (currentUser) currentUser.emailVerified = true;
+        if (currentUser) verifiedOverrideUid = currentUser.uid;
         renderAuthUI();
-        toast('Email verified! Unlocking cloud sync…', 'success');
+        toast('Email verified. Unlocking cloud sync.', 'success');
         try {
           if (currentUser) await cloudSync.ensureUserProfile(currentUser);
           await runCloudSync('both');
@@ -569,7 +620,7 @@ export function createSyncController(deps: SyncControllerDeps): SyncController {
     setSyncBusy(true);
     try {
       await cloudSync.resendVerificationEmail();
-      toast('Verification link resent! Check your inbox.', 'neutral');
+      toast('Verification link resent. Check your inbox.', 'neutral');
       setSyncStatus('Verification link resent.', 'ok');
     } catch (err) {
       const msg = formatFirebaseUserError(err, getAuthErrorContext('password'));
@@ -585,7 +636,7 @@ export function createSyncController(deps: SyncControllerDeps): SyncController {
     const input = document.getElementById('profile-name-input') as HTMLInputElement | null;
     if (form) form.hidden = !open;
     if (open && input) {
-      input.value = currentUser?.displayName || '';
+      input.value = getUserDisplayName(currentUser) || '';
       input.focus();
     }
   }
@@ -604,7 +655,9 @@ export function createSyncController(deps: SyncControllerDeps): SyncController {
       if (cloudSync.updateUserDisplayName) {
         await cloudSync.updateUserDisplayName(newName);
       }
-      if (currentUser) currentUser.displayName = newName;
+      if (currentUser) {
+        displayNameOverride = { uid: currentUser.uid, name: newName };
+      }
       toggleProfileEdit(false);
       renderAuthUI();
       toast('Profile updated', 'success');
@@ -652,10 +705,11 @@ export function createSyncController(deps: SyncControllerDeps): SyncController {
     }
 
     // Show signed-in UI immediately so a transient post-login sync error never looks like a failed login.
+    clearUserOverrides();
     currentUser = signedInUser;
     renderAuthUI();
 
-    if (signedInUser.emailVerified === false) {
+    if (!isUserEmailVerified(signedInUser)) {
       signInInProgress = false;
       setSyncBusy(false);
       setSyncStatus('Confirm your email to unlock cloud sync.', 'pending');
@@ -687,6 +741,7 @@ export function createSyncController(deps: SyncControllerDeps): SyncController {
     setSyncBusy(true);
     try {
       await cloudSync.logOut();
+      clearUserOverrides();
       currentUser = null;
       renderAuthUI();
       setSyncStatus('Signed out · Local browser storage active.', 'local');
@@ -713,15 +768,15 @@ export function createSyncController(deps: SyncControllerDeps): SyncController {
     });
 
     window.addEventListener('online', () => {
-      if (authReady && currentUser && autoSyncEnabled && autoSyncQueued) {
+      if (authReady && currentUser && isUserEmailVerified(currentUser) && autoSyncEnabled && autoSyncQueued) {
         scheduleAutoSync('reconnected changes');
       }
     });
 
-    // Background sync on tab focus (throttled >= 30s to protect Firestore quota)
+    // Background sync on tab focus (throttled >= 120s to protect cloud quota)
     document.addEventListener('visibilitychange', () => {
       if (document.hidden) return;
-      if (!authReady || !currentUser || !autoSyncEnabled || syncBusy) return;
+      if (!authReady || !currentUser || !isUserEmailVerified(currentUser) || !autoSyncEnabled || syncBusy) return;
       if (Date.now() - lastSyncAt >= FOCUS_SYNC_COOLDOWN_MS) {
         void runCloudSync('both', { silent: true });
       }
@@ -795,6 +850,9 @@ export function createSyncController(deps: SyncControllerDeps): SyncController {
 
     cloudSync.subscribeAuth(
       (user: SyncUser | null) => {
+        if (currentUser?.uid !== user?.uid) {
+          clearUserOverrides();
+        }
         authReady = true;
         currentUser = user;
         if (signInInProgress) {
@@ -805,7 +863,7 @@ export function createSyncController(deps: SyncControllerDeps): SyncController {
         setSyncBusy(false);
         renderAuthUI();
         if (user) {
-          if (user.emailVerified === false) {
+          if (!isUserEmailVerified(user)) {
             setSyncStatus('Confirm your email to unlock cloud sync.', 'pending');
           } else {
             setSyncStatus('Connected · Ready to sync.', 'ok');
@@ -821,6 +879,7 @@ export function createSyncController(deps: SyncControllerDeps): SyncController {
         }
       },
       (err: unknown) => {
+        clearUserOverrides();
         authReady = true;
         currentUser = null;
         signInInProgress = false;
@@ -846,7 +905,7 @@ export function createSyncController(deps: SyncControllerDeps): SyncController {
     init,
     isSignedIn: () => Boolean(authReady && currentUser),
     getIdToken,
-    markSettingsDirty: () => { localSettingsDirty = true; },
+    markSettingsDirty: () => { settingsDirtyGen += 1; },
     scheduleAutoSync,
     runCloudSync,
     handleSignIn,

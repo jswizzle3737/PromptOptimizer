@@ -48,10 +48,31 @@ const RATE_WINDOW_MS = 60_000;
 const RATE_MAX_REQUESTS = 30;
 const RATE_MAX_BUCKETS = 2000;
 
+const ALLOWED_ENGINES = new Set(['gemini', 'anthropic', 'claude', 'openai', 'custom']);
+
+const PROD_CSP_HEADER = [
+  "default-src 'self'",
+  "script-src 'self' https://apis.google.com https://accounts.google.com",
+  "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
+  "font-src 'self' https://fonts.gstatic.com data:",
+  "img-src 'self' data: https:",
+  "connect-src 'self' https://*.googleapis.com https://*.firebaseio.com https://securetoken.googleapis.com https://identitytoolkit.googleapis.com https://firestore.googleapis.com https://api.github.com http://127.0.0.1:* http://localhost:* wss://*.firebaseio.com",
+  "frame-src 'self' https://accounts.google.com https://*.firebaseapp.com https://*.web.app",
+  "object-src 'none'",
+  "base-uri 'self'",
+  "form-action 'self'"
+].join('; ');
+
+function firstHeaderValue(raw: string | undefined): string {
+  return String(raw || '').split(',')[0].trim();
+}
+
 function isSameOriginMutation(req: express.Request): boolean {
+  const fetchSite = firstHeaderValue(req.get('sec-fetch-site')).toLowerCase();
+  if (fetchSite === 'cross-site') return false;
   const originHeader = req.get('origin');
   if (!originHeader) return true;
-  const hostHeader = req.get('x-forwarded-host') || req.get('host');
+  const hostHeader = firstHeaderValue(req.get('x-forwarded-host')) || firstHeaderValue(req.get('host'));
   if (!hostHeader) return false;
   try {
     const parsedOrigin = new URL(originHeader);
@@ -64,6 +85,7 @@ function isSameOriginMutation(req: express.Request): boolean {
 export async function createApp(options: CreateAppOptions = {}) {
   const env = options.env ?? process.env;
   const mountFrontend = options.mountFrontend !== false;
+  const isProd = env.NODE_ENV === 'production';
   const requireApiAuth = String(env.REQUIRE_API_AUTH || '').toLowerCase() === 'true';
 
   const app = express();
@@ -75,13 +97,35 @@ export async function createApp(options: CreateAppOptions = {}) {
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
     res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=()');
+    if (isProd) {
+      res.setHeader('Content-Security-Policy', PROD_CSP_HEADER);
+      res.setHeader('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
+    }
     next();
   });
 
   app.use(express.json({ limit: '64kb' }));
 
+  // Return JSON errors for malformed or oversized request bodies instead of Express HTML
+  app.use((err: unknown, _req: express.Request, res: express.Response, next: express.NextFunction) => {
+    if (!err || typeof err !== 'object') {
+      next(err);
+      return;
+    }
+    const e = err as { type?: string; status?: number; statusCode?: number };
+    if (e.type === 'entity.too.large' || e.status === 413 || e.statusCode === 413) {
+      res.status(413).json({ error: 'Request body exceeds maximum allowed size (64 KB).' });
+      return;
+    }
+    if (err instanceof SyntaxError && (e.status === 400 || e.statusCode === 400 || e.type === 'entity.parse.failed')) {
+      res.status(400).json({ error: 'Malformed JSON request body.' });
+      return;
+    }
+    next(err);
+  });
+
   const rateBuckets = new Map<string, { count: number; resetAt: number }>();
-  function checkRateLimit(ip: string): boolean {
+  function checkRateLimit(ip: string): { allowed: boolean; retryAfterSec: number } {
     const now = Date.now();
     if (rateBuckets.size >= RATE_MAX_BUCKETS) {
       for (const [key, val] of rateBuckets) {
@@ -95,11 +139,14 @@ export async function createApp(options: CreateAppOptions = {}) {
     const existing = rateBuckets.get(ip);
     if (!existing || now >= existing.resetAt) {
       rateBuckets.set(ip, { count: 1, resetAt: now + RATE_WINDOW_MS });
-      return true;
+      return { allowed: true, retryAfterSec: 0 };
     }
-    if (existing.count >= RATE_MAX_REQUESTS) return false;
+    if (existing.count >= RATE_MAX_REQUESTS) {
+      const retryAfterSec = Math.max(1, Math.ceil((existing.resetAt - now) / 1000));
+      return { allowed: false, retryAfterSec };
+    }
     existing.count += 1;
-    return true;
+    return { allowed: true, retryAfterSec: 0 };
   }
 
   // Prevent browser/proxy caching of API responses
@@ -153,13 +200,21 @@ export async function createApp(options: CreateAppOptions = {}) {
     }
     if (!(await requireAuthIfEnabled(req, res))) return;
     const ip = req.ip || 'local';
-    if (!checkRateLimit(ip)) {
+    const limit = checkRateLimit(ip);
+    if (!limit.allowed) {
+      res.setHeader('Retry-After', String(limit.retryAfterSec));
       res.status(429).json({ error: 'Too many optimization requests. Please wait a minute and try again.' });
       return;
     }
 
     const body = (req.body || {}) as OptimizeRequestInput & { engine?: unknown };
-    const engine = typeof body.engine === 'string' ? body.engine.trim().toLowerCase() : 'gemini';
+    const engine = typeof body.engine === 'string' && body.engine.trim()
+      ? body.engine.trim().toLowerCase()
+      : 'gemini';
+    if (!ALLOWED_ENGINES.has(engine)) {
+      res.status(400).json({ error: `Unsupported optimization engine "${engine.slice(0, 32)}".` });
+      return;
+    }
 
     let result: OptimizeHandlerResult;
     if (engine === 'anthropic' || engine === 'claude') {
@@ -185,7 +240,9 @@ export async function createApp(options: CreateAppOptions = {}) {
   app.get('/api/custom-llm/models', async (req, res) => {
     if (!(await requireAuthIfEnabled(req, res))) return;
     const ip = req.ip || 'local';
-    if (!checkRateLimit(ip)) {
+    const limit = checkRateLimit(ip);
+    if (!limit.allowed) {
+      res.setHeader('Retry-After', String(limit.retryAfterSec));
       res.status(429).json({ error: 'Too many requests. Please wait a minute and try again.' });
       return;
     }
@@ -202,12 +259,16 @@ export async function createApp(options: CreateAppOptions = {}) {
     }
     if (!(await requireAuthIfEnabled(req, res))) return;
     const ip = req.ip || 'local';
-    if (!checkRateLimit(ip)) {
+    const limit = checkRateLimit(ip);
+    if (!limit.allowed) {
+      res.setHeader('Retry-After', String(limit.retryAfterSec));
       res.status(429).json({ error: 'Too many requests. Please wait a minute and try again.' });
       return;
     }
     const body = (req.body || {}) as { provider?: unknown; apiKey?: unknown; model?: unknown };
-    const provider = typeof body.provider === 'string' ? body.provider.trim().toLowerCase() : 'custom';
+    const provider = typeof body.provider === 'string' && body.provider.trim()
+      ? body.provider.trim().toLowerCase()
+      : 'custom';
 
     if (provider === 'anthropic' || provider === 'claude') {
       const result = options.anthropicTestHandler
@@ -225,13 +286,33 @@ export async function createApp(options: CreateAppOptions = {}) {
       return;
     }
 
+    const started = Date.now();
     const result = options.customHandler
       ? await options.customHandler({ draft: 'Reply only with OK', frameworkId: 'concise', model: body.model })
       : await handleServerCustomLlmOptimize(
           { draft: 'Reply only with OK', frameworkId: 'concise', model: body.model },
           { config: getServerCustomLlmConfig(env) }
         );
-    res.status(result.status).json(result.body);
+    const latencyMs = Date.now() - started;
+    if (result.status >= 200 && result.status < 300 && 'optimized' in result.body) {
+      const model = result.body.model || 'auto';
+      const label = result.body.providerName || 'Custom LLM';
+      res.status(result.status).json({
+        ok: true,
+        provider: 'custom',
+        model,
+        latencyMs,
+        message: `Connected to ${label} (${model}) in ${latencyMs} ms.`
+      });
+      return;
+    }
+    res.status(result.status).json({
+      ok: false,
+      provider: 'custom',
+      model: typeof body.model === 'string' && body.model.trim() ? body.model.trim() : 'auto',
+      latencyMs,
+      error: 'error' in result.body ? result.body.error : 'Custom LLM connection test failed.'
+    });
   }
 
   app.post('/api/provider/test', handleProviderTestRoute);
@@ -243,7 +324,6 @@ export async function createApp(options: CreateAppOptions = {}) {
   });
 
   if (mountFrontend) {
-    const isProd = env.NODE_ENV === 'production';
     if (!isProd) {
       const { createServer: createViteServer } = await import('vite');
       const vite = await createViteServer({
@@ -253,8 +333,20 @@ export async function createApp(options: CreateAppOptions = {}) {
       app.use(vite.middlewares);
     } else {
       const distDir = path.join(__dirname, 'dist-web');
-      app.use(express.static(distDir));
+      app.use('/assets', express.static(path.join(distDir, 'assets'), {
+        maxAge: '1y',
+        immutable: true
+      }));
+      app.use(express.static(distDir, {
+        index: false,
+        setHeaders(res, filePath) {
+          if (filePath.endsWith('.html')) {
+            res.setHeader('Cache-Control', 'no-cache');
+          }
+        }
+      }));
       app.use((_req, res) => {
+        res.setHeader('Cache-Control', 'no-cache');
         res.sendFile(path.join(distDir, 'index.html'));
       });
     }

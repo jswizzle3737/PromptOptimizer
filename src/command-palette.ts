@@ -4,7 +4,7 @@
  */
 
 import { escapeHtml } from '../shared/select.js';
-import { $ } from './ui-helpers';
+import { $, getTopOpenModalBackdropId, suppressNextModalFocusRestore } from './ui-helpers';
 
 export interface CommandItem {
   id: string;
@@ -26,16 +26,33 @@ export function initCommandPalette(deps: CommandPaletteDeps) {
   let cmdActiveIndex = 0;
 
   const updateCommandActiveItem = (scroll = false) => {
+    const inputEl = $<HTMLInputElement>('cmd-input');
     const items = $('cmd-list').querySelectorAll<HTMLElement>('.pc-cmd-item');
+    let activeId = '';
     items.forEach((el, i) => {
       const active = i === cmdActiveIndex;
       el.classList.toggle('is-active', active);
       el.setAttribute('aria-selected', String(active));
-      if (active && scroll) el.scrollIntoView({ block: 'nearest' });
+      if (active) {
+        activeId = el.id;
+        if (scroll) el.scrollIntoView({ block: 'nearest' });
+      }
     });
+    if (inputEl) {
+      if (activeId) inputEl.setAttribute('aria-activedescendant', activeId);
+      else inputEl.removeAttribute('aria-activedescendant');
+    }
   };
 
-  const close = () => {
+  const close = (opts: { restoreFocus?: boolean } = {}) => {
+    if (opts.restoreFocus === false) {
+      suppressNextModalFocusRestore('cmd-modal-backdrop');
+    }
+    const inputEl = $<HTMLInputElement>('cmd-input');
+    if (inputEl) {
+      inputEl.setAttribute('aria-expanded', 'false');
+      inputEl.removeAttribute('aria-activedescendant');
+    }
     $('cmd-modal-backdrop').hidden = true;
   };
 
@@ -50,7 +67,8 @@ export function initCommandPalette(deps: CommandPaletteDeps) {
     const listEl = $('cmd-list');
     listEl.innerHTML = '';
     if (!cmdResults.length) {
-      listEl.innerHTML = '<div class="pc-cmd-empty">No matching commands or prompts.</div>';
+      listEl.innerHTML = '<div class="pc-cmd-empty" role="presentation">No matching commands or prompts.</div>';
+      $<HTMLInputElement>('cmd-input')?.removeAttribute('aria-activedescendant');
       return;
     }
 
@@ -60,12 +78,14 @@ export function initCommandPalette(deps: CommandPaletteDeps) {
         lastGroup = item.group;
         const head = document.createElement('div');
         head.className = 'pc-cmd-group';
+        head.setAttribute('role', 'presentation');
         head.textContent = item.group;
         listEl.appendChild(head);
       }
       const btn = document.createElement('button');
       btn.type = 'button';
       btn.role = 'option';
+      btn.id = `cmd-opt-${idx}`;
       btn.className = `pc-cmd-item${idx === cmdActiveIndex ? ' is-active' : ''}`;
       btn.setAttribute('aria-selected', String(idx === cmdActiveIndex));
       btn.innerHTML = `
@@ -77,23 +97,26 @@ export function initCommandPalette(deps: CommandPaletteDeps) {
         updateCommandActiveItem(false);
       });
       btn.addEventListener('click', () => {
-        close();
+        close({ restoreFocus: false });
         item.run();
       });
       listEl.appendChild(btn);
     });
+    updateCommandActiveItem(false);
   };
 
   const open = () => {
-    $<HTMLInputElement>('cmd-input').value = '';
+    const inputEl = $<HTMLInputElement>('cmd-input');
+    inputEl.value = '';
+    inputEl.setAttribute('aria-expanded', 'true');
     cmdActiveIndex = 0;
     $('cmd-modal-backdrop').hidden = false;
     renderCommandList();
-    $<HTMLInputElement>('cmd-input').focus();
+    inputEl.focus();
   };
 
   $('cmd-palette-btn').addEventListener('click', open);
-  $('cmd-modal-close').addEventListener('click', close);
+  $('cmd-modal-close').addEventListener('click', () => close());
   $('cmd-modal-backdrop').addEventListener('click', e => {
     if (e.target === $('cmd-modal-backdrop')) close();
   });
@@ -116,7 +139,7 @@ export function initCommandPalette(deps: CommandPaletteDeps) {
       e.preventDefault();
       const hit = cmdResults[cmdActiveIndex];
       if (hit) {
-        close();
+        close({ restoreFocus: false });
         hit.run();
       }
     }
@@ -145,9 +168,54 @@ export function initCommandPalette(deps: CommandPaletteDeps) {
       return;
     }
     if (e.key === 'Escape') {
-      if (!$('cmd-modal-backdrop').hidden) close();
+      const syncPop = document.getElementById('sync-popover') as HTMLDetailsElement | null;
+      if (syncPop?.open) {
+        e.preventDefault();
+        syncPop.open = false;
+        document.getElementById('sync-popover-trigger')?.focus();
+        return;
+      }
+      const openMenus = document.querySelectorAll<HTMLDetailsElement>(
+        'details.pc-launch-menu[open], details.pc-card-menu[open]'
+      );
+      if (openMenus.length > 0) {
+        e.preventDefault();
+        openMenus.forEach(menu => {
+          menu.open = false;
+          const summary = menu.querySelector<HTMLElement>('summary');
+          if (summary && summary.getAttribute('aria-disabled') !== 'true') {
+            summary.focus();
+          }
+        });
+        return;
+      }
+
+      const topId = getTopOpenModalBackdropId();
+      if (topId === 'cmd-modal-backdrop') {
+        e.preventDefault();
+        close();
+        return;
+      }
+      if (topId) {
+        const match = deps.modalClosers.find(m => m.backdropId === topId);
+        if (match) {
+          e.preventDefault();
+          match.close();
+          return;
+        }
+      }
+
+      if (!$('cmd-modal-backdrop').hidden) {
+        e.preventDefault();
+        close();
+        return;
+      }
       for (const modal of deps.modalClosers) {
-        if (!$(modal.backdropId).hidden) modal.close();
+        if (!$(modal.backdropId).hidden) {
+          e.preventDefault();
+          modal.close();
+          return;
+        }
       }
     }
   });

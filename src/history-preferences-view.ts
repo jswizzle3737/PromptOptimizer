@@ -238,7 +238,7 @@ export function initHistoryPreferencesView(deps: HistoryPreferencesDeps): Histor
     if (statusText) {
       statusText.textContent = serverCustomConfigured
         ? `Server Custom LLM active: ${serverCustomName} (${serverCustomModel}). Click Fetch models to inspect available models or Test connection to verify.`
-        : 'No server CUSTOM_LLM_BASE_URL is configured yet. Add CUSTOM_LLM_BASE_URL, CUSTOM_LLM_API_KEY, CUSTOM_LLM_MODEL, and CUSTOM_LLM_NAME in Settings > Secrets (or .env locally).';
+        : 'No server CUSTOM_LLM_BASE_URL is configured yet. Set CUSTOM_LLM_BASE_URL, CUSTOM_LLM_API_KEY, CUSTOM_LLM_MODEL, and CUSTOM_LLM_NAME in your server environment (or .env locally).';
     }
   }
 
@@ -538,6 +538,9 @@ export function initHistoryPreferencesView(deps: HistoryPreferencesDeps): Histor
   function persistPreferences(showToast = false) {
     const rawMax = Number($<HTMLInputElement>('pref-max-history').value);
     const maxHistoryItems = Number.isFinite(rawMax) ? Math.min(100, Math.max(5, Math.round(rawMax))) : 20;
+    if (Number.isFinite(rawMax) && rawMax !== maxHistoryItems) {
+      toast(`History limit adjusted to ${maxHistoryItems} (allowed range: 5–100)`, 'neutral');
+    }
     $<HTMLInputElement>('pref-max-history').value = String(maxHistoryItems);
     saveLocalSettings({
       uiMode: $<HTMLSelectElement>('pref-ui-mode').value,

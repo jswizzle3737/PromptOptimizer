@@ -92,8 +92,8 @@ function setConnectionState(next: ConnectionState) {
 }
 
 /**
- * Startup Firestore connectivity check required by Firebase integration guidelines.
- * Catches 'the client is offline' configuration errors early.
+ * On-demand Firestore connectivity check.
+ * Catches offline/network/unavailable errors accurately instead of masking them as connected.
  */
 export async function testConnection(): Promise<boolean> {
   try {
@@ -107,15 +107,16 @@ export async function testConnection(): Promise<boolean> {
       return false;
     }
     // Permission denied on /test/connection confirms live reachability to Firestore rules.
-    setConnectionState('connected');
-    return true;
-  }
-}
-
-if (typeof window !== 'undefined') {
-  void testConnection().catch(() => {
+    const code = typeof error === 'object' && error !== null && 'code' in error
+      ? String((error as { code?: unknown }).code || '')
+      : '';
+    if (code === 'permission-denied' || (error instanceof Error && /permission[-_ ]denied/i.test(error.message))) {
+      setConnectionState('connected');
+      return true;
+    }
     setConnectionState('offline');
-  });
+    return false;
+  }
 }
 
 export async function signInWithGoogle() {

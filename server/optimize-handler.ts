@@ -169,10 +169,13 @@ function sanitizeApiKey(raw: unknown): string {
   return trimmed;
 }
 
+const API_KEY_IN_MODEL_RE = /^(?:sk-|ghp_|github_pat_|AIza)|sk-proj|sk-ant|ghp_|[0-9a-f]{32,}/i;
+
 function sanitizeModelId(raw: unknown, fallback: string): string {
   if (typeof raw !== 'string') return fallback;
   const trimmed = raw.trim().slice(0, MAX_MODEL_LEN);
   if (!trimmed || !/^[a-zA-Z0-9._:/-]+$/.test(trimmed)) return fallback;
+  if (API_KEY_IN_MODEL_RE.test(trimmed)) return fallback;
   return trimmed;
 }
 
@@ -324,16 +327,21 @@ function validateAndPreparePrompt(input: OptimizeRequestInput) {
   const frameworkId = typeof input.frameworkId === 'string' && input.frameworkId.trim()
     ? input.frameworkId.trim().slice(0, 64)
     : 'smart-expand';
-  const frameworkName = typeof input.frameworkName === 'string' ? input.frameworkName.trim().slice(0, 80) : '';
+  const frameworkName = typeof input.frameworkName === 'string'
+    ? input.frameworkName.replace(/[\r\n]+/g, ' ').trim().slice(0, 80)
+    : '';
   const systemPrompt = typeof input.systemPrompt === 'string' ? input.systemPrompt.trim().slice(0, MAX_SYSTEM_LEN) : '';
   const modeId = typeof input.modeId === 'string' ? input.modeId.trim().slice(0, 32) : 'general';
   const targetId = typeof input.targetId === 'string' ? input.targetId.trim().slice(0, 24) : '';
   const intensity = typeof input.intensity === 'string' ? input.intensity.trim().slice(0, 16) : 'balanced';
-  const outputLanguage = typeof input.outputLanguage === 'string' ? input.outputLanguage.trim().slice(0, 32) : 'Auto';
+  const outputLanguage = typeof input.outputLanguage === 'string'
+    ? input.outputLanguage.replace(/[\r\n]+/g, ' ').trim().slice(0, 32)
+    : 'Auto';
   const deepen = input.deepen !== false;
-  const codeContext = typeof input.codeContext === 'string'
+  const rawCodeContext = typeof input.codeContext === 'string'
     ? input.codeContext.trim().slice(0, MAX_CODE_CONTEXT_LEN)
     : '';
+  const codeContext = rawCodeContext ? maskSensitive(rawCodeContext).text : '';
 
   const { systemInstruction: instruction, userInput: userPayload } = buildOptimizePromptMessages({
     draft,
@@ -478,14 +486,16 @@ export async function executeCustomLlmOptimize(
   let res = await fetchImpl(`${baseUrl}/chat/completions`, {
     method: 'POST',
     headers,
-    body: JSON.stringify(requestBody)
+    body: JSON.stringify(requestBody),
+    redirect: 'error'
   });
 
   if (res.status === 404) {
     res = await fetchImpl(`${baseUrl}/responses`, {
       method: 'POST',
       headers,
-      body: JSON.stringify(requestBody)
+      body: JSON.stringify(requestBody),
+      redirect: 'error'
     });
   }
 
@@ -533,7 +543,7 @@ export async function executeCustomLlmListModels(
   const headers: Record<string, string> = {};
   if (authHeader) headers['Authorization'] = authHeader;
 
-  const res = await fetchImpl(`${baseUrl}/models`, { method: 'GET', headers });
+  const res = await fetchImpl(`${baseUrl}/models`, { method: 'GET', headers, redirect: 'error' });
   if (!res.ok) return { status: res.status, body: { error: `Failed to fetch models (${res.status})` } };
 
   const json: any = await res.json();
@@ -547,6 +557,7 @@ export async function handleGeminiOptimize(
   options: {
     apiKey?: string;
     model?: string;
+    timeoutMs?: number;
     generateText?: (args: { model: string; systemInstruction: string; contents: string }) => Promise<string>;
   } = {}
 ): Promise<OptimizeHandlerResult> {
@@ -555,15 +566,26 @@ export async function handleGeminiOptimize(
   const { frameworkId, instruction, userPayload } = prepared;
 
   const model = options.model || DEFAULT_MODEL;
+  const timeoutMs = options.timeoutMs ?? CUSTOM_LLM_TIMEOUT_MS;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+
+  const withTimeout = <T>(promise: Promise<T>): Promise<T> => new Promise<T>((resolve, reject) => {
+    timer = setTimeout(() => {
+      const err = new Error('Gemini optimization timed out.');
+      err.name = 'AbortError';
+      reject(err);
+    }, timeoutMs);
+    promise.then(resolve, reject);
+  });
 
   try {
     let text = '';
     if (options.generateText) {
-      text = await options.generateText({
+      text = await withTimeout(options.generateText({
         model,
         systemInstruction: instruction,
         contents: userPayload
-      });
+      }));
     } else {
       const apiKey = options.apiKey ?? process.env.GEMINI_API_KEY ?? '';
       if (!apiKey) {
@@ -575,14 +597,14 @@ export async function handleGeminiOptimize(
         };
       }
       const ai = new GoogleGenAI({ apiKey });
-      const response = await ai.models.generateContent({
+      const response = await withTimeout(ai.models.generateContent({
         model,
         contents: userPayload,
         config: {
           systemInstruction: instruction,
           temperature: 0.45
         }
-      });
+      }));
       text = typeof response.text === 'string' ? response.text : '';
     }
 
@@ -603,11 +625,19 @@ export async function handleGeminiOptimize(
       }
     };
   } catch (err) {
+    if (err instanceof Error && err.name === 'AbortError') {
+      return {
+        status: 504,
+        body: { error: 'Gemini optimization timed out. Try again or switch to Instant mode.' }
+      };
+    }
     const msg = err instanceof Error ? err.message : String(err);
     const safeMsg = /api key|quota|429|permission|unauthorized/i.test(msg)
       ? 'Gemini API request failed (check quota or server GEMINI_API_KEY). Instant mode remains available.'
       : 'Gemini optimization request failed. Try again or use Instant mode.';
     return { status: 502, body: { error: safeMsg } };
+  } finally {
+    if (timer) clearTimeout(timer);
   }
 }
 
@@ -655,6 +685,7 @@ export async function handleAnthropicOptimize(
         system: instruction,
         messages: [{ role: 'user', content: userPayload }]
       }),
+      redirect: 'error',
       signal: controller.signal
     });
 
@@ -741,6 +772,21 @@ export async function handleOpenAiOptimize(
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), CUSTOM_LLM_TIMEOUT_MS);
 
+  const isReasoningModel = /^(?:gpt-5|o[1-9])(?:[-.]|$)/i.test(model);
+  const requestBody: Record<string, unknown> = {
+    model,
+    messages: [
+      { role: 'system', content: instruction },
+      { role: 'user', content: userPayload }
+    ]
+  };
+  if (isReasoningModel) {
+    requestBody.max_completion_tokens = OPTIMIZE_LIMITS.MAX_OUTPUT_TOKENS;
+  } else {
+    requestBody.temperature = 0.45;
+    requestBody.max_tokens = OPTIMIZE_LIMITS.MAX_OUTPUT_TOKENS;
+  }
+
   try {
     const res = await fetchFn(OPENAI_CHAT_URL, {
       method: 'POST',
@@ -748,14 +794,8 @@ export async function handleOpenAiOptimize(
         'Content-Type': 'application/json',
         Authorization: `Bearer ${apiKey}`
       },
-      body: JSON.stringify({
-        model,
-        temperature: 0.45,
-        messages: [
-          { role: 'system', content: instruction },
-          { role: 'user', content: userPayload }
-        ]
-      }),
+      body: JSON.stringify(requestBody),
+      redirect: 'error',
       signal: controller.signal
     });
 
@@ -845,6 +885,7 @@ export async function testAnthropicConnection(
         max_tokens: 16,
         messages: [{ role: 'user', content: 'Reply only with OK' }]
       }),
+      redirect: 'error',
       signal: controller.signal
     });
     const latencyMs = Date.now() - started;
@@ -898,6 +939,13 @@ export async function testOpenAiConnection(
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), PROVIDER_TEST_TIMEOUT_MS);
   const started = Date.now();
+  const isReasoningModel = /^(?:gpt-5|o[1-9])(?:[-.]|$)/i.test(model);
+  const testBody: Record<string, unknown> = {
+    model,
+    messages: [{ role: 'user', content: 'Reply only with OK' }]
+  };
+  if (isReasoningModel) testBody.max_completion_tokens = 32;
+  else testBody.max_tokens = 16;
 
   try {
     const res = await fetchFn(OPENAI_CHAT_URL, {
@@ -906,11 +954,8 @@ export async function testOpenAiConnection(
         'Content-Type': 'application/json',
         Authorization: `Bearer ${apiKey}`
       },
-      body: JSON.stringify({
-        model,
-        max_tokens: 16,
-        messages: [{ role: 'user', content: 'Reply only with OK' }]
-      }),
+      body: JSON.stringify(testBody),
+      redirect: 'error',
       signal: controller.signal
     });
     const latencyMs = Date.now() - started;
@@ -977,8 +1022,7 @@ export async function handleServerCustomLlmOptimize(
   }
 
   const fetchFn = options.fetchImpl ?? fetch;
-  const modelOverride = typeof input.model === 'string' && input.model.trim() ? input.model.trim().slice(0, 120) : '';
-  const model = modelOverride || cfg.model || 'auto';
+  const model = sanitizeModelId(input.model, cfg.model || 'auto');
   const headers: Record<string, string> = { 'Content-Type': 'application/json' };
   if (cfg.apiKey) headers.Authorization = `Bearer ${cfg.apiKey}`;
 
@@ -997,6 +1041,7 @@ export async function handleServerCustomLlmOptimize(
           { role: 'user', content: userPayload }
         ]
       }),
+      redirect: 'error',
       signal: controller.signal
     });
 
@@ -1044,7 +1089,7 @@ export async function handleServerCustomLlmOptimize(
 
 export async function listServerCustomLlmModels(
   options: { config?: ServerCustomLlmConfig | null; fetchImpl?: FetchLike; dnsLookup?: DnsLookupLike } = {}
-): Promise<{ status: number; body: { models?: string[]; error?: string } }> {
+): Promise<{ status: number; body: { models?: string[]; providerName?: string; activeModel?: string; error?: string } }> {
   const cfg = options.config !== undefined ? options.config : getServerCustomLlmConfig();
   if (!cfg) {
     return { status: 503, body: { error: 'No server Custom LLM endpoint configured.' } };
@@ -1060,13 +1105,13 @@ export async function listServerCustomLlmModels(
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 12_000);
   try {
-    const res = await fetchFn(`${cfg.baseUrl}/models`, { headers, signal: controller.signal });
+    const res = await fetchFn(`${cfg.baseUrl}/models`, { headers, redirect: 'error', signal: controller.signal });
     if (!res.ok) return { status: 502, body: { error: `${cfg.name} /models returned HTTP ${res.status}.` } };
     const data = (await res.json()) as { data?: Array<{ id?: unknown }> };
     const models = Array.isArray(data?.data)
       ? data.data.map(m => (typeof m?.id === 'string' ? m.id.trim() : '')).filter(Boolean).slice(0, 100)
       : [];
-    return { status: 200, body: { models } };
+    return { status: 200, body: { models, providerName: cfg.name, activeModel: cfg.model } };
   } catch {
     return { status: 502, body: { error: `Could not fetch models from ${cfg.name}.` } };
   } finally {

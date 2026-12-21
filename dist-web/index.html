@@ -3,16 +3,16 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>PromptOptimizer</title>
-  <meta name="description" content="Turn rough prompts into structured, high-performance ones with Firebase Cloud Sync for saved prompts, custom frameworks, portable preferences, and sanitized history.">
-  <meta property="og:title" content="PromptOptimizer">
-  <meta property="og:description" content="Turn rough prompts into structured, high-performance ones with Firebase Cloud Sync for saved prompts, custom frameworks, portable preferences, and sanitized history.">
+  <title>PromptOptimizer — Structured Prompt Studio</title>
+  <meta name="description" content="Turn rough drafts into clear, structured prompts for ChatGPT, Claude, and Gemini — instant in your browser, with reusable library prompts, chains, and optional cloud sync.">
+  <meta property="og:title" content="PromptOptimizer — Structured Prompt Studio">
+  <meta property="og:description" content="Turn rough drafts into clear, structured prompts for ChatGPT, Claude, and Gemini — instant in your browser, with reusable library prompts, chains, and optional cloud sync.">
   <link rel="icon" type="image/png" href="/assets/icon-48-DVYLt6Ni.png">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
-  <script type="module" crossorigin src="/assets/index-nkgPnCA8.js"></script>
-  <link rel="stylesheet" crossorigin href="/assets/index-CipKoJsY.css">
+  <script type="module" crossorigin src="/assets/index-Crd5WVLS.js"></script>
+  <link rel="stylesheet" crossorigin href="/assets/index-DDw0s4JT.css">
 </head>
 <body class="po-studio">
   <a href="#main-content" class="pc-skip-link">Skip to main content</a>
@@ -24,29 +24,31 @@
         <span class="po-brand__name">PromptOptimizer</span>
       </div>
 
-      <nav class="po-topnav" id="workspace-tablist" role="tablist" aria-label="Workspace" aria-orientation="horizontal">
-        <button type="button" role="tab" id="tab-optimizer" class="po-topnav__item is-active" aria-selected="true" aria-controls="panel-optimizer" tabindex="0">
-          <span>Optimizer</span>
-        </button>
-        <button type="button" role="tab" id="tab-library" class="po-topnav__item" aria-selected="false" aria-controls="panel-library" tabindex="-1">
-          <span>Library</span>
-          <span class="po-topnav__count" id="nav-count-library">0</span>
-        </button>
-        <button type="button" role="tab" id="tab-chains" class="po-topnav__item" aria-selected="false" aria-controls="panel-chains" tabindex="-1">
-          <span>Chains</span>
-          <span class="po-topnav__count" id="nav-count-chains">0</span>
-        </button>
-        <button type="button" role="tab" id="tab-frameworks" class="po-topnav__item" aria-selected="false" aria-controls="panel-frameworks" tabindex="-1">
-          <span>Frameworks</span>
-          <span class="po-topnav__count" id="nav-count-frameworks">0</span>
-        </button>
-        <button type="button" role="tab" id="tab-history" class="po-topnav__item" aria-selected="false" aria-controls="panel-history" tabindex="-1">
-          <span>History</span>
-          <span class="po-topnav__count" id="nav-count-history">0</span>
-        </button>
-        <button type="button" role="tab" id="tab-preferences" class="po-topnav__item" aria-selected="false" aria-controls="panel-preferences" tabindex="-1">
-          <span>Settings</span>
-        </button>
+      <nav class="po-topnav-wrap" aria-label="Workspace">
+        <div class="po-topnav" id="workspace-tablist" role="tablist" aria-orientation="horizontal">
+          <button type="button" role="tab" id="tab-optimizer" class="po-topnav__item is-active" aria-selected="true" aria-controls="panel-optimizer" tabindex="0">
+            <span>Optimizer</span>
+          </button>
+          <button type="button" role="tab" id="tab-library" class="po-topnav__item" aria-selected="false" aria-controls="panel-library" tabindex="-1">
+            <span>Library</span>
+            <span class="po-topnav__count" id="nav-count-library">0</span>
+          </button>
+          <button type="button" role="tab" id="tab-chains" class="po-topnav__item" aria-selected="false" aria-controls="panel-chains" tabindex="-1">
+            <span>Chains</span>
+            <span class="po-topnav__count" id="nav-count-chains">0</span>
+          </button>
+          <button type="button" role="tab" id="tab-frameworks" class="po-topnav__item" aria-selected="false" aria-controls="panel-frameworks" tabindex="-1">
+            <span>Frameworks</span>
+            <span class="po-topnav__count" id="nav-count-frameworks">0</span>
+          </button>
+          <button type="button" role="tab" id="tab-history" class="po-topnav__item" aria-selected="false" aria-controls="panel-history" tabindex="-1">
+            <span>History</span>
+            <span class="po-topnav__count" id="nav-count-history">0</span>
+          </button>
+          <button type="button" role="tab" id="tab-preferences" class="po-topnav__item" aria-selected="false" aria-controls="panel-preferences" tabindex="-1">
+            <span>Settings</span>
+          </button>
+        </div>
       </nav>
 
       <div class="po-topbar__actions">
@@ -57,13 +59,14 @@
         </button>
 
         <details id="sync-popover" class="po-sync-popover">
-          <summary id="sync-popover-trigger" class="po-sync-trigger" aria-label="Cloud sync and account">
+          <summary id="sync-popover-trigger" class="po-sync-trigger">
             <span id="sync-dot" class="pc-syncbar__dot" data-state="local" aria-hidden="true"></span>
             <img id="account-avatar" class="pc-syncbar__avatar" alt="" hidden>
-            <span id="sync-trigger-label" class="po-sync-trigger__label">Sync</span>
+            <span id="account-initials" class="po-avatar-initials po-avatar-initials--sm" aria-hidden="true" hidden></span>
+            <span id="sync-trigger-label" class="po-sync-trigger__label">Account</span>
           </summary>
 
-          <section class="po-sync-panel" aria-label="Cloud sync">
+          <section class="po-sync-panel" aria-label="Account and cloud sync">
             <div class="po-sync-panel__head">
               <span id="account-name" class="pc-syncbar__name" hidden></span>
               <p id="sync-status-text" class="pc-syncbar__status" role="status">Connecting…</p>
@@ -71,13 +74,69 @@
 
             <div id="sync-signed-out" class="pc-syncbar__actions">
               <a id="sync-help-link" class="pc-btn pc-btn--ghost pc-btn--sm pc-syncbar__help" target="_blank" rel="noopener noreferrer" hidden></a>
-              <button type="button" id="card-signin-btn" class="pc-btn pc-btn--primary pc-btn--sm">
+              <button type="button" id="card-signin-btn" class="pc-btn pc-btn--primary pc-btn--sm po-auth-google-btn">
                 <span data-icon="cloud" data-icon-size="13"></span>
-                <span>Sign in with Google</span>
+                <span>Continue with Google</span>
               </button>
+
+              <div class="po-auth-divider" aria-hidden="true"><span>or use email</span></div>
+
+              <form id="auth-email-form" class="po-auth-form" novalidate>
+                <div id="auth-name-field" class="po-auth-field" hidden>
+                  <label class="po-auth-label" for="auth-name">Display name</label>
+                  <input type="text" id="auth-name" class="pc-input po-auth-input" autocomplete="name" maxlength="120" placeholder="Your name">
+                </div>
+                <div class="po-auth-field">
+                  <label class="po-auth-label" for="auth-email">Email</label>
+                  <input type="email" id="auth-email" class="pc-input po-auth-input" autocomplete="username" inputmode="email" autocapitalize="off" spellcheck="false" placeholder="you@example.com" required>
+                </div>
+                <div class="po-auth-field">
+                  <label class="po-auth-label" for="auth-password">Password</label>
+                  <input type="password" id="auth-password" class="pc-input po-auth-input" autocomplete="current-password" minlength="8" placeholder="At least 8 characters" required>
+                </div>
+                <p id="auth-form-error" class="pc-form-error po-auth-error" role="alert" hidden></p>
+                <div class="po-auth-submit-row">
+                  <button type="submit" id="auth-email-submit" class="pc-btn pc-btn--secondary pc-btn--sm">Sign in with email</button>
+                </div>
+                <div class="po-auth-links">
+                  <button type="button" id="auth-mode-toggle" class="pc-link-btn">Create account</button>
+                  <button type="button" id="auth-reset-btn" class="pc-link-btn">Forgot password?</button>
+                </div>
+              </form>
+            </div>
+
+            <div id="sync-verify-box" class="po-verify-box" hidden>
+              <p class="pc-field__hint">Confirm your email at <strong id="sync-verify-email"></strong> to unlock cloud sync.</p>
+              <div class="pc-syncbar__btnrow">
+                <button type="button" id="sync-verify-refresh-btn" class="pc-btn pc-btn--primary pc-btn--sm">I&rsquo;ve verified</button>
+                <button type="button" id="sync-verify-resend-btn" class="pc-btn pc-btn--secondary pc-btn--sm">Resend email</button>
+                <button type="button" id="sync-verify-signout-btn" class="pc-btn pc-btn--ghost pc-btn--sm">Sign out</button>
+              </div>
             </div>
 
             <div id="sync-signed-in" class="pc-syncbar__actions" hidden>
+              <div id="profile-card" class="po-profile-card">
+                <div class="po-profile-card__top">
+                  <img id="profile-avatar-lg" class="po-profile-avatar" alt="" hidden>
+                  <span id="profile-initials-lg" class="po-avatar-initials" aria-hidden="true" hidden></span>
+                  <div class="po-profile-meta">
+                    <strong id="profile-display-name" class="po-profile-name"></strong>
+                    <span id="profile-email" class="po-profile-email"></span>
+                    <span id="profile-verified-badge" class="po-profile-verified">Verified account</span>
+                  </div>
+                  <button type="button" id="profile-edit-btn" class="pc-btn pc-btn--ghost pc-btn--sm">Edit</button>
+                </div>
+
+                <form id="profile-edit-form" class="po-profile-edit" hidden novalidate>
+                  <label class="po-auth-label" for="profile-name-input">Display name</label>
+                  <div class="po-profile-edit__row">
+                    <input type="text" id="profile-name-input" class="pc-input po-auth-input" maxlength="120" placeholder="Your display name" required>
+                    <button type="submit" id="profile-save-btn" class="pc-btn pc-btn--primary pc-btn--sm">Save</button>
+                    <button type="button" id="profile-cancel-btn" class="pc-btn pc-btn--ghost pc-btn--sm">Cancel</button>
+                  </div>
+                </form>
+              </div>
+
               <label class="pc-syncbar__toggle" for="auto-sync-toggle" title="Automatically sync local changes to the cloud">
                 <input type="checkbox" id="auto-sync-toggle" checked>
                 <span>Auto-sync edits</span>
@@ -107,10 +166,12 @@
           <p class="po-page-sub">Write or paste a rough request. Get a clear, structured prompt ready for any AI.</p>
         </div>
         <div class="po-section-head__actions">
-          <div class="pc-seg" role="group" aria-label="Optimization engine">
-            <button type="button" id="opt-engine-offline" class="pc-seg__btn is-active" aria-pressed="true" title="Instant structured rewrite right in your browser">Instant</button>
-            <button type="button" id="opt-engine-gemini" class="pc-seg__btn" aria-pressed="false" title="Live AI rewrite with Gemini">Gemini AI</button>
-            <button type="button" id="opt-engine-custom" class="pc-seg__btn" aria-pressed="false" title="Live AI rewrite with your connected FreeLLMAPI or local LLM">FreeLLMAPI</button>
+          <div class="pc-seg po-engine-seg" role="group" aria-label="Optimization engine">
+            <button type="button" id="opt-engine-offline" class="pc-seg__btn is-active" aria-pressed="true" title="Instant structured optimization right in your browser">Instant</button>
+            <button type="button" id="opt-engine-gemini" class="pc-seg__btn" aria-pressed="false" title="Live AI optimization with Gemini">Gemini AI</button>
+            <button type="button" id="opt-engine-anthropic" class="pc-seg__btn" aria-pressed="false" title="Live AI optimization with your Anthropic Claude API key">Claude</button>
+            <button type="button" id="opt-engine-openai" class="pc-seg__btn" aria-pressed="false" title="Live AI optimization with your OpenAI API key">OpenAI</button>
+            <button type="button" id="opt-engine-custom" class="pc-seg__btn" aria-pressed="false" title="Live AI optimization with your connected FreeLLMAPI or local LLM">FreeLLMAPI</button>
           </div>
         </div>
       </header>
@@ -142,7 +203,7 @@
           </div>
 
           <div class="po-assist-row">
-            <div id="opt-draft-tips" class="pc-tips-row" aria-live="polite"></div>
+            <div id="opt-draft-tips" class="pc-tips-row" aria-live="off"></div>
             <button type="button" id="opt-apply-mode-btn" class="pc-link-btn po-mode-suggest" hidden></button>
           </div>
 
@@ -200,7 +261,7 @@
               <span data-icon="wand" data-icon-size="14"></span>
               <span>Optimize</span>
             </button>
-            <button type="button" id="opt-clarify-btn" class="pc-btn pc-btn--secondary pc-btn--md" title="Answer 2-3 quick questions to sharpen your draft">
+            <button type="button" id="opt-clarify-btn" class="pc-btn pc-btn--secondary pc-btn--md" title="Answer 2-3 quick questions to optimize your draft">
               <span>Clarify</span>
             </button>
             <button type="button" id="opt-variants-btn" class="pc-btn pc-btn--ghost pc-btn--md" title="Generate 3 different prompt styles side by side">
@@ -212,10 +273,7 @@
         <!-- Right Pane: Improved Prompt -->
         <div class="po-pane po-pane--output">
           <div class="po-pane__bar po-pane__bar--output">
-            <div class="po-output-heading">
-              <span class="po-pane__label">Improved prompt</span>
-              <span id="opt-result-meta" class="po-pane__meta"></span>
-            </div>
+            <span class="po-pane__label">Improved prompt</span>
             <div class="po-output-primary">
               <div class="pc-seg" role="group" aria-label="Output view mode">
                 <button type="button" id="opt-view-preview" class="pc-seg__btn is-active" aria-pressed="true">Preview</button>
@@ -236,10 +294,11 @@
             </div>
           </div>
 
-          <div id="opt-changes" class="pc-changes-row" aria-live="polite" hidden></div>
-          <div id="opt-variants-box" class="pc-variants-box" role="tablist" aria-label="Alternative rewrites" hidden></div>
+          <div id="opt-result-meta" class="po-result-meta"></div>
+          <div id="opt-changes" class="pc-changes-row" aria-live="off" hidden></div>
+          <div id="opt-variants-box" class="pc-variants-box" role="tablist" aria-label="Alternative optimizations" hidden></div>
 
-          <pre id="opt-output" class="po-output-view is-empty" aria-live="polite">Your sharpened prompt will appear here. Paste a rough request on the left or pick an example to begin.</pre>
+          <pre id="opt-output" class="po-output-view is-empty" aria-live="off">Your optimized prompt will appear here. Paste a rough request on the left or pick an example to begin.</pre>
           <textarea id="opt-output-edit" class="po-editor po-output-edit" rows="10" aria-label="Edit optimized prompt" hidden></textarea>
           <div id="opt-diff-view" class="po-diff-view" aria-live="polite" hidden></div>
 
@@ -347,7 +406,7 @@
       <header class="po-section-head">
         <div class="po-section-head__copy">
           <h2 class="po-page-title">Frameworks</h2>
-          <p class="po-page-sub">Built-in and custom structures that guide how drafts are rewritten.</p>
+          <p class="po-page-sub">Built-in and custom structures that guide how drafts are optimized.</p>
         </div>
         <button type="button" id="new-framework-btn" class="pc-btn pc-btn--primary pc-btn--sm">
           <span data-icon="plus" data-icon-size="14"></span>
@@ -365,7 +424,7 @@
       <header class="po-section-head">
         <div class="po-section-head__copy">
           <h2 class="po-page-title">History</h2>
-          <p class="po-page-sub">Recent rewrites with recognized credentials and personal details scrubbed automatically.</p>
+          <p class="po-page-sub">Recent optimizations with recognized credentials and personal details scrubbed automatically.</p>
         </div>
         <button type="button" id="clear-hist-btn" class="pc-btn pc-btn--ghost pc-btn--sm pc-btn--danger-text">
           <span data-icon="trash" data-icon-size="13"></span>
@@ -389,7 +448,7 @@
       <header class="po-section-head">
         <div class="po-section-head__copy">
           <h2 class="po-page-title">Settings</h2>
-          <p class="po-page-sub">Changes save automatically and sync when signed in. API keys stay local and are never synced.</p>
+          <p class="po-page-sub">Workspace preferences save automatically and sync when signed in. API keys and local model settings stay in this browser and use Save.</p>
         </div>
         <span id="pref-save-status" class="pc-pref-autosave" role="status" aria-live="polite">Saved automatically</span>
       </header>
@@ -403,7 +462,7 @@
           <div class="po-settings-grid">
             <label class="pc-field" for="companion-theme">
               <span class="pc-field__label">Interface theme</span>
-              <select id="companion-theme" class="pc-input" aria-label="Interface design"></select>
+              <select id="companion-theme" class="pc-input"></select>
             </label>
             <label class="pc-field" for="pref-intensity">
               <span class="pc-field__label">Editing intensity</span>
@@ -414,7 +473,7 @@
               </select>
             </label>
             <label class="pc-field" for="pref-language">
-              <span class="pc-field__label">Rewrite language</span>
+              <span class="pc-field__label">Output language</span>
               <select id="pref-language" class="pc-input"></select>
             </label>
             <label class="pc-field" for="pref-max-history">
@@ -429,6 +488,131 @@
               <span class="pc-switch__track"><span class="pc-switch__thumb"></span></span>
               <span><strong>Save new history</strong><small>Record sanitized rewrites for reuse and cloud sync.</small></span>
             </label>
+          </div>
+        </div>
+
+        <div class="po-settings-group" id="provider-keys-card">
+          <div class="po-settings-group__head">
+            <h3 class="po-settings-group__title">Claude &amp; OpenAI API keys</h3>
+            <p class="pc-field__hint">Use your own Anthropic Claude or OpenAI API key for live prompt rewrites and chains. Keys stay strictly in this browser, are never synced to Firebase, and are excluded from backups.</p>
+          </div>
+
+          <div class="po-provider-grid">
+            <div class="po-provider-block" id="provider-block-anthropic">
+              <div class="po-provider-block__head">
+                <div>
+                  <strong class="po-provider-block__title">Anthropic Claude</strong>
+                  <span id="key-anthropic-badge" class="po-provider-state">Not configured</span>
+                </div>
+                <a href="https://console.anthropic.com/settings/keys" target="_blank" rel="noopener noreferrer" class="pc-link-btn">Get key</a>
+              </div>
+              <label class="pc-field" for="key-anthropic-input">
+                <span class="pc-field__label">API key</span>
+                <div class="po-key-input-row">
+                  <input type="password" id="key-anthropic-input" class="pc-input pc-input--mono" placeholder="sk-ant-…" autocomplete="off" spellcheck="false" autocapitalize="off">
+                  <button type="button" id="key-anthropic-reveal" class="pc-btn pc-btn--ghost pc-btn--sm" aria-pressed="false">Show</button>
+                </div>
+              </label>
+              <div class="po-settings-grid">
+                <label class="pc-field" for="key-anthropic-model-preset">
+                  <span class="pc-field__label">Model preset</span>
+                  <select id="key-anthropic-model-preset" class="pc-input"></select>
+                </label>
+                <label class="pc-field" for="key-anthropic-model">
+                  <span class="pc-field__label">Model ID</span>
+                  <input type="text" id="key-anthropic-model" class="pc-input pc-input--mono" maxlength="120" placeholder="claude-sonnet-4-5-20250929" autocomplete="off">
+                </label>
+              </div>
+              <p id="key-anthropic-status" class="pc-field__hint" role="status" hidden></p>
+              <div class="pc-btnrow">
+                <button type="button" id="key-anthropic-save" class="pc-btn pc-btn--primary pc-btn--sm">Save key</button>
+                <button type="button" id="key-anthropic-test" class="pc-btn pc-btn--secondary pc-btn--sm">Test connection</button>
+                <button type="button" id="key-anthropic-clear" class="pc-btn pc-btn--ghost pc-btn--sm pc-btn--danger-text">Clear</button>
+              </div>
+            </div>
+
+            <div class="po-provider-block" id="provider-block-openai">
+              <div class="po-provider-block__head">
+                <div>
+                  <strong class="po-provider-block__title">OpenAI</strong>
+                  <span id="key-openai-badge" class="po-provider-state">Not configured</span>
+                </div>
+                <a href="https://platform.openai.com/api-keys" target="_blank" rel="noopener noreferrer" class="pc-link-btn">Get key</a>
+              </div>
+              <label class="pc-field" for="key-openai-input">
+                <span class="pc-field__label">API key</span>
+                <div class="po-key-input-row">
+                  <input type="password" id="key-openai-input" class="pc-input pc-input--mono" placeholder="sk-proj-…" autocomplete="off" spellcheck="false" autocapitalize="off">
+                  <button type="button" id="key-openai-reveal" class="pc-btn pc-btn--ghost pc-btn--sm" aria-pressed="false">Show</button>
+                </div>
+              </label>
+              <div class="po-settings-grid">
+                <label class="pc-field" for="key-openai-model-preset">
+                  <span class="pc-field__label">Model preset</span>
+                  <select id="key-openai-model-preset" class="pc-input"></select>
+                </label>
+                <label class="pc-field" for="key-openai-model">
+                  <span class="pc-field__label">Model ID</span>
+                  <input type="text" id="key-openai-model" class="pc-input pc-input--mono" maxlength="120" placeholder="gpt-4o-mini" autocomplete="off">
+                </label>
+              </div>
+              <p id="key-openai-status" class="pc-field__hint" role="status" hidden></p>
+              <div class="pc-btnrow">
+                <button type="button" id="key-openai-save" class="pc-btn pc-btn--primary pc-btn--sm">Save key</button>
+                <button type="button" id="key-openai-test" class="pc-btn pc-btn--secondary pc-btn--sm">Test connection</button>
+                <button type="button" id="key-openai-clear" class="pc-btn pc-btn--ghost pc-btn--sm pc-btn--danger-text">Clear</button>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div class="po-settings-group" id="usage-backup-card">
+          <div class="po-settings-group__head">
+            <h3 class="po-settings-group__title">Usage &amp; backup</h3>
+            <p class="pc-field__hint">Track real optimization activity on this device and export or restore a complete portable workspace backup.</p>
+          </div>
+
+          <div class="po-usage-kpis" aria-label="Usage metrics">
+            <div class="po-usage-kpi">
+              <span class="po-usage-kpi__label">Optimizations</span>
+              <strong id="usage-kpi-runs" class="po-usage-kpi__val">0</strong>
+            </div>
+            <div class="po-usage-kpi">
+              <span class="po-usage-kpi__label">Est. tokens processed</span>
+              <strong id="usage-kpi-tokens" class="po-usage-kpi__val">0</strong>
+            </div>
+            <div class="po-usage-kpi">
+              <span class="po-usage-kpi__label">Chain steps run</span>
+              <strong id="usage-kpi-chains" class="po-usage-kpi__val">0</strong>
+            </div>
+            <div class="po-usage-kpi">
+              <span class="po-usage-kpi__label">Local backup size</span>
+              <strong id="usage-kpi-storage" class="po-usage-kpi__val">0 KB</strong>
+            </div>
+          </div>
+
+          <div id="usage-engine-breakdown" class="po-usage-breakdown" aria-label="Activity by engine"></div>
+
+          <div class="po-usage-meta-row">
+            <span id="usage-last-active" class="pc-field__hint">No optimizations recorded on this device yet.</span>
+            <button type="button" id="usage-reset-btn" class="pc-btn pc-btn--ghost pc-btn--sm pc-btn--danger-text">Reset usage</button>
+          </div>
+
+          <div class="po-backup-row">
+            <div class="po-backup-row__copy">
+              <strong class="po-provider-block__title">Workspace backup (.json)</strong>
+              <p id="backup-footprint-note" class="pc-field__hint">Includes saved prompts, chains, custom frameworks, variable presets, and portable preferences. API keys are never exported.</p>
+            </div>
+            <div class="pc-btnrow">
+              <button type="button" id="settings-export-backup-btn" class="pc-btn pc-btn--primary pc-btn--sm">
+                <span data-icon="download" data-icon-size="13"></span>
+                <span>Export full backup</span>
+              </button>
+              <button type="button" id="settings-import-backup-btn" class="pc-btn pc-btn--secondary pc-btn--sm">
+                <span data-icon="upload" data-icon-size="13"></span>
+                <span>Restore backup</span>
+              </button>
+            </div>
           </div>
         </div>
 
@@ -503,10 +687,10 @@
 
         <details class="po-settings-group po-ext-prefs">
           <summary class="pc-ext-prefs__summary">
-            <div>
-              <h3 class="po-settings-group__title">Chrome Extension settings</h3>
-              <p class="pc-field__hint">Synced for the PromptOptimizer browser extension — does not change this web workspace.</p>
-            </div>
+            <span class="pc-ext-prefs__copy">
+              <span class="po-settings-group__title">Chrome Extension settings</span>
+              <span class="pc-field__hint">Synced for the PromptOptimizer browser extension — does not change this web workspace.</span>
+            </span>
             <span class="pc-tune-details__chevron" data-icon="chevronDown" data-icon-size="15"></span>
           </summary>
 
@@ -752,8 +936,8 @@
         </div>
 
         <form id="repo-github-form" class="pc-repo-connect" hidden>
-          <input type="text" id="repo-gh-name" class="pc-input pc-repo-gh-input" placeholder="owner/repo (e.g. facebook/react)" autocomplete="off">
-          <input type="text" id="repo-gh-ref" class="pc-input pc-repo-gh-ref" placeholder="branch (optional)" autocomplete="off">
+          <input type="text" id="repo-gh-name" class="pc-input pc-repo-gh-input" placeholder="owner/repo (e.g. facebook/react)" aria-label="Public GitHub repository" autocomplete="off">
+          <input type="text" id="repo-gh-ref" class="pc-input pc-repo-gh-ref" placeholder="branch (optional)" aria-label="Branch or ref (optional)" autocomplete="off">
           <button type="submit" id="repo-gh-load-btn" class="pc-btn pc-btn--secondary pc-btn--sm">Load repo</button>
         </form>
 
@@ -771,7 +955,7 @@
           </div>
           <div class="pc-searchbox pc-searchbox--tight">
             <span class="pc-searchbox__icon" data-icon="search" data-icon-size="14"></span>
-            <input type="search" id="repo-file-search" class="pc-input" placeholder="Filter repository files…" autocomplete="off">
+            <input type="search" id="repo-file-search" class="pc-input" placeholder="Filter repository files…" aria-label="Filter repository files" autocomplete="off">
           </div>
           <div id="repo-file-list" class="pc-repo-file-list" role="group" aria-label="Repository files"></div>
           <div id="repo-selection-stats" class="pc-field__hint"></div>
@@ -848,13 +1032,21 @@
       <div class="pc-modal__body">
         <div class="pc-repo-source-row">
           <span class="pc-field__label">Step engine</span>
-          <div class="pc-seg" role="group" aria-label="Chain runner engine">
+          <div class="pc-seg po-engine-seg" role="group" aria-label="Chain runner engine">
             <button type="button" id="chain-engine-offline" class="pc-seg__btn is-active" aria-pressed="true">Instant</button>
             <button type="button" id="chain-engine-gemini" class="pc-seg__btn" aria-pressed="false">Gemini AI</button>
+            <button type="button" id="chain-engine-anthropic" class="pc-seg__btn" aria-pressed="false">Claude</button>
+            <button type="button" id="chain-engine-openai" class="pc-seg__btn" aria-pressed="false">OpenAI</button>
             <button type="button" id="chain-engine-custom" class="pc-seg__btn" aria-pressed="false">FreeLLMAPI</button>
           </div>
         </div>
-        <p id="chain-engine-hint" class="pc-field__hint" hidden></p>
+        <div id="chain-engine-banner" class="pc-engine-banner" role="status" hidden>
+          <span id="chain-engine-hint" class="pc-engine-banner__text" hidden></span>
+          <div class="pc-btnrow">
+            <button type="button" id="chain-engine-action-btn" class="pc-btn pc-btn--secondary pc-btn--sm" hidden></button>
+            <button type="button" id="chain-engine-fallback-btn" class="pc-btn pc-btn--ghost pc-btn--sm" hidden>Use Instant mode</button>
+          </div>
+        </div>
 
         <div class="pc-chain-bridge-bar" id="chain-repo-row">
           <div class="pc-chain-bridge-left">
@@ -918,7 +1110,7 @@
     <div class="pc-modal pc-cmd-modal" role="dialog" aria-modal="true" aria-label="Command palette">
       <div class="pc-cmd-head">
         <span data-icon="search" data-icon-size="15"></span>
-        <input type="search" id="cmd-input" class="pc-cmd-input" placeholder="Search prompts, chains, frameworks, target models, or actions…" aria-label="Filter commands and prompts" autocomplete="off">
+        <input type="search" id="cmd-input" class="pc-cmd-input" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="cmd-list" placeholder="Search prompts, chains, frameworks, target models, or actions…" aria-label="Filter commands and prompts" autocomplete="off">
         <button type="button" class="pc-icon-btn" id="cmd-modal-close" aria-label="Close command palette">
           <span data-icon="close" data-icon-size="14"></span>
         </button>
@@ -927,7 +1119,6 @@
       <div class="pc-cmd-foot">
         <span><kbd class="pc-kbd">↑↓</kbd> navigate</span>
         <span><kbd class="pc-kbd">↵</kbd> run</span>
-        <span><kbd class="pc-kbd">/</kbd> library search</span>
         <span><kbd class="pc-kbd">esc</kbd> close</span>
       </div>
     </div>
