@@ -29,6 +29,8 @@ import {
   loadSettings,
   createLocalPrompt,
   loadCustomLlmConfig,
+  loadProviderKeys,
+  recordUsageEvent,
   loadChainDraftRun,
   saveChainDraftRun,
   clearChainDraftRun,
@@ -37,23 +39,30 @@ import {
   deleteSavedChainRun,
   restoreSavedChainRun,
   type PromptChainItem,
-  type PromptChainStep
+  type PromptChainStep,
+  type WorkspaceEngineId
 } from './local-store';
 import {
   $,
   toast,
   requestGeminiOptimization,
+  requestAnthropicOptimization,
+  requestOpenAiOptimization,
   requestCustomLlmOptimization
 } from './ui-helpers';
+import { compareTokenCounts } from '../shared/estimate.js';
 import { getFrameworkDisplayName } from './prompt-ux';
 import type { RepoContextController } from './repo-context-ui';
 
 export interface ChainsViewDeps {
   onCountChanged: () => void;
   onLibraryChanged: () => void;
+  onUsageChanged?: () => void;
   isSignedIn: () => boolean;
   getRepoContext?: () => RepoContextController;
   isGeminiConfigured?: () => boolean;
+  isAnthropicConfigured?: () => boolean;
+  isOpenAiConfigured?: () => boolean;
   isServerCustomLlmConfigured?: () => boolean;
   getServerCustomLlmName?: () => string;
   onOpenLlmSettings?: () => void;
@@ -74,7 +83,7 @@ export interface ChainsViewController {
 export function initChainsView(deps: ChainsViewDeps): ChainsViewController {
   let editorSteps: Array<Partial<PromptChainStep>> = [];
   let runningChain: PromptChainItem | null = null;
-  let runnerEngine: 'offline' | 'gemini' | 'custom' = 'offline';
+  let runnerEngine: WorkspaceEngineId = 'offline';
   let runnerOutputs: string[] = [];
   let runnerBusy = false;
   let runningStepIndex = -1;
@@ -415,7 +424,17 @@ export function initChainsView(deps: ChainsViewDeps): ChainsViewController {
     const hintEl = $('chain-engine-hint');
     if (!hintEl) return;
     if (runnerEngine === 'gemini' && deps.isGeminiConfigured && !deps.isGeminiConfigured()) {
-      hintEl.textContent = 'Gemini AI is not configured on this server yet. Switch to Instant for immediate results, or connect your own model in Settings.';
+      hintEl.textContent = 'Gemini AI is not configured on this server yet. Switch to Instant for immediate results, or add a Claude/OpenAI key in Settings.';
+      hintEl.hidden = false;
+      return;
+    }
+    if (runnerEngine === 'anthropic' && deps.isAnthropicConfigured && !deps.isAnthropicConfigured()) {
+      hintEl.textContent = 'Anthropic Claude API key is not configured yet. Add your key in Settings or switch to Instant mode.';
+      hintEl.hidden = false;
+      return;
+    }
+    if (runnerEngine === 'openai' && deps.isOpenAiConfigured && !deps.isOpenAiConfigured()) {
+      hintEl.textContent = 'OpenAI API key is not configured yet. Add your key in Settings or switch to Instant mode.';
       hintEl.hidden = false;
       return;
     }
@@ -435,17 +454,21 @@ export function initChainsView(deps: ChainsViewDeps): ChainsViewController {
     hintEl.textContent = '';
   }
 
-  function setRunnerEngine(next: 'offline' | 'gemini' | 'custom') {
+  function setRunnerEngine(next: WorkspaceEngineId) {
     runnerEngine = next;
-    const offBtn = $<HTMLButtonElement>('chain-engine-offline');
-    const gemBtn = $<HTMLButtonElement>('chain-engine-gemini');
-    const custBtn = $<HTMLButtonElement>('chain-engine-custom');
-    offBtn.classList.toggle('is-active', next === 'offline');
-    offBtn.setAttribute('aria-pressed', String(next === 'offline'));
-    gemBtn.classList.toggle('is-active', next === 'gemini');
-    gemBtn.setAttribute('aria-pressed', String(next === 'gemini'));
-    custBtn.classList.toggle('is-active', next === 'custom');
-    custBtn.setAttribute('aria-pressed', String(next === 'custom'));
+    const buttons: Array<[string, WorkspaceEngineId]> = [
+      ['chain-engine-offline', 'offline'],
+      ['chain-engine-gemini', 'gemini'],
+      ['chain-engine-anthropic', 'anthropic'],
+      ['chain-engine-openai', 'openai'],
+      ['chain-engine-custom', 'custom']
+    ];
+    for (const [id, mode] of buttons) {
+      const btn = $<HTMLButtonElement>(id);
+      if (!btn) continue;
+      btn.classList.toggle('is-active', next === mode);
+      btn.setAttribute('aria-pressed', String(next === mode));
+    }
     updateRunnerEngineHint();
     persistCurrentDraft();
   }
@@ -521,7 +544,13 @@ export function initChainsView(deps: ChainsViewDeps): ChainsViewController {
     const lines: string[] = [
       `# ${runningChain.title}`,
       '',
-      `- **Engine**: ${runnerEngine === 'custom' ? getActiveCustomLlmLabel() : runnerEngine === 'gemini' ? 'Gemini AI' : 'Offline (instant)'}`,
+      `- **Engine**: ${
+        runnerEngine === 'custom' ? getActiveCustomLlmLabel()
+        : runnerEngine === 'gemini' ? 'Gemini AI'
+        : runnerEngine === 'anthropic' ? 'Claude'
+        : runnerEngine === 'openai' ? 'OpenAI'
+        : 'Offline (instant)'
+      }`,
       `- **Exported**: ${new Date().toISOString()}`
     ];
     const inputEntries = Object.entries(inputs).filter(([, v]) => v.trim());
@@ -661,7 +690,7 @@ export function initChainsView(deps: ChainsViewDeps): ChainsViewController {
     const repo = deps.getRepoContext?.();
     const includeFiles = Boolean(repo && repo.getSelectedCount() > 0 && $<HTMLInputElement>('chain-repo-include')?.checked);
 
-    if (runnerEngine === 'gemini' || runnerEngine === 'custom') {
+    if (runnerEngine !== 'offline') {
       runnerBusy = true;
       runningStepIndex = stepIndex;
       activeAbortController = new AbortController();
@@ -687,15 +716,28 @@ export function initChainsView(deps: ChainsViewDeps): ChainsViewController {
           outputLanguage: settings.outputLanguage || 'Auto',
           codeContext: codeContextText
         };
+        const keys = loadProviderKeys();
         const res = runnerEngine === 'gemini'
           ? await requestGeminiOptimization(aiParams, activeAbortController.signal)
-          : await requestCustomLlmOptimization(
-              aiParams,
-              loadCustomLlmConfig(),
-              Boolean(deps.isServerCustomLlmConfigured?.()),
-              activeAbortController.signal
-            );
+          : runnerEngine === 'anthropic'
+            ? await requestAnthropicOptimization(aiParams, { apiKey: keys.anthropicApiKey, model: keys.anthropicModel }, activeAbortController.signal)
+            : runnerEngine === 'openai'
+              ? await requestOpenAiOptimization(aiParams, { apiKey: keys.openaiApiKey, model: keys.openaiModel }, activeAbortController.signal)
+              : await requestCustomLlmOptimization(
+                  aiParams,
+                  loadCustomLlmConfig(),
+                  Boolean(deps.isServerCustomLlmConfigured?.()),
+                  activeAbortController.signal
+                );
         runnerOutputs[stepIndex] = res.optimized;
+        const tok = compareTokenCounts(resolved, res.optimized);
+        recordUsageEvent({
+          engine: runnerEngine,
+          inputTokens: res.usage?.inputTokens ?? tok.before,
+          outputTokens: res.usage?.outputTokens ?? tok.after,
+          kind: 'chain_step'
+        });
+        deps.onUsageChanged?.();
         persistCurrentDraft();
         return true;
       } catch (err) {
@@ -723,6 +765,14 @@ export function initChainsView(deps: ChainsViewDeps): ChainsViewController {
       targetProfile
     });
     runnerOutputs[stepIndex] = res.optimizedPrompt;
+    const tok = compareTokenCounts(step.promptText, res.optimizedPrompt);
+    recordUsageEvent({
+      engine: 'offline',
+      inputTokens: tok.before,
+      outputTokens: tok.after,
+      kind: 'chain_step'
+    });
+    deps.onUsageChanged?.();
     renderRunnerSteps();
     persistCurrentDraft();
     return true;
@@ -846,6 +896,8 @@ export function initChainsView(deps: ChainsViewDeps): ChainsViewController {
   });
   $('chain-engine-offline').addEventListener('click', () => setRunnerEngine('offline'));
   $('chain-engine-gemini').addEventListener('click', () => setRunnerEngine('gemini'));
+  $('chain-engine-anthropic').addEventListener('click', () => setRunnerEngine('anthropic'));
+  $('chain-engine-openai').addEventListener('click', () => setRunnerEngine('openai'));
   $('chain-engine-custom').addEventListener('click', () => setRunnerEngine('custom'));
 
   $('chain-repo-btn').addEventListener('click', () => {

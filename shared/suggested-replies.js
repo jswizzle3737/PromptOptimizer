@@ -4,10 +4,36 @@ export const REPLY_PORT = 'suggested-replies-v1';
 export const MAX_CONTEXT_BYTES = 4000;
 export const REPLY_COOLDOWN = 15000;
 export const REPLY_TIMEOUT = 30000;
-export const REPLY_HOSTS = Object.freeze(['chatgpt.com', 'chat.openai.com', 'gemini.google.com', 'claude.ai']);
+export const REPLY_HOSTS = Object.freeze([
+  'chatgpt.com',
+  'chat.openai.com',
+  'gemini.google.com',
+  'aistudio.google.com',
+  'claude.ai',
+  'perplexity.ai',
+  'www.perplexity.ai',
+  'chat.deepseek.com',
+  'chat.mistral.ai',
+  'grok.com',
+  'copilot.microsoft.com',
+  'poe.com'
+]);
+const REPLY_HOST_FLAGS = Object.freeze({
+  'chatgpt.com': 'repliesChatGPT',
+  'chat.openai.com': 'repliesChatGPT',
+  'claude.ai': 'repliesClaude',
+  'gemini.google.com': 'repliesGemini',
+  'aistudio.google.com': 'repliesGemini',
+  'perplexity.ai': 'repliesOtherAI',
+  'www.perplexity.ai': 'repliesOtherAI',
+  'chat.deepseek.com': 'repliesOtherAI',
+  'chat.mistral.ai': 'repliesOtherAI',
+  'grok.com': 'repliesOtherAI',
+  'copilot.microsoft.com': 'repliesOtherAI',
+  'poe.com': 'repliesOtherAI'
+});
 export function repliesAllowed(settings, hostname) {
-  const flag = { 'chatgpt.com':'repliesChatGPT', 'chat.openai.com':'repliesChatGPT',
-    'claude.ai':'repliesClaude', 'gemini.google.com':'repliesGemini' }[hostname];
+  const flag = REPLY_HOST_FLAGS[hostname];
   return !!flag && settings[flag] !== false && settings.suggestedRepliesEnabled !== false;
 }
 export const REPLY_INTENTS = Object.freeze(['advance', 'verify', 'alternative']);
@@ -26,7 +52,13 @@ Maximum 24 words and 160 characters each. Return only JSON: {"replies":[{"intent
 
 // This is a local, editable shortcut. No fourth model output or extra transmission.
 export function replyToneFor(settings,hostname,turns) {
-  const site = {'chatgpt.com':'toneChatGPT','chat.openai.com':'toneChatGPT','claude.ai':'toneClaude','gemini.google.com':'toneGemini'}[hostname];
+  const site = {
+    'chatgpt.com':'toneChatGPT',
+    'chat.openai.com':'toneChatGPT',
+    'claude.ai':'toneClaude',
+    'gemini.google.com':'toneGemini',
+    'aistudio.google.com':'toneGemini'
+  }[hostname];
   const source = turns.slice(-2).map(t=>t.text).join(' ');
   const type = /\b(?:e-?mail|subject:|dear |regards|inbox)/i.test(source) ? 'toneEmail' :
     /\x60{3}|\b(?:debug|regression|function|code|repository|compiler|unit tests?|pull request|exception|api)\b/i.test(source) ? 'toneCode' : '';

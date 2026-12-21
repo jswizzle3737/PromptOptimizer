@@ -2,11 +2,26 @@ export { repliesAllowed } from './suggested-replies.js';
 import { recoverReplies, REPLY_INTENTS, replyDirection, REPLY_PORT, REPLY_HOSTS, REPLY_INTENT_LABELS, continuationText, byteLength, validateReplyContext, validateSuggestedReplies } from './suggested-replies.js';
 
 // Live-host selectors are candidates; fail closed on ambiguous roots/editors.
+const PERPLEXITY_ADAPTER = [
+  '#ask-input[contenteditable]:not([contenteditable="false"]),#ask-input,textarea[placeholder*="Ask" i],textarea[placeholder*="Follow" i]',
+  'main,[role="main"]',
+  '[data-testid*="user" i],h1[class*="query" i],[class*="QueryText" i]',
+  '[data-testid*="answer" i],.prose,[class*="Answer" i] .markdown',
+  'button[aria-label*="Stop" i],button[data-testid*="stop" i]'
+];
 const ADAPTERS = {
   'chatgpt.com': ['#prompt-textarea,textarea[data-id="root"]','main','[data-message-author-role="user"]','[data-message-author-role="assistant"]','button[data-testid="stop-button"]'],
   'chat.openai.com': ['#prompt-textarea,textarea[data-id="root"]','main','[data-message-author-role="user"]','[data-message-author-role="assistant"]','button[data-testid="stop-button"]'],
-  'gemini.google.com': ['rich-textarea .ql-editor[contenteditable]:not([contenteditable="false"]),div.ql-editor.textarea[contenteditable]:not([contenteditable="false"]),textarea[aria-label*="Enter a prompt" i]','chat-window','user-query','model-response','button[aria-label*="Stop response" i]'],
-  'claude.ai': ['.ProseMirror[contenteditable]:not([contenteditable="false"]),[data-testid="chat-input"][contenteditable]:not([contenteditable="false"])','main','[data-testid="user-message"]','.font-claude-message','button[aria-label*="Stop" i]']
+  'gemini.google.com': ['rich-textarea .ql-editor[contenteditable]:not([contenteditable="false"]),div.ql-editor.textarea[contenteditable]:not([contenteditable="false"]),textarea[aria-label*="Enter a prompt" i]','chat-window,main','user-query','model-response','button[aria-label*="Stop response" i],button[aria-label*="Stop" i]'],
+  'aistudio.google.com': ['ms-autosize-textarea textarea,textarea[aria-label*="Type something" i],textarea[aria-label*="Enter a prompt" i]','ms-chat-session,main','ms-chat-turn[data-turn-role="User"],[data-turn-role="User"]','ms-chat-turn[data-turn-role="Model"],[data-turn-role="Model"]','button[aria-label*="Stop" i]'],
+  'claude.ai': ['.ProseMirror[contenteditable]:not([contenteditable="false"]),[data-testid="chat-input"][contenteditable]:not([contenteditable="false"])','main','[data-testid="user-message"]','.font-claude-message,.font-claude-response,[data-is-streaming]','button[aria-label*="Stop" i]'],
+  'perplexity.ai': PERPLEXITY_ADAPTER,
+  'www.perplexity.ai': PERPLEXITY_ADAPTER,
+  'chat.deepseek.com': ['textarea#chat-input,textarea[placeholder*="DeepSeek" i],textarea[placeholder*="Message" i]','main,[role="main"],#root','.ds-message[data-role="user"],[class*="user-message" i],[data-um-id]','.ds-markdown,.ds-message[data-role="assistant"]','button[aria-label*="Stop" i],[class*="stop-btn" i]'],
+  'chat.mistral.ai': ['div.ProseMirror[contenteditable]:not([contenteditable="false"]),textarea[placeholder*="Mistral" i],textarea[placeholder*="Ask" i]','main,[role="main"]','[data-message-author-role="user"],[data-testid*="user-message" i]','[data-message-author-role="assistant"],[data-testid*="assistant-message" i]','button[aria-label*="Stop" i],button[data-testid*="stop" i]'],
+  'grok.com': ['div.ProseMirror[contenteditable]:not([contenteditable="false"]),textarea[aria-label*="Grok" i],textarea[placeholder*="Ask" i],textarea[placeholder*="What" i]','main,[role="main"]','[data-testid*="user-message" i],[data-message-author="user"],.message-bubble.items-end','[data-testid*="assistant-message" i],[data-message-author="assistant"],.response-content-markdown','button[aria-label*="Stop" i]'],
+  'copilot.microsoft.com': ['#userInput,textarea[placeholder*="Copilot" i],textarea[placeholder*="Message" i]','main,[role="main"]','[data-content="user-message"],[data-testid="user-message"]','[data-content="ai-message"],[data-testid="ai-message"]','button[aria-label*="Stop" i]'],
+  'poe.com': ['textarea[class*="GrowingTextArea" i],textarea[placeholder*="Talk to" i],textarea[placeholder*="Start a new chat" i]','main,[role="main"]','[class*="Message_humanMessageBubble" i],[data-author="human"]','[class*="Message_botMessageBubble" i],[data-author="bot"]','button[aria-label*="Stop" i],button[class*="StopButton" i]']
 };
 const intersects = (a,b) => a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top;
 const viewport = () => ({left:0,top:0,right:innerWidth,bottom:innerHeight});
@@ -583,8 +598,22 @@ export function mountSuggestedReplies({root,readDraft,insert,canUse,notify,local
         clearTimeout(handshake);
         requestLimit = ([15000,30000,60000,90000].includes(m.timeoutMs) ? m.timeoutMs : 30000) + 2000;
         consentModel=m.model;
-        destination=m.provider==='freellmapi'?'FreeLLMAPI':'OpenRouter';
-        const recipient=destination==='FreeLLMAPI'?'FreeLLMAPI at 127.0.0.1:31415, which may forward requests upstream':'OpenRouter and its model provider';
+        const providerNames = {
+          freellmapi: 'FreeLLMAPI',
+          openrouter: 'OpenRouter',
+          anthropic: 'Anthropic Claude',
+          openai: 'OpenAI',
+          gemini: 'Google Gemini'
+        };
+        const recipientNames = {
+          freellmapi: 'FreeLLMAPI at 127.0.0.1:31415, which may forward requests upstream',
+          openrouter: 'OpenRouter and its model provider',
+          anthropic: 'Anthropic (api.anthropic.com)',
+          openai: 'OpenAI (api.openai.com)',
+          gemini: 'Google Gemini (generativelanguage.googleapis.com)'
+        };
+        destination=providerNames[m.provider] || 'OpenRouter';
+        const recipient=recipientNames[m.provider] || recipientNames.openrouter;
         disclosure.textContent='Allow up to six visible turns (4,000 bytes)'+(m.hasExample?' and your saved writing example':'')+
           ' to go to '+recipient+'? Model: '+m.model+'. Charges may apply. Only this conversation is enabled.';
         consentPanel.hidden=false;
@@ -593,7 +622,7 @@ export function mountSuggestedReplies({root,readDraft,insert,canUse,notify,local
         return;
       }
       if(m.type==='enabled'&&!enabled){
-        clearTimeout(handshake);consentPanel.hidden=true;consentModel='';enabled=true;toggle.textContent=destination==='FreeLLMAPI'?'Replies · Local':'Replies · Cloud';toggle.setAttribute('aria-pressed','true');
+        clearTimeout(handshake);consentPanel.hidden=true;consentModel='';enabled=true;toggle.textContent=destination==='FreeLLMAPI'?'Replies · Local':'Replies · '+(destination==='Anthropic Claude'?'Claude':destination==='Google Gemini'?'Gemini':destination);toggle.setAttribute('aria-pressed','true');
         toggle.setAttribute('aria-label','Disable Suggested Replies');
         announce('Visible excerpts may be forwarded to a model provider.');render();observe();consider();return;
       }
@@ -621,7 +650,7 @@ export function mountSuggestedReplies({root,readDraft,insert,canUse,notify,local
       if(replies){cache={...prior,replies};state='ready';announce(replies.length===3?'Three suggestions and a simple continuation ready.':'Valid choices kept. Retry missing choices after the cooldown.');}
       else{cache=null;state=m.code==='RATE_LIMIT'?'rate':['EMPTY','UNSAFE_OR_EMPTY'].includes(m.code)?'empty':'error';
         retryAt=Date.now()+Math.max(0,Number(m.retryMs)||0);
-        const msg={TIMEOUT:'Reply request timed out. Retry or increase the timeout in Settings.',CONNECTION:destination==='FreeLLMAPI'?'Cannot connect. Check FreeLLMAPI at 127.0.0.1:31415 and retry.':'Cannot reach OpenRouter. Check your connection and retry.',RATE_LIMIT:'Rate limited. Retry after cooldown.',PROVIDER_AUTH:'Provider rejected the key. Check Settings.',PROVIDER_CREDIT:'Provider reports insufficient credits. Choose a free model or check your account.',PROVIDER_MODEL:destination==='FreeLLMAPI'?'Model unavailable. Test your fast model in Settings → Guidelines or choose Auto in API keys & models.':'The configured reply model is unavailable. Check Settings.',PROVIDER_ERROR:'Provider returned an error. Retry or check Settings.',UNSAFE_OR_EMPTY:'No eligible visible text or possible credential. Scroll to the latest reply and retry.',EMPTY:'The model did not return three valid distinct replies. Retry or choose another model.',CANCELLED:'Request cancelled. Retry when ready.'}[m.code]||'Generation unavailable. Retry or check Settings.';
+        const msg={TIMEOUT:'Reply request timed out. Retry or increase the timeout in Settings.',CONNECTION:destination==='FreeLLMAPI'?'Cannot connect. Check FreeLLMAPI at 127.0.0.1:31415 and retry.':'Cannot reach '+destination+'. Check your connection and retry.',RATE_LIMIT:'Rate limited. Retry after cooldown.',PROVIDER_AUTH:'Provider rejected the key. Check Settings.',PROVIDER_CREDIT:'Provider reports insufficient credits. Choose a free model or check your account.',PROVIDER_MODEL:destination==='FreeLLMAPI'?'Model unavailable. Test your fast model in Settings → Guidelines or choose Auto in API keys & models.':'The configured reply model is unavailable. Check Settings.',PROVIDER_ERROR:'Provider returned an error. Retry or check Settings.',UNSAFE_OR_EMPTY:'No eligible visible text or possible credential. Scroll to the latest reply and retry.',EMPTY:'The model did not return three valid distinct replies. Retry or choose another model.',CANCELLED:'Request cancelled. Retry when ready.'}[m.code]||'Generation unavailable. Retry or check Settings.';
         problem(msg);}
       render();
     });

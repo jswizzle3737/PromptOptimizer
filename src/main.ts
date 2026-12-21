@@ -137,11 +137,16 @@ function boot() {
       optimizerView.refreshCustomLlmLabel();
       chainsView.refreshCustomLlmLabel();
     },
+    onExportBackup: () => $('lib-export-btn').click(),
+    onImportBackup: () => $<HTMLInputElement>('lib-import-file').click(),
     scheduleAutoSync
   });
 
   const libraryView = initLibraryView({
-    onCountChanged: updateNavCounts,
+    onCountChanged: () => {
+      updateNavCounts();
+      historyPrefsView.renderUsageAndBackup();
+    },
     onOpenDraftInOptimizer: draft => {
       activateTab('optimizer');
       optimizerView.loadDraft(draft);
@@ -160,9 +165,15 @@ function boot() {
     $('custom-llm-card')?.scrollIntoView({ behavior: 'smooth', block: 'center' });
   };
 
+  const openApiKeysSettings = () => {
+    activateTab('preferences');
+    $('provider-keys-card')?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  };
+
   const optimizerView = initOptimizerView({
     onLibraryChanged: () => libraryView.render(),
     onHistoryChanged: () => historyPrefsView.renderHistory(),
+    onUsageChanged: () => historyPrefsView.renderUsageAndBackup(),
     onSettingsDirty: markSettingsDirty,
     onSendToChain: (promptText, frameworkId) => {
       activateTab('chains');
@@ -170,15 +181,22 @@ function boot() {
     },
     onRepoContextChanged: () => chainsView.refreshRunnerContext(),
     onOpenLlmSettings: openLlmSettings,
+    onOpenApiKeysSettings: openApiKeysSettings,
     scheduleAutoSync
   });
 
   const chainsView = initChainsView({
-    onCountChanged: updateNavCounts,
+    onCountChanged: () => {
+      updateNavCounts();
+      historyPrefsView.renderUsageAndBackup();
+    },
     onLibraryChanged: () => libraryView.render(),
+    onUsageChanged: () => historyPrefsView.renderUsageAndBackup(),
     isSignedIn,
     getRepoContext: () => optimizerView.getRepoContext(),
     isGeminiConfigured: () => optimizerView.isGeminiConfigured(),
+    isAnthropicConfigured: () => optimizerView.isAnthropicConfigured(),
+    isOpenAiConfigured: () => optimizerView.isOpenAiConfigured(),
     isServerCustomLlmConfigured: () => optimizerView.isServerCustomLlmConfigured(),
     getServerCustomLlmName: () => optimizerView.getServerCustomLlmName(),
     onOpenLlmSettings: openLlmSettings,
@@ -186,7 +204,10 @@ function boot() {
   });
 
   const frameworksView = initFrameworksView({
-    onCountChanged: updateNavCounts,
+    onCountChanged: () => {
+      updateNavCounts();
+      historyPrefsView.renderUsageAndBackup();
+    },
     onFrameworksChanged: () => optimizerView.renderSelectors(),
     scheduleAutoSync
   });

@@ -32,7 +32,10 @@ import {
   loadFrameworks,
   createLocalPrompt,
   appendLocalHistory,
-  loadCustomLlmConfig
+  loadCustomLlmConfig,
+  loadProviderKeys,
+  recordUsageEvent,
+  type WorkspaceEngineId
 } from './local-store';
 import {
   $,
@@ -40,6 +43,8 @@ import {
   bindTablistKeyboard,
   fetchApiHealth,
   requestGeminiOptimization,
+  requestAnthropicOptimization,
+  requestOpenAiOptimization,
   requestCustomLlmOptimization
 } from './ui-helpers';
 import {
@@ -55,15 +60,17 @@ import {
 } from './prompt-ux';
 import { initRepoContextUI, type RepoContextController } from './repo-context-ui';
 
-export type OptimizerEngineMode = 'offline' | 'gemini' | 'custom';
+export type OptimizerEngineMode = WorkspaceEngineId;
 
 export interface OptimizerViewDeps {
   onLibraryChanged: () => void;
   onHistoryChanged: () => void;
+  onUsageChanged?: () => void;
   onSettingsDirty: () => void;
   onSendToChain?: (promptText: string, frameworkId: string) => void;
   onRepoContextChanged?: () => void;
   onOpenLlmSettings?: () => void;
+  onOpenApiKeysSettings?: () => void;
   scheduleAutoSync: (reason: string) => void;
 }
 
@@ -78,6 +85,8 @@ export interface OptimizerViewController {
   closeRepoModal: () => void;
   getRepoContext: () => RepoContextController;
   isGeminiConfigured: () => boolean;
+  isAnthropicConfigured: () => boolean;
+  isOpenAiConfigured: () => boolean;
   isServerCustomLlmConfigured: () => boolean;
   getServerCustomLlmName: () => string;
 }
@@ -105,6 +114,8 @@ export function initOptimizerView(deps: OptimizerViewDeps): OptimizerViewControl
   let currentClarifyQuestions: string[] = [];
   let engineMode: OptimizerEngineMode = 'offline';
   let geminiConfigured = false;
+  let serverAnthropicConfigured = false;
+  let serverOpenAiConfigured = false;
   let serverCustomLlmConfigured = false;
   let serverCustomLlmName = 'Custom LLM';
   let optimizeBusy = false;
@@ -122,8 +133,18 @@ export function initOptimizerView(deps: OptimizerViewDeps): OptimizerViewControl
     return cfg.name || 'FreeLLMAPI';
   }
 
+  function hasAnthropicReady(): boolean {
+    return Boolean(loadProviderKeys().anthropicApiKey || serverAnthropicConfigured);
+  }
+
+  function hasOpenAiReady(): boolean {
+    return Boolean(loadProviderKeys().openaiApiKey || serverOpenAiConfigured);
+  }
+
   function isSelectedAiEngineReady(mode: OptimizerEngineMode): boolean {
     if (mode === 'gemini') return geminiConfigured;
+    if (mode === 'anthropic') return hasAnthropicReady();
+    if (mode === 'openai') return hasOpenAiReady();
     if (mode === 'custom') {
       const cfg = loadCustomLlmConfig();
       if (cfg.mode === 'server') return serverCustomLlmConfigured;
@@ -134,12 +155,28 @@ export function initOptimizerView(deps: OptimizerViewDeps): OptimizerViewControl
 
   function refreshEngineReadinessBadges() {
     const gemBtn = $<HTMLButtonElement>('opt-engine-gemini');
+    const anthBtn = $<HTMLButtonElement>('opt-engine-anthropic');
+    const oaiBtn = $<HTMLButtonElement>('opt-engine-openai');
     const custBtn = $<HTMLButtonElement>('opt-engine-custom');
     if (gemBtn) {
       gemBtn.classList.toggle('is-unconfigured', !geminiConfigured);
       gemBtn.title = geminiConfigured
         ? 'Live AI rewrite powered by Gemini'
         : 'Needs a Gemini API key on the server (click for details)';
+    }
+    if (anthBtn) {
+      const ready = hasAnthropicReady();
+      anthBtn.classList.toggle('is-unconfigured', !ready);
+      anthBtn.title = ready
+        ? `Live AI rewrite powered by Claude (${loadProviderKeys().anthropicModel})`
+        : 'Add your Anthropic Claude API key in Settings';
+    }
+    if (oaiBtn) {
+      const ready = hasOpenAiReady();
+      oaiBtn.classList.toggle('is-unconfigured', !ready);
+      oaiBtn.title = ready
+        ? `Live AI rewrite powered by OpenAI (${loadProviderKeys().openaiModel})`
+        : 'Add your OpenAI API key in Settings';
     }
     if (custBtn) {
       const customReady = isSelectedAiEngineReady('custom');
@@ -150,7 +187,7 @@ export function initOptimizerView(deps: OptimizerViewDeps): OptimizerViewControl
 
   function refreshCustomLlmLabel() {
     refreshEngineReadinessBadges();
-    if (engineMode === 'custom') setEngineMode('custom');
+    if (engineMode !== 'offline') setEngineMode(engineMode);
   }
 
   const repoContext: RepoContextController = initRepoContextUI({
@@ -181,15 +218,19 @@ export function initOptimizerView(deps: OptimizerViewDeps): OptimizerViewControl
 
   function setEngineMode(next: OptimizerEngineMode) {
     engineMode = next;
-    const offBtn = $<HTMLButtonElement>('opt-engine-offline');
-    const gemBtn = $<HTMLButtonElement>('opt-engine-gemini');
-    const custBtn = $<HTMLButtonElement>('opt-engine-custom');
-    offBtn.classList.toggle('is-active', next === 'offline');
-    offBtn.setAttribute('aria-pressed', String(next === 'offline'));
-    gemBtn.classList.toggle('is-active', next === 'gemini');
-    gemBtn.setAttribute('aria-pressed', String(next === 'gemini'));
-    custBtn.classList.toggle('is-active', next === 'custom');
-    custBtn.setAttribute('aria-pressed', String(next === 'custom'));
+    const buttons: Array<[string, OptimizerEngineMode]> = [
+      ['opt-engine-offline', 'offline'],
+      ['opt-engine-gemini', 'gemini'],
+      ['opt-engine-anthropic', 'anthropic'],
+      ['opt-engine-openai', 'openai'],
+      ['opt-engine-custom', 'custom']
+    ];
+    for (const [id, mode] of buttons) {
+      const btn = $<HTMLButtonElement>(id);
+      if (!btn) continue;
+      btn.classList.toggle('is-active', next === mode);
+      btn.setAttribute('aria-pressed', String(next === mode));
+    }
 
     const banner = $('opt-engine-banner');
     const hintEl = $('opt-engine-hint');
@@ -199,14 +240,50 @@ export function initOptimizerView(deps: OptimizerViewDeps): OptimizerViewControl
     actionBtn.hidden = true;
     fallbackBtn.hidden = true;
     delete banner.dataset.state;
+    delete actionBtn.dataset.target;
 
     if (next === 'gemini') {
       if (geminiConfigured) {
         banner.hidden = true;
       } else {
         banner.dataset.state = 'warn';
-        hintEl.textContent = 'Gemini AI is not connected on this server yet. Instant mode works right now with no setup, or connect your own local model in Settings.';
-        actionBtn.textContent = 'Connect your own model';
+        hintEl.textContent = 'Gemini AI is not connected on this server yet. Use Instant mode right now, or add a Claude or OpenAI API key in Settings.';
+        actionBtn.textContent = 'Add API key';
+        actionBtn.dataset.target = 'keys';
+        actionBtn.hidden = false;
+        fallbackBtn.hidden = false;
+        banner.hidden = false;
+      }
+    } else if (next === 'anthropic') {
+      const keys = loadProviderKeys();
+      if (hasAnthropicReady()) {
+        hintEl.textContent = `Using Anthropic Claude (${keys.anthropicModel})${keys.anthropicApiKey ? ' with your browser key' : ' via server key'}.`;
+        actionBtn.textContent = 'Claude settings';
+        actionBtn.dataset.target = 'keys';
+        actionBtn.hidden = false;
+        banner.hidden = false;
+      } else {
+        banner.dataset.state = 'warn';
+        hintEl.textContent = 'Add your Anthropic Claude API key in Settings to run live Claude rewrites, or use Instant mode right now.';
+        actionBtn.textContent = 'Add Claude API key';
+        actionBtn.dataset.target = 'keys';
+        actionBtn.hidden = false;
+        fallbackBtn.hidden = false;
+        banner.hidden = false;
+      }
+    } else if (next === 'openai') {
+      const keys = loadProviderKeys();
+      if (hasOpenAiReady()) {
+        hintEl.textContent = `Using OpenAI (${keys.openaiModel})${keys.openaiApiKey ? ' with your browser key' : ' via server key'}.`;
+        actionBtn.textContent = 'OpenAI settings';
+        actionBtn.dataset.target = 'keys';
+        actionBtn.hidden = false;
+        banner.hidden = false;
+      } else {
+        banner.dataset.state = 'warn';
+        hintEl.textContent = 'Add your OpenAI API key in Settings to run live OpenAI rewrites, or use Instant mode right now.';
+        actionBtn.textContent = 'Add OpenAI API key';
+        actionBtn.dataset.target = 'keys';
         actionBtn.hidden = false;
         fallbackBtn.hidden = false;
         banner.hidden = false;
@@ -217,6 +294,7 @@ export function initOptimizerView(deps: OptimizerViewDeps): OptimizerViewControl
         banner.dataset.state = 'warn';
         hintEl.textContent = 'No server model is connected yet. Switch to a local gateway (like FreeLLMAPI or Ollama) in Settings, or use Instant mode.';
         actionBtn.textContent = 'Open AI model settings';
+        actionBtn.dataset.target = 'llm';
         actionBtn.hidden = false;
         fallbackBtn.hidden = false;
         banner.hidden = false;
@@ -225,6 +303,7 @@ export function initOptimizerView(deps: OptimizerViewDeps): OptimizerViewControl
           ? `Using ${serverCustomLlmName} via server endpoint.`
           : `Using ${cfg.name} (${cfg.model}) locally. Make sure it is running on your device.`;
         actionBtn.textContent = 'Model settings';
+        actionBtn.dataset.target = 'llm';
         actionBtn.hidden = false;
         banner.hidden = false;
       }
@@ -387,7 +466,13 @@ export function initOptimizerView(deps: OptimizerViewDeps): OptimizerViewControl
     const { original, optimized, framework, engine, providerLabel, targetName } = lastOptimized;
     const fwName = getFrameworkDisplayName(framework, frameworks);
     const tok = compareTokenCounts(original, optimized);
-    const engineLabel = providerLabel || (engine === 'gemini' ? 'Gemini AI' : engine === 'custom' ? getActiveCustomLlmLabel() : 'Instant');
+    const engineLabel = providerLabel || (
+      engine === 'gemini' ? 'Gemini AI'
+      : engine === 'anthropic' ? 'Claude'
+      : engine === 'openai' ? 'OpenAI'
+      : engine === 'custom' ? getActiveCustomLlmLabel()
+      : 'Instant'
+    );
     const parts = [engineLabel, fwName];
     if (targetName) parts.push(`for ${targetName}`);
     parts.push(`~${tok.after} tokens`);
@@ -600,6 +685,29 @@ export function initOptimizerView(deps: OptimizerViewDeps): OptimizerViewControl
     const targetProfile = getSelectedTargetProfile();
     const settings = loadSettings();
 
+    function runSelectedAiEngine(aiParams: Parameters<typeof requestGeminiOptimization>[0], signal: AbortSignal) {
+      if (engineMode === 'gemini') {
+        return requestGeminiOptimization(aiParams, signal);
+      }
+      if (engineMode === 'anthropic') {
+        const keys = loadProviderKeys();
+        return requestAnthropicOptimization(
+          aiParams,
+          { apiKey: keys.anthropicApiKey, model: keys.anthropicModel },
+          signal
+        );
+      }
+      if (engineMode === 'openai') {
+        const keys = loadProviderKeys();
+        return requestOpenAiOptimization(
+          aiParams,
+          { apiKey: keys.openaiApiKey, model: keys.openaiModel },
+          signal
+        );
+      }
+      return requestCustomLlmOptimization(aiParams, loadCustomLlmConfig(), serverCustomLlmConfigured, signal);
+    }
+
     if (engineMode === 'gemini' && !geminiConfigured) {
       toast('Gemini AI needs a server API key — switch to Instant mode to optimize right now.', 'neutral', {
         actionLabel: 'Use Instant',
@@ -607,6 +715,15 @@ export function initOptimizerView(deps: OptimizerViewDeps): OptimizerViewControl
           setEngineMode('offline');
           void runOptimize(draft);
         }
+      });
+      return;
+    }
+
+    if ((engineMode === 'anthropic' || engineMode === 'openai') && !isSelectedAiEngineReady(engineMode)) {
+      const label = engineMode === 'anthropic' ? 'Claude' : 'OpenAI';
+      toast(`${label} API key is not configured yet.`, 'neutral', {
+        actionLabel: 'Add API key',
+        onAction: () => deps.onOpenApiKeysSettings?.()
       });
       return;
     }
@@ -619,7 +736,7 @@ export function initOptimizerView(deps: OptimizerViewDeps): OptimizerViewControl
       return;
     }
 
-    if (engineMode === 'gemini' || engineMode === 'custom') {
+    if (engineMode !== 'offline') {
       const controller = new AbortController();
       activeAiAbort = controller;
       setBusyButtons(true, 'Cancel', 'Compare 3', 'run');
@@ -641,24 +758,38 @@ export function initOptimizerView(deps: OptimizerViewDeps): OptimizerViewControl
           deepen,
           codeContext: codeContextText
         };
-        const res = engineMode === 'gemini'
-          ? await requestGeminiOptimization(aiParams, controller.signal)
-          : await requestCustomLlmOptimization(aiParams, loadCustomLlmConfig(), serverCustomLlmConfigured, controller.signal);
+        const res = await runSelectedAiEngine(aiParams, controller.signal);
 
+        const defaultName = engineMode === 'gemini'
+          ? 'Gemini AI'
+          : engineMode === 'anthropic'
+            ? 'Claude'
+            : engineMode === 'openai'
+              ? 'OpenAI'
+              : getActiveCustomLlmLabel();
         const providerLabel = res.providerName
           ? `${res.providerName}${res.model && res.model !== 'auto' ? ` (${res.model})` : ''}`
-          : (engineMode === 'gemini' ? 'Gemini AI' : getActiveCustomLlmLabel());
+          : defaultName;
 
         currentVariants = [];
         $('opt-variants-box').hidden = true;
         renderOptimizationResult(draft, res.optimized, frameworkId, engineMode, targetProfile?.name, providerLabel);
+
+        const tok = compareTokenCounts(draft, res.optimized);
+        recordUsageEvent({
+          engine: engineMode,
+          inputTokens: res.usage?.inputTokens ?? tok.before,
+          outputTokens: res.usage?.outputTokens ?? tok.after,
+          kind: 'optimize'
+        });
+        deps.onUsageChanged?.();
 
         if (settings.recordHistory !== false) {
           appendLocalHistory({
             original: draft,
             optimized: res.optimized,
             framework: frameworkId,
-            engine: engineMode === 'gemini' ? 'gemini' : (res.providerName || 'custom').toLowerCase()
+            engine: engineMode === 'custom' ? (res.providerName || 'custom').toLowerCase() : engineMode
           });
           deps.onHistoryChanged();
           deps.scheduleAutoSync('history');
@@ -694,6 +825,15 @@ export function initOptimizerView(deps: OptimizerViewDeps): OptimizerViewControl
       currentVariants = [];
       $('opt-variants-box').hidden = true;
       renderOptimizationResult(draft, output, frameworkId, 'offline', targetProfile?.name);
+
+      const tok = compareTokenCounts(draft, output);
+      recordUsageEvent({
+        engine: 'offline',
+        inputTokens: tok.before,
+        outputTokens: tok.after,
+        kind: 'optimize'
+      });
+      deps.onUsageChanged?.();
 
       if (settings.recordHistory !== false) {
         appendLocalHistory({
@@ -742,7 +882,7 @@ export function initOptimizerView(deps: OptimizerViewDeps): OptimizerViewControl
     ].slice(0, 3);
 
     // If user selected a ready AI engine, actually compare 3 with that AI engine!
-    if ((engineMode === 'gemini' || engineMode === 'custom') && isSelectedAiEngineReady(engineMode)) {
+    if (engineMode !== 'offline' && isSelectedAiEngineReady(engineMode)) {
       const controller = new AbortController();
       activeAiAbort = controller;
       setBusyButtons(true, 'Optimize', 'Cancel', 'variants');
@@ -753,6 +893,7 @@ export function initOptimizerView(deps: OptimizerViewDeps): OptimizerViewControl
           if (bundle) codeContextText = bundle.text.slice(0, 11500);
         }
         const cfg = loadCustomLlmConfig();
+        const keys = loadProviderKeys();
         const settled = await Promise.allSettled(
           ids.map(async id => {
             const fwObj = frameworks.find(f => f.id === id);
@@ -771,10 +912,14 @@ export function initOptimizerView(deps: OptimizerViewDeps): OptimizerViewControl
             };
             const res = engineMode === 'gemini'
               ? await requestGeminiOptimization(aiParams, controller.signal)
-              : await requestCustomLlmOptimization(aiParams, cfg, serverCustomLlmConfigured, controller.signal);
+              : engineMode === 'anthropic'
+                ? await requestAnthropicOptimization(aiParams, { apiKey: keys.anthropicApiKey, model: keys.anthropicModel }, controller.signal)
+                : engineMode === 'openai'
+                  ? await requestOpenAiOptimization(aiParams, { apiKey: keys.openaiApiKey, model: keys.openaiModel }, controller.signal)
+                  : await requestCustomLlmOptimization(aiParams, cfg, serverCustomLlmConfigured, controller.signal);
             const providerLabel = res.providerName
               ? `${res.providerName}${res.model && res.model !== 'auto' ? ` (${res.model})` : ''}`
-              : (engineMode === 'gemini' ? 'Gemini AI' : getActiveCustomLlmLabel());
+              : (engineMode === 'gemini' ? 'Gemini AI' : engineMode === 'anthropic' ? 'Claude' : engineMode === 'openai' ? 'OpenAI' : getActiveCustomLlmLabel());
             return {
               label: fwName,
               framework: id,
@@ -869,7 +1014,7 @@ export function initOptimizerView(deps: OptimizerViewDeps): OptimizerViewControl
     if (!lastOptimized || optimizeBusy) return;
     const prevSnapshot = { ...lastOptimized };
 
-    if ((engineMode === 'gemini' || engineMode === 'custom') && isSelectedAiEngineReady(engineMode)) {
+    if (engineMode !== 'offline' && isSelectedAiEngineReady(engineMode)) {
       const controller = new AbortController();
       activeAiAbort = controller;
       setBusyButtons(true, 'Cancel', 'Compare 3', 'run');
@@ -877,6 +1022,7 @@ export function initOptimizerView(deps: OptimizerViewDeps): OptimizerViewControl
         const instruction = buildRefinementInstruction(kind);
         const settings = loadSettings();
         const targetProfile = getSelectedTargetProfile();
+        const keys = loadProviderKeys();
         const aiParams = {
           draft: `${lastOptimized.optimized}\n\n[Refinement request: ${instruction}]`,
           frameworkId: lastOptimized.framework,
@@ -888,7 +1034,11 @@ export function initOptimizerView(deps: OptimizerViewDeps): OptimizerViewControl
         };
         const res = engineMode === 'gemini'
           ? await requestGeminiOptimization(aiParams, controller.signal)
-          : await requestCustomLlmOptimization(aiParams, loadCustomLlmConfig(), serverCustomLlmConfigured, controller.signal);
+          : engineMode === 'anthropic'
+            ? await requestAnthropicOptimization(aiParams, { apiKey: keys.anthropicApiKey, model: keys.anthropicModel }, controller.signal)
+            : engineMode === 'openai'
+              ? await requestOpenAiOptimization(aiParams, { apiKey: keys.openaiApiKey, model: keys.openaiModel }, controller.signal)
+              : await requestCustomLlmOptimization(aiParams, loadCustomLlmConfig(), serverCustomLlmConfigured, controller.signal);
 
         renderOptimizationResult(
           prevSnapshot.original,
@@ -991,8 +1141,14 @@ export function initOptimizerView(deps: OptimizerViewDeps): OptimizerViewControl
   // Bind UI events
   $('opt-engine-offline').addEventListener('click', () => setEngineMode('offline'));
   $('opt-engine-gemini').addEventListener('click', () => setEngineMode('gemini'));
+  $('opt-engine-anthropic').addEventListener('click', () => setEngineMode('anthropic'));
+  $('opt-engine-openai').addEventListener('click', () => setEngineMode('openai'));
   $('opt-engine-custom').addEventListener('click', () => setEngineMode('custom'));
-  $('opt-engine-action-btn').addEventListener('click', () => deps.onOpenLlmSettings?.());
+  $('opt-engine-action-btn').addEventListener('click', () => {
+    const target = $('opt-engine-action-btn').dataset.target;
+    if (target === 'keys') deps.onOpenApiKeysSettings?.();
+    else deps.onOpenLlmSettings?.();
+  });
   $('opt-engine-fallback-btn').addEventListener('click', () => {
     setEngineMode('offline');
     toast('Switched to Instant mode', 'neutral');
@@ -1172,14 +1328,15 @@ export function initOptimizerView(deps: OptimizerViewDeps): OptimizerViewControl
 
   $('opt-clear-btn').addEventListener('click', clearOptimizerOutput);
 
-  // Probe /api/health so Gemini AI & Server Custom LLM readiness states are honest
+  // Probe /api/health so Gemini, Claude, OpenAI & Server Custom LLM readiness states are honest
   void fetchApiHealth().then(health => {
     geminiConfigured = health.geminiConfigured;
+    serverAnthropicConfigured = health.anthropicConfigured;
+    serverOpenAiConfigured = health.openaiConfigured;
     serverCustomLlmConfigured = health.customLlmConfigured;
     serverCustomLlmName = health.customLlmName || 'Custom LLM';
     refreshEngineReadinessBadges();
-    if (engineMode === 'gemini') setEngineMode('gemini');
-    if (engineMode === 'custom') setEngineMode('custom');
+    if (engineMode !== 'offline') setEngineMode(engineMode);
   });
 
   return {
@@ -1192,9 +1349,13 @@ export function initOptimizerView(deps: OptimizerViewDeps): OptimizerViewControl
       if (result) {
         const mode: OptimizerEngineMode = result.engine === 'gemini'
           ? 'gemini'
-          : result.engine && result.engine !== 'offline'
-            ? 'custom'
-            : 'offline';
+          : result.engine === 'anthropic' || result.engine === 'claude'
+            ? 'anthropic'
+            : result.engine === 'openai'
+              ? 'openai'
+              : result.engine && result.engine !== 'offline'
+                ? 'custom'
+                : 'offline';
         renderOptimizationResult(draft, result.optimized, result.framework || 'smart-expand', mode);
       }
     },
@@ -1214,6 +1375,8 @@ export function initOptimizerView(deps: OptimizerViewDeps): OptimizerViewControl
     closeRepoModal: () => repoContext.close(),
     getRepoContext: () => repoContext,
     isGeminiConfigured: () => geminiConfigured,
+    isAnthropicConfigured: () => hasAnthropicReady(),
+    isOpenAiConfigured: () => hasOpenAiReady(),
     isServerCustomLlmConfigured: () => serverCustomLlmConfigured,
     getServerCustomLlmName: () => serverCustomLlmName
   };

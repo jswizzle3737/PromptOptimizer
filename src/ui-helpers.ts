@@ -206,26 +206,41 @@ export interface ApiHealthStatus {
   ok: boolean;
   geminiConfigured: boolean;
   model?: string;
+  anthropicConfigured: boolean;
+  anthropicModel?: string;
+  openaiConfigured: boolean;
+  openaiModel?: string;
   customLlmConfigured: boolean;
   customLlmName?: string;
   customLlmModel?: string;
 }
 
 export async function fetchApiHealth(): Promise<ApiHealthStatus> {
+  const fallback: ApiHealthStatus = {
+    ok: false,
+    geminiConfigured: false,
+    anthropicConfigured: false,
+    openaiConfigured: false,
+    customLlmConfigured: false
+  };
   try {
     const res = await fetch('/api/health', { headers: { Accept: 'application/json' } });
-    if (!res.ok) return { ok: false, geminiConfigured: false, customLlmConfigured: false };
+    if (!res.ok) return fallback;
     const data = await res.json() as Partial<ApiHealthStatus>;
     return {
       ok: Boolean(data.ok),
       geminiConfigured: Boolean(data.geminiConfigured),
       model: data.model,
+      anthropicConfigured: Boolean(data.anthropicConfigured),
+      anthropicModel: data.anthropicModel,
+      openaiConfigured: Boolean(data.openaiConfigured),
+      openaiModel: data.openaiModel,
       customLlmConfigured: Boolean(data.customLlmConfigured),
       customLlmName: data.customLlmName,
       customLlmModel: data.customLlmModel
     };
   } catch {
-    return { ok: false, geminiConfigured: false, customLlmConfigured: false };
+    return fallback;
   }
 }
 
@@ -244,15 +259,37 @@ export interface OptimizeAiParams {
 
 export type GeminiOptimizeParams = OptimizeAiParams;
 
+export interface OptimizeAiUsage {
+  inputTokens: number;
+  outputTokens: number;
+  totalTokens: number;
+}
+
 export interface OptimizeAiResponse {
   optimized: string;
-  engine: 'gemini' | 'custom';
+  engine: 'gemini' | 'anthropic' | 'openai' | 'custom';
   model: string;
   providerName?: string;
   frameworkId: string;
+  usage?: OptimizeAiUsage;
 }
 
 export type GeminiOptimizeResponse = OptimizeAiResponse;
+
+function parseUsage(raw: unknown): OptimizeAiUsage | undefined {
+  if (!raw || typeof raw !== 'object') return undefined;
+  const u = raw as { inputTokens?: unknown; outputTokens?: unknown; totalTokens?: unknown };
+  if (typeof u.inputTokens === 'number' && typeof u.outputTokens === 'number') {
+    return {
+      inputTokens: Math.max(0, Math.floor(u.inputTokens)),
+      outputTokens: Math.max(0, Math.floor(u.outputTokens)),
+      totalTokens: typeof u.totalTokens === 'number'
+        ? Math.max(0, Math.floor(u.totalTokens))
+        : Math.max(0, Math.floor(u.inputTokens + u.outputTokens))
+    };
+  }
+  return undefined;
+}
 
 /**
  * Call server-side POST /api/optimize for Gemini AI. Never masks upstream or config errors.
@@ -286,9 +323,138 @@ export async function requestGeminiOptimization(
   return {
     optimized,
     engine: 'gemini',
-    model: typeof payload.model === 'string' ? payload.model : 'gemini-helium',
+    model: typeof payload.model === 'string' ? payload.model : 'gemini-2.5-flash',
     providerName: 'Gemini AI',
-    frameworkId: typeof payload.frameworkId === 'string' ? payload.frameworkId : params.frameworkId
+    frameworkId: typeof payload.frameworkId === 'string' ? payload.frameworkId : params.frameworkId,
+    usage: parseUsage(payload.usage)
+  };
+}
+
+/**
+ * Call same-origin server proxy POST /api/optimize for Anthropic Claude.
+ * Accepts an optional browser-stored key (forwarded only to api.anthropic.com) or uses server ANTHROPIC_API_KEY.
+ */
+export async function requestAnthropicOptimization(
+  params: OptimizeAiParams,
+  opts: { apiKey?: string; model?: string } = {},
+  signal?: AbortSignal
+): Promise<OptimizeAiResponse> {
+  const res = await fetch('/api/optimize', {
+    method: 'POST',
+    headers: await buildApiHeaders(true),
+    body: JSON.stringify({
+      ...params,
+      engine: 'anthropic',
+      ...(opts.apiKey?.trim() ? { apiKey: opts.apiKey.trim() } : {}),
+      ...(opts.model?.trim() ? { model: opts.model.trim() } : {})
+    }),
+    signal
+  });
+  let payload: Record<string, unknown> = {};
+  try {
+    payload = await res.json() as Record<string, unknown>;
+  } catch {
+    payload = {};
+  }
+  if (!res.ok) {
+    const message = typeof payload.error === 'string' && payload.error.trim()
+      ? payload.error
+      : `Claude request failed (${res.status}).`;
+    throw new Error(message);
+  }
+  const optimized = typeof payload.optimized === 'string' ? payload.optimized.trim() : '';
+  if (!optimized) {
+    throw new Error('Claude returned an empty optimization result.');
+  }
+  return {
+    optimized,
+    engine: 'anthropic',
+    model: typeof payload.model === 'string' ? payload.model : (opts.model || 'claude-sonnet-4-5-20250929'),
+    providerName: 'Claude',
+    frameworkId: typeof payload.frameworkId === 'string' ? payload.frameworkId : params.frameworkId,
+    usage: parseUsage(payload.usage)
+  };
+}
+
+/**
+ * Call same-origin server proxy POST /api/optimize for OpenAI.
+ * Accepts an optional browser-stored key (forwarded only to api.openai.com) or uses server OPENAI_API_KEY.
+ */
+export async function requestOpenAiOptimization(
+  params: OptimizeAiParams,
+  opts: { apiKey?: string; model?: string } = {},
+  signal?: AbortSignal
+): Promise<OptimizeAiResponse> {
+  const res = await fetch('/api/optimize', {
+    method: 'POST',
+    headers: await buildApiHeaders(true),
+    body: JSON.stringify({
+      ...params,
+      engine: 'openai',
+      ...(opts.apiKey?.trim() ? { apiKey: opts.apiKey.trim() } : {}),
+      ...(opts.model?.trim() ? { model: opts.model.trim() } : {})
+    }),
+    signal
+  });
+  let payload: Record<string, unknown> = {};
+  try {
+    payload = await res.json() as Record<string, unknown>;
+  } catch {
+    payload = {};
+  }
+  if (!res.ok) {
+    const message = typeof payload.error === 'string' && payload.error.trim()
+      ? payload.error
+      : `OpenAI request failed (${res.status}).`;
+    throw new Error(message);
+  }
+  const optimized = typeof payload.optimized === 'string' ? payload.optimized.trim() : '';
+  if (!optimized) {
+    throw new Error('OpenAI returned an empty optimization result.');
+  }
+  return {
+    optimized,
+    engine: 'openai',
+    model: typeof payload.model === 'string' ? payload.model : (opts.model || 'gpt-4o-mini'),
+    providerName: 'OpenAI',
+    frameworkId: typeof payload.frameworkId === 'string' ? payload.frameworkId : params.frameworkId,
+    usage: parseUsage(payload.usage)
+  };
+}
+
+/**
+ * Test a Claude or OpenAI API key + model via the same-origin proxy.
+ */
+export async function testProviderConnection(
+  provider: 'anthropic' | 'openai',
+  opts: { apiKey?: string; model?: string }
+): Promise<{ ok: true; detail: string; model: string }> {
+  const res = await fetch('/api/provider/test', {
+    method: 'POST',
+    headers: await buildApiHeaders(true),
+    body: JSON.stringify({
+      provider,
+      ...(opts.apiKey?.trim() ? { apiKey: opts.apiKey.trim() } : {}),
+      ...(opts.model?.trim() ? { model: opts.model.trim() } : {})
+    }),
+    signal: AbortSignal.timeout(22_000)
+  });
+  let payload: Record<string, unknown> = {};
+  try {
+    payload = await res.json() as Record<string, unknown>;
+  } catch {
+    payload = {};
+  }
+  if (!res.ok || payload.ok !== true) {
+    const msg = typeof payload.error === 'string' && payload.error.trim()
+      ? payload.error
+      : `${provider === 'anthropic' ? 'Claude' : 'OpenAI'} connection test failed (${res.status}).`;
+    throw new Error(msg);
+  }
+  return {
+    ok: true,
+    model: typeof payload.model === 'string' ? payload.model : (opts.model || ''),
+    detail: typeof payload.message === 'string' ? payload.message : 'Connected successfully.'
   };
 }
 

@@ -198,25 +198,41 @@ export const PLATFORM_INPUT_SELECTORS = {
     '#ask-input[contenteditable]:not([contenteditable="false"])',
     '#ask-input',
     'textarea[placeholder*="Ask" i]',
+    'textarea[placeholder*="Follow" i]',
     'div[contenteditable][role="textbox"]:not([contenteditable="false"])'
   ],
   deepseek: [
     'textarea#chat-input',
-    'textarea[placeholder*="DeepSeek" i]'
+    'textarea[placeholder*="DeepSeek" i]',
+    'textarea[placeholder*="Message" i]',
+    'div[contenteditable][role="textbox"]:not([contenteditable="false"])'
   ],
   grok: [
     'div.ProseMirror[contenteditable]:not([contenteditable="false"])',
     'textarea[aria-label*="Grok" i]',
-    'textarea[placeholder*="Ask" i]'
+    'textarea[placeholder*="Ask" i]',
+    'textarea[placeholder*="What" i]',
+    'div[contenteditable][role="textbox"]:not([contenteditable="false"])'
   ],
   copilot: [
     '#userInput',
+    'textarea[id="userInput"]',
     'textarea[placeholder*="Copilot" i]',
+    'textarea[placeholder*="Message" i]',
     'div[contenteditable][role="textbox"]:not([contenteditable="false"])'
   ],
   mistral: [
     'div.ProseMirror[contenteditable]:not([contenteditable="false"])',
-    'textarea[placeholder*="Mistral" i]'
+    'textarea[placeholder*="Mistral" i]',
+    'textarea[placeholder*="Ask" i]',
+    'div[contenteditable][role="textbox"]:not([contenteditable="false"])'
+  ],
+  poe: [
+    'textarea[class*="GrowingTextArea" i]',
+    'textarea[placeholder*="Talk to" i]',
+    'textarea[placeholder*="Start a new chat" i]',
+    'textarea[placeholder*="Message" i]',
+    'div[contenteditable][role="textbox"]:not([contenteditable="false"])'
   ]
 };
 
@@ -230,6 +246,8 @@ export const GENERIC_INPUT_SELECTORS = [
 export const COMPOSER_ANCHOR_SELECTORS = [
   '[data-testid*="composer" i]',
   '[class*="composer" i]',
+  '[class*="ChatMessageInputContainer" i]',
+  '[class*="GrowingTextArea" i]',
   '.input-area',
   '.text-input-field',
   'input-area-v2',
@@ -281,6 +299,8 @@ export function getChatInputSelectors(hostOrProfile) {
   } else if (typeof hostOrProfile === 'string') {
     if (PLATFORM_INPUT_SELECTORS[hostOrProfile]) {
       profileId = hostOrProfile;
+    } else if (String(hostOrProfile).includes('poe.com')) {
+      profileId = 'poe';
     } else {
       profileId = getTargetProfile(hostOrProfile)?.id || null;
     }

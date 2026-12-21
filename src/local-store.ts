@@ -31,6 +31,8 @@ const KEYS = {
   presets: 'po_companion_var_presets',
   chains: 'po_companion_chains',
   customLlm: 'po_companion_custom_llm',
+  providerKeys: 'po_companion_provider_keys',
+  usage: 'po_companion_usage_v1',
   chainRuns: 'po_companion_chain_runs',
   seeded: 'po_companion_seeded_v1'
 };
@@ -826,9 +828,16 @@ export function saveCustomLlmConfig(patch: Partial<CustomLlmConfig>): CustomLlmC
 }
 
 /* ------------------------------------------- Chain Runs (local-only, sanitized) */
+export type WorkspaceEngineId = 'offline' | 'gemini' | 'anthropic' | 'openai' | 'custom';
+
+function normalizeEngineId(raw: unknown): WorkspaceEngineId {
+  if (raw === 'gemini' || raw === 'anthropic' || raw === 'openai' || raw === 'custom') return raw;
+  return 'offline';
+}
+
 export interface ChainRunDraft {
   chainId: string;
-  engine: 'offline' | 'gemini' | 'custom';
+  engine: WorkspaceEngineId;
   inputValues: Record<string, string>;
   outputs: string[];
   updatedAt: number;
@@ -839,7 +848,7 @@ export interface SavedChainRun {
   chainId: string;
   chainTitle: string;
   label: string;
-  engine: 'offline' | 'gemini' | 'custom';
+  engine: WorkspaceEngineId;
   inputValues: Record<string, string>;
   outputs: string[];
   savedAt: number;
@@ -886,7 +895,7 @@ export function saveChainDraftRun(
   const store = readChainRunsStore();
   const entry: ChainRunDraft = {
     chainId,
-    engine: draft.engine === 'gemini' || draft.engine === 'custom' ? draft.engine : 'offline',
+    engine: normalizeEngineId(draft.engine),
     inputValues: sanitizeMap(draft.inputValues),
     outputs: sanitizeOutputs(draft.outputs),
     updatedAt: Date.now()
@@ -922,7 +931,7 @@ export function saveChainRunSnapshot(input: {
   chainId: string;
   chainTitle: string;
   label?: string;
-  engine: 'offline' | 'gemini' | 'custom';
+  engine: WorkspaceEngineId;
   inputValues: Record<string, string>;
   outputs: string[];
 }): SavedChainRun {
@@ -937,7 +946,7 @@ export function saveChainRunSnapshot(input: {
     chainId: input.chainId,
     chainTitle: String(input.chainTitle || 'Prompt chain').slice(0, 120),
     label: String(input.label || '').trim().slice(0, 80) || new Date(now).toLocaleString(),
-    engine: input.engine === 'gemini' || input.engine === 'custom' ? input.engine : 'offline',
+    engine: normalizeEngineId(input.engine),
     inputValues: sanitizeMap(input.inputValues),
     outputs: cleanOutputs,
     savedAt: now
@@ -965,5 +974,254 @@ export function restoreSavedChainRun(run: SavedChainRun): SavedChainRun[] {
   writeJson(KEYS.chainRuns, store);
   return store.saved;
 }
+
+/* --------------------------------- Provider API Keys (local-only, never synced) */
+export interface ProviderKeysConfig {
+  anthropicApiKey: string;
+  anthropicModel: string;
+  openaiApiKey: string;
+  openaiModel: string;
+}
+
+export const ANTHROPIC_MODEL_PRESETS: ReadonlyArray<{ id: string; label: string }> = [
+  { id: 'claude-sonnet-4-5-20250929', label: 'Claude Sonnet 4.5 (Balanced)' },
+  { id: 'claude-haiku-4-5-20251001', label: 'Claude Haiku 4.5 (Fast)' },
+  { id: 'claude-opus-4-1-20250805', label: 'Claude Opus 4.1 (Deep reasoning)' },
+  { id: 'claude-sonnet-5-5', label: 'Claude Sonnet 5.5' }
+];
+
+export const OPENAI_MODEL_PRESETS: ReadonlyArray<{ id: string; label: string }> = [
+  { id: 'gpt-4o-mini', label: 'GPT-4o mini (Fast & low cost)' },
+  { id: 'gpt-4o', label: 'GPT-4o (Flagship)' },
+  { id: 'gpt-4.1-mini', label: 'GPT-4.1 mini' },
+  { id: 'gpt-5-mini', label: 'GPT-5 mini' }
+];
+
+export const DEFAULT_PROVIDER_KEYS_CONFIG: ProviderKeysConfig = {
+  anthropicApiKey: '',
+  anthropicModel: 'claude-sonnet-4-5-20250929',
+  openaiApiKey: '',
+  openaiModel: 'gpt-4o-mini'
+};
+
+function sanitizeLocalKey(raw: unknown): string {
+  if (typeof raw !== 'string') return '';
+  return raw.replace(/[\x00-\x1f\x7f]/g, '').trim().slice(0, 512);
+}
+
+function sanitizeLocalModel(raw: unknown, fallback: string): string {
+  if (typeof raw !== 'string') return fallback;
+  const clean = raw.trim().slice(0, 120);
+  return clean && /^[a-zA-Z0-9._:/-]+$/.test(clean) ? clean : fallback;
+}
+
+export function loadProviderKeys(): ProviderKeysConfig {
+  const raw = readJson<Partial<ProviderKeysConfig>>(KEYS.providerKeys, {});
+  return {
+    anthropicApiKey: sanitizeLocalKey(raw?.anthropicApiKey),
+    anthropicModel: sanitizeLocalModel(raw?.anthropicModel, DEFAULT_PROVIDER_KEYS_CONFIG.anthropicModel),
+    openaiApiKey: sanitizeLocalKey(raw?.openaiApiKey),
+    openaiModel: sanitizeLocalModel(raw?.openaiModel, DEFAULT_PROVIDER_KEYS_CONFIG.openaiModel)
+  };
+}
+
+export function saveProviderKeys(patch: Partial<ProviderKeysConfig>): ProviderKeysConfig {
+  const current = loadProviderKeys();
+  const next: ProviderKeysConfig = {
+    anthropicApiKey: patch.anthropicApiKey !== undefined
+      ? sanitizeLocalKey(patch.anthropicApiKey)
+      : current.anthropicApiKey,
+    anthropicModel: patch.anthropicModel !== undefined
+      ? sanitizeLocalModel(patch.anthropicModel, DEFAULT_PROVIDER_KEYS_CONFIG.anthropicModel)
+      : current.anthropicModel,
+    openaiApiKey: patch.openaiApiKey !== undefined
+      ? sanitizeLocalKey(patch.openaiApiKey)
+      : current.openaiApiKey,
+    openaiModel: patch.openaiModel !== undefined
+      ? sanitizeLocalModel(patch.openaiModel, DEFAULT_PROVIDER_KEYS_CONFIG.openaiModel)
+      : current.openaiModel
+  };
+  writeJson(KEYS.providerKeys, next);
+  return next;
+}
+
+export function clearProviderKey(provider: 'anthropic' | 'openai'): ProviderKeysConfig {
+  return provider === 'anthropic'
+    ? saveProviderKeys({ anthropicApiKey: '' })
+    : saveProviderKeys({ openaiApiKey: '' });
+}
+
+/* ------------------------------------------- Usage Tracking (local-only, real) */
+export interface EngineUsageBucket {
+  runs: number;
+  inputTokens: number;
+  outputTokens: number;
+}
+
+export interface UsageStats {
+  totalRuns: number;
+  totalChainSteps: number;
+  totalInputTokens: number;
+  totalOutputTokens: number;
+  byEngine: Record<WorkspaceEngineId, EngineUsageBucket>;
+  dailyCounts: Record<string, number>;
+  firstUsedAt: number | null;
+  lastUsedAt: number | null;
+}
+
+function emptyBucket(): EngineUsageBucket {
+  return { runs: 0, inputTokens: 0, outputTokens: 0 };
+}
+
+export function createEmptyUsageStats(): UsageStats {
+  return {
+    totalRuns: 0,
+    totalChainSteps: 0,
+    totalInputTokens: 0,
+    totalOutputTokens: 0,
+    byEngine: {
+      offline: emptyBucket(),
+      gemini: emptyBucket(),
+      anthropic: emptyBucket(),
+      openai: emptyBucket(),
+      custom: emptyBucket()
+    },
+    dailyCounts: {},
+    firstUsedAt: null,
+    lastUsedAt: null
+  };
+}
+
+function clampNonNegInt(n: unknown): number {
+  const v = Number(n);
+  return Number.isFinite(v) && v > 0 ? Math.floor(v) : 0;
+}
+
+export function loadUsageStats(): UsageStats {
+  const raw = readJson<Partial<UsageStats>>(KEYS.usage, {});
+  const base = createEmptyUsageStats();
+  if (!raw || typeof raw !== 'object') return base;
+  base.totalRuns = clampNonNegInt(raw.totalRuns);
+  base.totalChainSteps = clampNonNegInt(raw.totalChainSteps);
+  base.totalInputTokens = clampNonNegInt(raw.totalInputTokens);
+  base.totalOutputTokens = clampNonNegInt(raw.totalOutputTokens);
+  for (const eng of ['offline', 'gemini', 'anthropic', 'openai', 'custom'] as const) {
+    const b = raw.byEngine?.[eng];
+    if (b && typeof b === 'object') {
+      base.byEngine[eng] = {
+        runs: clampNonNegInt(b.runs),
+        inputTokens: clampNonNegInt(b.inputTokens),
+        outputTokens: clampNonNegInt(b.outputTokens)
+      };
+    }
+  }
+  if (raw.dailyCounts && typeof raw.dailyCounts === 'object') {
+    const entries = Object.entries(raw.dailyCounts)
+      .filter(([day]) => /^\d{4}-\d{2}-\d{2}$/.test(day))
+      .sort(([a], [b]) => b.localeCompare(a))
+      .slice(0, 60);
+    base.dailyCounts = Object.fromEntries(entries.map(([d, c]) => [d, clampNonNegInt(c)]));
+  }
+  base.firstUsedAt = typeof raw.firstUsedAt === 'number' && Number.isFinite(raw.firstUsedAt) ? raw.firstUsedAt : null;
+  base.lastUsedAt = typeof raw.lastUsedAt === 'number' && Number.isFinite(raw.lastUsedAt) ? raw.lastUsedAt : null;
+  return base;
+}
+
+export function recordUsageEvent(input: {
+  engine: WorkspaceEngineId;
+  inputTokens?: number;
+  outputTokens?: number;
+  kind?: 'optimize' | 'chain_step';
+  now?: number;
+}): UsageStats {
+  const stats = loadUsageStats();
+  const eng = normalizeEngineId(input.engine);
+  const inTok = clampNonNegInt(input.inputTokens);
+  const outTok = clampNonNegInt(input.outputTokens);
+  const ts = typeof input.now === 'number' && Number.isFinite(input.now) ? input.now : Date.now();
+  const dayKey = new Date(ts).toISOString().slice(0, 10);
+
+  stats.totalRuns += 1;
+  if (input.kind === 'chain_step') stats.totalChainSteps += 1;
+  stats.totalInputTokens += inTok;
+  stats.totalOutputTokens += outTok;
+  stats.byEngine[eng].runs += 1;
+  stats.byEngine[eng].inputTokens += inTok;
+  stats.byEngine[eng].outputTokens += outTok;
+  stats.dailyCounts[dayKey] = (stats.dailyCounts[dayKey] || 0) + 1;
+
+  // Keep only the 60 most recent active days to bound localStorage size
+  const trimmedDays = Object.entries(stats.dailyCounts)
+    .sort(([a], [b]) => b.localeCompare(a))
+    .slice(0, 60);
+  stats.dailyCounts = Object.fromEntries(trimmedDays);
+
+  if (!stats.firstUsedAt) stats.firstUsedAt = ts;
+  stats.lastUsedAt = ts;
+  writeJson(KEYS.usage, stats);
+  return stats;
+}
+
+export function resetUsageStats(): UsageStats {
+  const empty = createEmptyUsageStats();
+  writeJson(KEYS.usage, empty);
+  return empty;
+}
+
+export function restoreUsageStats(snapshot: UsageStats): UsageStats {
+  writeJson(KEYS.usage, snapshot);
+  return loadUsageStats();
+}
+
+export interface WorkspaceStorageSummary {
+  prompts: number;
+  chains: number;
+  frameworks: number;
+  history: number;
+  presets: number;
+  estimatedBytes: number;
+}
+
+export function getWorkspaceStorageSummary(): WorkspaceStorageSummary {
+  const library = loadLibrary();
+  const chains = loadChains();
+  const frameworks = loadFrameworks();
+  const history = loadHistory();
+  const presets = loadAllPresets();
+  const presetCount = Object.values(presets).reduce((sum, list) => sum + (Array.isArray(list) ? list.length : 0), 0);
+  let bytes = 0;
+  for (const key of Object.values(KEYS)) {
+    if (key === KEYS.providerKeys) continue;
+    try {
+      const raw = localStorage.getItem(key);
+      if (raw) bytes += raw.length * 2;
+    } catch {
+      // Ignore storage access errors in non-browser tests
+    }
+  }
+  return {
+    prompts: library.length,
+    chains: chains.length,
+    frameworks: frameworks.length,
+    history: history.length,
+    presets: presetCount,
+    estimatedBytes: bytes
+  };
+}
+
+/**
+ * Strip any secret-bearing keys (such as *ApiKey) before exporting a portable JSON backup.
+ * Guarantees API keys never leave the browser in backup files.
+ */
+export function buildSafePortablePreferencesForBackup(): Record<string, unknown> {
+  const settings = loadSettings();
+  const safe: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(settings)) {
+    if (/apikey|secret|token|password/i.test(key)) continue;
+    safe[key] = value;
+  }
+  return safe;
+}
+
 
 

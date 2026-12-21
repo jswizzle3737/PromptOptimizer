@@ -12,6 +12,7 @@ import { computeLineDiff } from '../shared/scorer.js';
 import { parseTemplateVariables, fillTemplate } from '../shared/templates.js';
 import {
   loadSettings,
+  buildSafePortablePreferencesForBackup,
   loadLibrary,
   loadFrameworks,
   loadChains,
@@ -668,7 +669,7 @@ export function initLibraryView(deps: LibraryViewDeps): LibraryViewController {
         library: loadLibrary(),
         chains: loadChains(),
         frameworks: loadFrameworks(),
-        preferences: loadSettings(),
+        preferences: buildSafePortablePreferencesForBackup(),
         presets: loadAllPresets()
       };
       const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
