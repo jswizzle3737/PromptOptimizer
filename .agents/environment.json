@@ -1,0 +1,9 @@
+{
+  "install": "sed -i '/case \\$- in/,/esac/d' \"$HOME/.bashrc\" 2>/dev/null || true; missing=(); command -v zip >/dev/null || missing+=(zip); command -v unzip >/dev/null || missing+=(unzip); ldconfig -p | grep -q 'libatomic\\.so\\.1' || missing+=(libatomic1); if [ \"${#missing[@]}\" -gt 0 ]; then sudo apt-get update && sudo DEBIAN_FRONTEND=noninteractive apt-get install -y \"${missing[@]}\"; fi; if [ -f package-lock.json ]; then npm ci --no-fund; else npm install --no-fund --no-package-lock; fi; CFT_DIR=\"$HOME/.local/opt/chrome-for-testing\"; CFT_BIN=\"$CFT_DIR/chrome-linux64/chrome\"; if [ ! -x \"$CFT_BIN\" ]; then browser_url=\"$(curl --fail --silent --show-error --retry 3 https://googlechromelabs.github.io/chrome-for-testing/last-known-good-versions-with-downloads.json | node -e 'const {channels} = JSON.parse(require(\"node:fs\").readFileSync(0, \"utf8\")); process.stdout.write(channels.Stable.downloads.chrome.find(entry => entry.platform === \"linux64\").url)')\"; mkdir -p \"$CFT_DIR\"; tmp_zip=\"$(mktemp /tmp/cft.XXXXXX.zip)\"; curl --fail --silent --show-error --retry 3 --location \"$browser_url\" --output \"$tmp_zip\"; unzip -q -o \"$tmp_zip\" -d \"$CFT_DIR\"; rm -f \"$tmp_zip\"; fi; line='export BROWSER_PATH=\"$HOME/.local/opt/chrome-for-testing/chrome-linux64/chrome\"'; touch \"$HOME/.bashrc\"; grep -qxF \"$line\" \"$HOME/.bashrc\" || echo \"$line\" >> \"$HOME/.bashrc\"",
+  "terminals": [
+    {
+      "name": "Web Dev Server",
+      "command": "npm run dev"
+    }
+  ]
+}
