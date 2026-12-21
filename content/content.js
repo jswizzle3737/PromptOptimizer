@@ -129,11 +129,12 @@
     .pc-sr-pair {display:inline-flex;gap:2px;}
     .pc-sr-chip.pc-sr-refresh {padding:0 6px;}
     .pc-sr-items { display:flex; gap:4px; }
-    .pc-sr-chip { font:inherit; font-size:var(--text-xs); height:30px; max-width:112px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; padding:0 9px; color:var(--accent-fg); background:var(--bg-raised); border:1px solid var(--accent-border); border-radius:var(--radius-full); box-shadow:var(--shadow-2); cursor:pointer; }
-    .pc-sr-chip[data-direction] { height:44px; border-radius:12px; text-align:left; max-width:132px; min-width:106px; font-size:12px; color:var(--text-primary, var(--accent-fg)); }
+    .pc-sr-chip { font:inherit; font-size:var(--text-xs); height:28px; max-width:130px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; padding:0 10px; color:var(--accent-fg); background:var(--bg-raised); border:1px solid var(--accent-border); border-radius:var(--radius-full); box-shadow:0 2px 8px rgba(0,0,0,0.18), 0 0 0 1px rgba(255,255,255,0.05); backdrop-filter:blur(12px); -webkit-backdrop-filter:blur(12px); cursor:pointer; transition:all var(--dur-fast) var(--ease-standard); }
+    .pc-sr-chip:hover { background:var(--accent-soft); border-color:var(--accent); transform:translateY(-1px); }
+    .pc-sr-chip[data-direction] { height:42px; border-radius:12px; text-align:left; max-width:136px; min-width:104px; font-size:12px; color:var(--text-primary, var(--accent-fg)); }
     .pc-sr-chip[data-direction]::before { content:attr(data-direction); display:block; color:var(--accent-fg); font-weight:650; font-size:11px; line-height:16px; }
     .pc-sr-pair, .pc-sr-items { align-items:center; }
-    .pc-sr-chip.pc-sr-refresh { min-width:26px; height:32px; }
+    .pc-sr-chip.pc-sr-refresh { min-width:26px; height:30px; }
     .pc-sr-chip:focus-visible { outline:2px solid var(--border-focus); outline-offset:2px; }
     .pc-sr-chip[aria-pressed="true"] { background:var(--accent-soft); }
     .pc-sr-status { position:absolute; clip-path:inset(50%); width:1px; height:1px; overflow:hidden; }
@@ -157,14 +158,16 @@
       display: none;
       align-items: center;
       justify-content: center;
-      width: 34px;
-      height: 34px;
+      width: 32px;
+      height: 32px;
       padding: 0;
       background: var(--bg-raised);
       color: var(--accent-fg);
       border: 1px solid var(--accent-border);
       border-radius: var(--radius-full);
-      box-shadow: var(--shadow-2);
+      box-shadow: 0 3px 12px rgba(0, 0, 0, 0.22), 0 0 0 1px rgba(255, 255, 255, 0.06);
+      backdrop-filter: blur(12px);
+      -webkit-backdrop-filter: blur(12px);
       cursor: pointer;
       user-select: none;
       z-index: 2147483646;
@@ -178,7 +181,7 @@
     .pc-star-btn:hover {
       background: var(--accent-soft);
       border-color: var(--accent);
-      transform: translateY(-1px) scale(1.04);
+      transform: translateY(-1px) scale(1.05);
       box-shadow: 0 0 0 3px var(--accent-soft), var(--shadow-accent);
     }
     .pc-star-btn:active { transform: translateY(0) scale(0.98); }
@@ -559,8 +562,29 @@
 
     const ds = await loadModules();
     let suggestedReplies = null;
-    if (builtInSite && window.top === window && ['chatgpt.com','chat.openai.com','gemini.google.com','claude.ai'].includes(location.hostname)) {
-      try { suggestedReplies = await import(SHARED + 'suggested-replies-ui.js'); } catch { /* optional feature fails closed */ }
+    const isReplyHost = [
+      'chatgpt.com',
+      'chat.openai.com',
+      'gemini.google.com',
+      'aistudio.google.com',
+      'claude.ai',
+      'perplexity.ai',
+      'www.perplexity.ai',
+      'chat.deepseek.com',
+      'chat.mistral.ai',
+      'grok.com',
+      'copilot.microsoft.com',
+      'poe.com'
+    ].includes(location.hostname);
+    if (builtInSite && window.top === window && isReplyHost) {
+      try {
+        const [suggestedRepliesCore, ui] = await Promise.all([
+          import(SHARED + 'suggested-replies.js'),
+          import(SHARED + 'suggested-replies-ui.js')
+        ]);
+        if (ds) ds.suggestedRepliesCore = suggestedRepliesCore;
+        suggestedReplies = ui;
+      } catch { /* optional feature fails closed */ }
     }
     await wire({ root, ds, suggestedReplies });
   }
@@ -1983,6 +2007,73 @@
         buttons.push(button);
         quickMenu.append(button);
       }
+
+      const draftText = session.selection?.text || session.before || '';
+      if (draftText.trim()) {
+        const rubricBtn = document.createElement('button');
+        rubricBtn.type = 'button';
+        rubricBtn.setAttribute('role', 'menuitem');
+        rubricBtn.textContent = '📊 Rubric & Fluff Check';
+        rubricBtn.onclick = async () => {
+          closeQuickMenu();
+          if (!isCurrentEdit(session)) return toast('The draft changed. Open the menu again.', 'neutral');
+          const rubric = ds?.scorer?.evaluateRubric ? ds.scorer.evaluateRubric(draftText) : null;
+          if (rubric) {
+            const fluffCount = rubric.fluffCount || 0;
+            const fluffNote = fluffCount > 0 ? ` · ${fluffCount} filler phrase(s)` : ' · High efficiency';
+            toast(
+              `Rubric: ${rubric.overallScore}/100 (${rubric.rating}) · Clarity ${rubric.breakdown.clarity}% · Constraints ${rubric.breakdown.constraints}% · Density ${rubric.breakdown.efficiency}%${fluffNote}`,
+              'neutral',
+              {
+                actionLabel: fluffCount > 0 ? 'Strip fluff' : 'Open in editor',
+                onAction: async () => {
+                  if (fluffCount > 0 && ds?.scorer?.stripFluff) {
+                    const cleaned = ds.scorer.stripFluff(draftText);
+                    if (applyEdit(session, cleaned)) {
+                      toast('Conversational fluff stripped', 'neutral');
+                    } else {
+                      await openModal(cleaned, false, { session });
+                    }
+                  } else {
+                    await openModal(draftText, false, { session });
+                  }
+                }
+              }
+            );
+          }
+        };
+        buttons.push(rubricBtn);
+        quickMenu.append(rubricBtn);
+      }
+
+      if (suggestedReplies) {
+        const nextPromptBtn = document.createElement('button');
+        nextPromptBtn.type = 'button';
+        nextPromptBtn.setAttribute('role', 'menuitem');
+        nextPromptBtn.textContent = '💡 Next Prompt from Chat';
+        nextPromptBtn.onclick = async () => {
+          closeQuickMenu();
+          if (!isCurrentEdit(session)) return toast('Composer changed. Open the menu again.', 'neutral');
+          const adapter = suggestedReplies.createReplyAdapter ? suggestedReplies.createReplyAdapter(location.hostname) : null;
+          const snapshot = adapter ? (suggestedReplies.visibleReplySnapshot ? suggestedReplies.visibleReplySnapshot(adapter) : null) : null;
+          const ctx = ds?.suggestedRepliesCore?.extractConversationContext
+            ? ds.suggestedRepliesCore.extractConversationContext(snapshot?.context || [])
+            : null;
+          const prompt = ctx?.suggestedPrompts?.[0]?.text;
+          if (prompt) {
+            if (applyEdit(session, prompt)) {
+              toast(`Inserted (${ctx?.suggestedPrompts?.[0]?.category || 'Follow-up'}): ${prompt}`, 'neutral');
+            } else {
+              await openModal(prompt, false, { session });
+            }
+          } else {
+            toast('No eligible visible chat history found on this page.', 'neutral');
+          }
+        };
+        buttons.push(nextPromptBtn);
+        quickMenu.append(nextPromptBtn);
+      }
+
       quickMenu.hidden=false;
       starBtn.setAttribute('aria-expanded','true');
       quickMenu.style.left=Math.max(8,Math.min(innerWidth-quickMenu.offsetWidth-8,bounds.right-quickMenu.offsetWidth))+'px';
@@ -3320,7 +3411,9 @@
       const active = getDeepActiveElement();
       if (isFieldLike(active) && !isEligibleField(active)) return null;
       const profile = ds?.targetProfiles?.getTargetProfile(location.hostname);
-      const selectors = ds?.targetProfiles?.PLATFORM_INPUT_SELECTORS?.[profile?.id] || ['#prompt-textarea'];
+      const selectors = ds?.targetProfiles?.getChatInputSelectors
+        ? ds.targetProfiles.getChatInputSelectors(location.hostname)
+        : (ds?.targetProfiles?.PLATFORM_INPUT_SELECTORS?.[profile?.id] || ['#prompt-textarea']);
       const choices = adapter ? [adapter.composer()] : [...document.querySelectorAll(selectors.join(','))];
       const visible = choices.filter(el=>isEligibleField(el) && isVisibleElement(el) && !el.querySelector(EMBEDDED_CONTENT));
       const target = visible.length===1 && visible[0];

@@ -12,9 +12,16 @@ import {
   onAuthStateChanged,
   signInWithPopup,
   signOut,
+  createUserWithEmailAndPassword,
+  signInWithEmailAndPassword,
+  sendPasswordResetEmail,
+  sendEmailVerification,
+  updateProfile,
+  reload,
   type Auth,
   type User
 } from 'firebase/auth';
+import { createEmailAuth } from './email-auth';
 import {
   getFirestore,
   collection,
@@ -143,6 +150,39 @@ export function subscribeAuth(
   return onAuthStateChanged(auth, callback, onError);
 }
 
+export const emailAuth = createEmailAuth(auth, {
+  createUserWithEmailAndPassword,
+  signInWithEmailAndPassword,
+  sendPasswordResetEmail,
+  sendEmailVerification,
+  updateProfile,
+  reload
+});
+
+export const {
+  signUpWithEmail,
+  signInWithEmail,
+  sendPasswordReset,
+  resendVerificationEmail,
+  refreshEmailVerification
+} = emailAuth;
+
+export async function updateUserDisplayName(displayName: string): Promise<string> {
+  const user = auth.currentUser;
+  if (!user) throw new Error('auth/no-current-user');
+  const name = String(displayName ?? '').trim().slice(0, 120);
+  await updateProfile(user, { displayName: name });
+  if (user.emailVerified) {
+    try {
+      const userRef = doc(db, 'users', user.uid);
+      await updateDoc(userRef, { displayName: name, updatedAt: serverTimestamp() });
+    } catch (err) {
+      console.warn('Could not update Firestore user profile displayName:', err);
+    }
+  }
+  return name;
+}
+
 export {
   collection,
   doc,
@@ -158,3 +198,4 @@ export {
   writeBatch,
   serverTimestamp
 };
+

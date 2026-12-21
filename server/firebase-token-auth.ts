@@ -65,6 +65,8 @@ export interface VerifiedFirebaseToken {
   emailVerified: boolean;
 }
 
+export type VerifiedFirebaseUser = VerifiedFirebaseToken;
+
 export async function verifyFirebaseIdToken(
   token: string,
   opts: {

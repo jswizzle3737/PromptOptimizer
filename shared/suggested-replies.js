@@ -4,10 +4,36 @@ export const REPLY_PORT = 'suggested-replies-v1';
 export const MAX_CONTEXT_BYTES = 4000;
 export const REPLY_COOLDOWN = 15000;
 export const REPLY_TIMEOUT = 30000;
-export const REPLY_HOSTS = Object.freeze(['chatgpt.com', 'chat.openai.com', 'gemini.google.com', 'claude.ai']);
+export const REPLY_HOSTS = Object.freeze([
+  'chatgpt.com',
+  'chat.openai.com',
+  'gemini.google.com',
+  'aistudio.google.com',
+  'claude.ai',
+  'perplexity.ai',
+  'www.perplexity.ai',
+  'chat.deepseek.com',
+  'chat.mistral.ai',
+  'grok.com',
+  'copilot.microsoft.com',
+  'poe.com'
+]);
+const REPLY_HOST_FLAGS = Object.freeze({
+  'chatgpt.com': 'repliesChatGPT',
+  'chat.openai.com': 'repliesChatGPT',
+  'claude.ai': 'repliesClaude',
+  'gemini.google.com': 'repliesGemini',
+  'aistudio.google.com': 'repliesGemini',
+  'perplexity.ai': 'repliesOtherAI',
+  'www.perplexity.ai': 'repliesOtherAI',
+  'chat.deepseek.com': 'repliesOtherAI',
+  'chat.mistral.ai': 'repliesOtherAI',
+  'grok.com': 'repliesOtherAI',
+  'copilot.microsoft.com': 'repliesOtherAI',
+  'poe.com': 'repliesOtherAI'
+});
 export function repliesAllowed(settings, hostname) {
-  const flag = { 'chatgpt.com':'repliesChatGPT', 'chat.openai.com':'repliesChatGPT',
-    'claude.ai':'repliesClaude', 'gemini.google.com':'repliesGemini' }[hostname];
+  const flag = REPLY_HOST_FLAGS[hostname];
   return !!flag && settings[flag] !== false && settings.suggestedRepliesEnabled !== false;
 }
 export const REPLY_INTENTS = Object.freeze(['advance', 'verify', 'alternative']);
@@ -26,7 +52,13 @@ Maximum 24 words and 160 characters each. Return only JSON: {"replies":[{"intent
 
 // This is a local, editable shortcut. No fourth model output or extra transmission.
 export function replyToneFor(settings,hostname,turns) {
-  const site = {'chatgpt.com':'toneChatGPT','chat.openai.com':'toneChatGPT','claude.ai':'toneClaude','gemini.google.com':'toneGemini'}[hostname];
+  const site = {
+    'chatgpt.com':'toneChatGPT',
+    'chat.openai.com':'toneChatGPT',
+    'claude.ai':'toneClaude',
+    'gemini.google.com':'toneGemini',
+    'aistudio.google.com':'toneGemini'
+  }[hostname];
   const source = turns.slice(-2).map(t=>t.text).join(' ');
   const type = /\b(?:e-?mail|subject:|dear |regards|inbox)/i.test(source) ? 'toneEmail' :
     /\x60{3}|\b(?:debug|regression|function|code|repository|compiler|unit tests?|pull request|exception|api)\b/i.test(source) ? 'toneCode' : '';
@@ -398,4 +430,127 @@ export function replyDirection(turns) {
   ];
   const [label,,hint] = rules.find(([,re]) => re.test(answer)) || ['Build next',null,'Advance one concrete step from the last answer.'];
   return { label, hint };
+}
+
+/**
+ * Classify conversation context from visible turns and extract key signals for in-page assistant.
+ */
+export function extractConversationContext(turns = []) {
+  if (!Array.isArray(turns) || !turns.length) {
+    return {
+      classification: 'general',
+      label: 'Build next',
+      hint: 'Advance one concrete step from the last answer.',
+      hasCode: false,
+      hasQuestion: false,
+      hasPlan: false,
+      hasDraft: false,
+      hasErrors: false,
+      suggestedPrompts: [
+        { intent: 'advance', category: 'Deepen', text: 'Break this down into practical next steps.' },
+        { intent: 'verify', category: 'Review', text: 'What assumptions or constraints should we verify?' },
+        { intent: 'alternative', category: 'Alternative', text: 'What is an alternative approach worth considering?' }
+      ]
+    };
+  }
+
+  const lastAssistant = turns.findLast(t => t.role === 'assistant')?.text?.trim() || '';
+
+  const hasCode = /```|\b(?:function|class|def|const|interface|type|async|await|return|import|export)\b/i.test(lastAssistant);
+  const hasErrors = /\b(?:error|exception|traceback|failure|syntaxerror|typeerror|failed|crash|bug)\b/i.test(lastAssistant);
+  const hasQuestion = /[?？](\s*$|\n)/.test(lastAssistant) || /\b(?:which (?:one|option)|do you prefer|would you like|should we)\b/i.test(lastAssistant);
+  const hasPlan = /\b(?:milestone|step 1|phase 1|implementation plan|roadmap|checklist)\b/i.test(lastAssistant) || /^\s*1\.\s+/m.test(lastAssistant);
+  const hasDraft = /\b(?:subject:|dear |best regards|draft|summary:|tldr)\b/i.test(lastAssistant);
+  const isResolved = /\b(?:fixed|resolved|all tests pass(?:ed)?|completed|finished)\b/i.test(lastAssistant);
+
+  let classification = 'general';
+  let label = 'Build next';
+  let hint = 'Advance one concrete step from the last answer.';
+  let suggestedPrompts = [];
+
+  if (hasErrors) {
+    classification = 'code';
+    label = 'Fix error';
+    hint = 'Ask for the root cause and a regression test.';
+    suggestedPrompts = [
+      { intent: 'advance', category: 'Fix', text: 'Provide a targeted fix for this error and explain the root cause.' },
+      { intent: 'verify', category: 'Review', text: 'Show a minimal reproduction case and test to verify the fix.' },
+      { intent: 'alternative', category: 'Alternative', text: 'Is there a safer pattern to avoid this failure mode entirely?' }
+    ];
+  } else if (hasQuestion) {
+    classification = 'decision';
+    label = 'Decide';
+    hint = 'Ask for a recommendation with tradeoffs before choosing.';
+    suggestedPrompts = [
+      { intent: 'advance', category: 'Deepen', text: 'Recommend the best option with concrete pros, cons, and tradeoffs.' },
+      { intent: 'verify', category: 'Review', text: 'What are the main risks and performance implications of each choice?' },
+      { intent: 'alternative', category: 'Alternative', text: 'Can we implement a lightweight compromise that balances both?' }
+    ];
+  } else if (hasPlan) {
+    classification = 'plan';
+    label = 'Implement';
+    hint = 'Ask to implement the first milestone and verify it.';
+    suggestedPrompts = [
+      { intent: 'advance', category: 'Next Step', text: 'Implement Step 1 with clean code and verification steps.' },
+      { intent: 'verify', category: 'Review', text: 'Audit this plan for edge cases, failure points, and rollbacks.' },
+      { intent: 'alternative', category: 'Alternative', text: 'How can we simplify this plan into a smaller initial MVP?' }
+    ];
+  } else if (hasCode) {
+    classification = 'code';
+    label = 'Test code';
+    hint = 'Exercise the code with edge cases and realistic inputs.';
+    suggestedPrompts = [
+      { intent: 'advance', category: 'Deepen', text: 'Add robust input validation, boundary checks, and error handling.' },
+      { intent: 'verify', category: 'Review', text: 'Write automated unit tests verifying standard and edge cases.' },
+      { intent: 'alternative', category: 'Alternative', text: 'Refactor for cleaner modularity, readability, and performance.' }
+    ];
+  } else if (hasDraft) {
+    classification = 'draft';
+    label = 'Polish';
+    hint = 'Improve clarity, conciseness, and tone.';
+    suggestedPrompts = [
+      { intent: 'advance', category: 'Deepen', text: 'Expand the key points with concrete examples and data.' },
+      { intent: 'verify', category: 'Review', text: 'Critique this draft for tone, brevity, and missing assumptions.' },
+      { intent: 'alternative', category: 'Alternative', text: 'Summarize into a punchy executive overview with bullet points.' }
+    ];
+  } else if (isResolved) {
+    classification = 'summary';
+    label = 'Verify';
+    hint = 'Verify completed work against boundary cases.';
+    suggestedPrompts = [
+      { intent: 'advance', category: 'Next Step', text: 'What is the logical next capability to build on top of this?' },
+      { intent: 'verify', category: 'Review', text: 'Verify that all acceptance criteria and edge cases are satisfied.' },
+      { intent: 'alternative', category: 'Alternative', text: 'How can we document and test this so it stays maintainable?' }
+    ];
+  } else {
+    suggestedPrompts = [
+      { intent: 'advance', category: 'Deepen', text: 'Expand on this with concrete examples and practical details.' },
+      { intent: 'verify', category: 'Review', text: 'What potential edge cases or failure modes should we check?' },
+      { intent: 'alternative', category: 'Alternative', text: 'What is a simpler or more direct way to achieve this goal?' }
+    ];
+  }
+
+  return {
+    classification,
+    label,
+    hint,
+    hasCode,
+    hasQuestion,
+    hasPlan,
+    hasDraft,
+    hasErrors,
+    suggestedPrompts
+  };
+}
+
+/**
+ * Generate context-aware suggestions directly from conversation turns.
+ */
+export function generateContextualSuggestions(turns = [], locale = 'Auto') {
+  const ctx = extractConversationContext(turns);
+  return ctx.suggestedPrompts.map(p => ({
+    intent: p.intent,
+    category: p.category,
+    text: p.text
+  }));
 }

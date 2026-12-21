@@ -37,6 +37,77 @@ export function sanitizeOutputVar(raw, index = 0) {
 }
 
 /**
+ * Normalize an optional conditional branching rule on a step.
+ */
+export function normalizeStepCondition(raw) {
+  if (!raw || typeof raw !== 'object' || !raw.enabled) return null;
+  const type = ['contains', 'not_contains', 'regex', 'min_length', 'is_json'].includes(raw.type)
+    ? raw.type
+    : 'contains';
+  const value = String(raw.value ?? '').slice(0, 240);
+  const action = ['continue', 'skip_to_step', 'use_fallback'].includes(raw.action)
+    ? raw.action
+    : 'continue';
+  const targetStepIndex = Number.isInteger(raw.targetStepIndex) && raw.targetStepIndex >= 0
+    ? raw.targetStepIndex
+    : undefined;
+  const fallbackText = String(raw.fallbackText ?? '').slice(0, 2000);
+  return {
+    enabled: true,
+    type,
+    value,
+    action,
+    ...(targetStepIndex !== undefined ? { targetStepIndex } : {}),
+    ...(fallbackText ? { fallbackText } : {})
+  };
+}
+
+/**
+ * Evaluate a step condition against previous step output.
+ */
+export function evaluateStepCondition(condition, previousOutput = '') {
+  if (!condition || !condition.enabled) return { matched: true, action: 'continue' };
+  const text = String(previousOutput ?? '');
+  let matched = true;
+
+  switch (condition.type) {
+    case 'contains':
+      matched = text.toLowerCase().includes((condition.value || '').toLowerCase());
+      break;
+    case 'not_contains':
+      matched = !text.toLowerCase().includes((condition.value || '').toLowerCase());
+      break;
+    case 'regex':
+      try {
+        matched = new RegExp(condition.value, 'i').test(text);
+      } catch {
+        matched = false;
+      }
+      break;
+    case 'min_length': {
+      const min = parseInt(condition.value, 10) || 0;
+      matched = text.length >= min;
+      break;
+    }
+    case 'is_json':
+      try {
+        JSON.parse(text);
+        matched = true;
+      } catch {
+        matched = false;
+      }
+      break;
+  }
+
+  return {
+    matched,
+    action: condition.action || 'continue',
+    targetStepIndex: condition.targetStepIndex,
+    fallbackText: condition.fallbackText
+  };
+}
+
+/**
  * Normalize a single step in a prompt chain.
  */
 export function normalizeChainStep(raw, index = 0) {
@@ -46,7 +117,15 @@ export function normalizeChainStep(raw, index = 0) {
     || `step_${index + 1}_${Math.random().toString(36).slice(2, 6)}`;
   const framework = String(raw?.framework ?? 'smart-expand').trim().slice(0, 64) || 'smart-expand';
   const outputVar = sanitizeOutputVar(raw?.outputVar, index);
-  return { id, title, promptText, framework, outputVar };
+  const condition = normalizeStepCondition(raw?.condition);
+  return {
+    id,
+    title,
+    promptText,
+    framework,
+    outputVar,
+    ...(condition ? { condition } : {})
+  };
 }
 
 /**

@@ -1,6 +1,6 @@
 /**
- * Sanitized History, Portable Preferences, and Custom LLM (FreeLLMAPI / OpenAI-compatible)
- * tabs controller.
+ * History, Settings, Claude & OpenAI API Keys, Usage & Backup, and Custom LLM
+ * (FreeLLMAPI / OpenAI-compatible) workspace controller.
  */
 
 import { icon } from '../shared/icons.js';
@@ -18,7 +18,17 @@ import {
   saveLocalSettings,
   loadCustomLlmConfig,
   saveCustomLlmConfig,
-  type CustomLlmConfig
+  loadProviderKeys,
+  saveProviderKeys,
+  clearProviderKey,
+  ANTHROPIC_MODEL_PRESETS,
+  OPENAI_MODEL_PRESETS,
+  loadUsageStats,
+  resetUsageStats,
+  restoreUsageStats,
+  getWorkspaceStorageSummary,
+  type CustomLlmConfig,
+  type WorkspaceEngineId
 } from './local-store';
 import {
   $,
@@ -26,7 +36,8 @@ import {
   fetchApiHealth,
   fetchCustomLlmModels,
   fetchServerCustomLlmModels,
-  testCustomLlmConnection
+  testCustomLlmConnection,
+  testProviderConnection
 } from './ui-helpers';
 import { getFrameworkDisplayName } from './prompt-ux';
 
@@ -35,15 +46,39 @@ export interface HistoryPreferencesDeps {
   onReuseHistory: (original: string, optimized: string, framework: string, engine: string) => void;
   onSettingsDirty: () => void;
   onCustomLlmChanged?: () => void;
+  onExportBackup?: () => void;
+  onImportBackup?: () => void;
   scheduleAutoSync: (reason: string) => void;
 }
 
 export interface HistoryPreferencesController {
   renderHistory: () => void;
   renderPreferences: () => void;
+  renderUsageAndBackup: () => void;
 }
 
+function formatNumber(n: number): string {
+  return new Intl.NumberFormat().format(Math.max(0, Math.round(n)));
+}
+
+function formatBytes(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`;
+  const kb = bytes / 1024;
+  if (kb < 1024) return `${kb.toFixed(1)} KB`;
+  return `${(kb / 1024).toFixed(2)} MB`;
+}
+
+const ENGINE_DISPLAY_NAMES: Record<WorkspaceEngineId, string> = {
+  offline: 'Instant',
+  gemini: 'Gemini AI',
+  anthropic: 'Claude',
+  openai: 'OpenAI',
+  custom: 'FreeLLMAPI / Custom'
+};
+
 export function initHistoryPreferencesView(deps: HistoryPreferencesDeps): HistoryPreferencesController {
+  let serverAnthropicConfigured = false;
+  let serverOpenAiConfigured = false;
   let serverCustomConfigured = false;
   let serverCustomName = 'Custom LLM';
   let serverCustomModel = 'auto';
@@ -55,6 +90,143 @@ export function initHistoryPreferencesView(deps: HistoryPreferencesDeps): Histor
     el.hidden = !message;
     el.classList.toggle('pc-llm-status--ok', tone === 'ok');
     el.classList.toggle('pc-llm-status--err', tone === 'err');
+  }
+
+  function setProviderStatus(
+    provider: 'anthropic' | 'openai',
+    message: string,
+    tone: 'ok' | 'err' | 'neutral' = 'neutral'
+  ) {
+    const el = $(`key-${provider}-status`);
+    if (!el) return;
+    el.textContent = message;
+    el.hidden = !message;
+    el.classList.toggle('pc-llm-status--ok', tone === 'ok');
+    el.classList.toggle('pc-llm-status--err', tone === 'err');
+  }
+
+  function updateProviderBadges() {
+    const keys = loadProviderKeys();
+    const anthBadge = $('key-anthropic-badge');
+    const oaiBadge = $('key-openai-badge');
+    if (anthBadge) {
+      const configured = Boolean(keys.anthropicApiKey || serverAnthropicConfigured);
+      anthBadge.textContent = keys.anthropicApiKey
+        ? 'Browser key saved'
+        : serverAnthropicConfigured
+          ? 'Server key active'
+          : 'Not configured';
+      anthBadge.dataset.state = configured ? 'ready' : 'idle';
+    }
+    if (oaiBadge) {
+      const configured = Boolean(keys.openaiApiKey || serverOpenAiConfigured);
+      oaiBadge.textContent = keys.openaiApiKey
+        ? 'Browser key saved'
+        : serverOpenAiConfigured
+          ? 'Server key active'
+          : 'Not configured';
+      oaiBadge.dataset.state = configured ? 'ready' : 'idle';
+    }
+  }
+
+  function renderProviderKeys() {
+    const keys = loadProviderKeys();
+    const anthSelect = $<HTMLSelectElement>('key-anthropic-model-preset');
+    const oaiSelect = $<HTMLSelectElement>('key-openai-model-preset');
+
+    if (anthSelect && !anthSelect.options.length) {
+      anthSelect.innerHTML = [
+        ...ANTHROPIC_MODEL_PRESETS.map(m => `<option value="${escapeHtml(m.id)}">${escapeHtml(m.label)}</option>`),
+        '<option value="__custom">Custom model ID…</option>'
+      ].join('');
+    }
+    if (oaiSelect && !oaiSelect.options.length) {
+      oaiSelect.innerHTML = [
+        ...OPENAI_MODEL_PRESETS.map(m => `<option value="${escapeHtml(m.id)}">${escapeHtml(m.label)}</option>`),
+        '<option value="__custom">Custom model ID…</option>'
+      ].join('');
+    }
+
+    const anthInput = $<HTMLInputElement>('key-anthropic-input');
+    const anthModel = $<HTMLInputElement>('key-anthropic-model');
+    if (anthInput) anthInput.value = keys.anthropicApiKey;
+    if (anthModel) anthModel.value = keys.anthropicModel;
+    if (anthSelect) {
+      anthSelect.value = ANTHROPIC_MODEL_PRESETS.some(m => m.id === keys.anthropicModel)
+        ? keys.anthropicModel
+        : '__custom';
+    }
+
+    const oaiInput = $<HTMLInputElement>('key-openai-input');
+    const oaiModel = $<HTMLInputElement>('key-openai-model');
+    if (oaiInput) oaiInput.value = keys.openaiApiKey;
+    if (oaiModel) oaiModel.value = keys.openaiModel;
+    if (oaiSelect) {
+      oaiSelect.value = OPENAI_MODEL_PRESETS.some(m => m.id === keys.openaiModel)
+        ? keys.openaiModel
+        : '__custom';
+    }
+
+    updateProviderBadges();
+  }
+
+  function renderUsageAndBackup() {
+    const stats = loadUsageStats();
+    const storage = getWorkspaceStorageSummary();
+
+    const runsEl = $('usage-kpi-runs');
+    const tokensEl = $('usage-kpi-tokens');
+    const chainsEl = $('usage-kpi-chains');
+    const storageEl = $('usage-kpi-storage');
+    if (runsEl) runsEl.textContent = formatNumber(stats.totalRuns);
+    if (tokensEl) tokensEl.textContent = formatNumber(stats.totalInputTokens + stats.totalOutputTokens);
+    if (chainsEl) chainsEl.textContent = formatNumber(stats.totalChainSteps);
+    if (storageEl) storageEl.textContent = formatBytes(storage.estimatedBytes);
+
+    const breakdownEl = $('usage-engine-breakdown');
+    if (breakdownEl) {
+      const engines: WorkspaceEngineId[] = ['offline', 'gemini', 'anthropic', 'openai', 'custom'];
+      const active = engines.filter(eng => stats.byEngine[eng].runs > 0);
+      if (!active.length) {
+        breakdownEl.innerHTML = '<p class="pc-field__hint">Run a prompt in the Optimizer or execute a Chain step to see per-engine activity here.</p>';
+      } else {
+        breakdownEl.innerHTML = active.map(eng => {
+          const b = stats.byEngine[eng];
+          const totalTok = b.inputTokens + b.outputTokens;
+          const pct = stats.totalRuns > 0 ? Math.max(6, Math.round((b.runs / stats.totalRuns) * 100)) : 0;
+          return `
+            <div class="po-usage-row">
+              <div class="po-usage-row__meta">
+                <strong>${escapeHtml(ENGINE_DISPLAY_NAMES[eng])}</strong>
+                <span class="po-usage-row__nums">${formatNumber(b.runs)} run${b.runs === 1 ? '' : 's'} · ~${formatNumber(totalTok)} tok</span>
+              </div>
+              <div class="po-usage-bar" aria-hidden="true">
+                <div class="po-usage-bar__fill" style="width:${pct}%"></div>
+              </div>
+            </div>
+          `;
+        }).join('');
+      }
+    }
+
+    const lastEl = $('usage-last-active');
+    if (lastEl) {
+      if (stats.lastUsedAt) {
+        const activeDays = Object.keys(stats.dailyCounts).length;
+        const lastStr = new Date(stats.lastUsedAt).toLocaleString();
+        lastEl.textContent = `Last activity: ${lastStr} · Active across ${activeDays} day${activeDays === 1 ? '' : 's'}.`;
+      } else {
+        lastEl.textContent = 'No optimizations recorded on this device yet.';
+      }
+    }
+
+    const resetBtn = $<HTMLButtonElement>('usage-reset-btn');
+    if (resetBtn) resetBtn.disabled = stats.totalRuns === 0;
+
+    const footprintEl = $('backup-footprint-note');
+    if (footprintEl) {
+      footprintEl.textContent = `Ready to back up ${storage.prompts} prompt${storage.prompts === 1 ? '' : 's'}, ${storage.chains} chain${storage.chains === 1 ? '' : 's'}, ${storage.frameworks} framework${storage.frameworks === 1 ? '' : 's'}, ${storage.presets} preset${storage.presets === 1 ? '' : 's'}, and portable preferences. API keys are excluded.`;
+    }
   }
 
   function updateLlmModeVisibility() {
@@ -98,52 +270,78 @@ export function initHistoryPreferencesView(deps: HistoryPreferencesDeps): Histor
   function renderHistory() {
     const entries = loadHistory();
     const listEl = $('hist-list');
+    const searchEl = $<HTMLInputElement>('hist-search');
+    const query = (searchEl?.value || '').trim().toLowerCase();
     listEl.innerHTML = '';
 
-    if (!entries.length) {
-      listEl.innerHTML = `
-        <div class="pc-library__empty">
-          <strong>No optimization history yet</strong>
-          Run a prompt in Quick optimizer or pull your synced history from Firebase.
-        </div>
-      `;
+    const frameworks = loadFrameworks();
+    const filtered = query
+      ? entries.filter(item => {
+          const fwLabel = getFrameworkDisplayName(item.framework || 'smart-expand', frameworks).toLowerCase();
+          return (
+            String(item.original ?? '').toLowerCase().includes(query)
+            || String(item.optimized ?? '').toLowerCase().includes(query)
+            || fwLabel.includes(query)
+            || String(item.engine ?? '').toLowerCase().includes(query)
+          );
+        })
+      : entries;
+
+    if (!filtered.length) {
+      listEl.innerHTML = entries.length
+        ? `
+          <div class="pc-library__empty">
+            <strong>No matching history</strong>
+            Try a different search term to find past drafts or outputs.
+          </div>
+        `
+        : `
+          <div class="pc-library__empty">
+            <strong>No optimization history yet</strong>
+            Run a prompt in the optimizer or sign in to pull your synced history.
+          </div>
+        `;
       deps.onCountChanged();
       return;
     }
 
-    const frameworks = loadFrameworks();
-
-    for (const item of entries) {
+    for (const item of filtered) {
       const card = document.createElement('article');
       card.className = 'pc-saved';
       const timeStr = new Date(item.timestamp).toLocaleString();
       const fwLabel = getFrameworkDisplayName(item.framework || 'smart-expand', frameworks);
       const engineLabel = item.engine === 'gemini'
         ? 'Gemini AI'
-        : item.engine === 'custom'
-          ? 'Custom AI'
-          : 'Instant';
+        : item.engine === 'anthropic' || item.engine === 'claude'
+          ? 'Claude'
+          : item.engine === 'openai'
+            ? 'OpenAI'
+            : item.engine && item.engine !== 'offline'
+              ? item.engine
+              : 'Instant';
       card.innerHTML = `
         <div class="pc-saved__head">
-          <div class="pc-history-entry__meta">
-            <span class="pc-badge pc-badge--accent">${escapeHtml(fwLabel)}</span>
-            <span class="pc-badge">${escapeHtml(engineLabel)}</span>
-            <span class="pc-saved__meta">${escapeHtml(timeStr)}</span>
+          <div class="po-inline-meta">
+            <span class="po-inline-meta__accent">${escapeHtml(fwLabel)}</span>
+            <span aria-hidden="true">·</span>
+            <span>${escapeHtml(engineLabel)}</span>
+            <span aria-hidden="true">·</span>
+            <span>${escapeHtml(timeStr)}</span>
           </div>
           <div class="pc-saved__actions">
-            <button type="button" class="pc-btn pc-btn--ghost pc-btn--sm" data-act="reuse">Reuse</button>
+            <button type="button" class="pc-btn pc-btn--secondary pc-btn--sm" data-act="reuse">Reuse</button>
             <button type="button" class="pc-icon-btn" data-act="delete" aria-label="Delete history entry from ${escapeHtml(timeStr)}" title="Delete">
               ${icon('trash', { size: 14 })}
             </button>
           </div>
         </div>
-        <div class="pc-history-entry__grid">
-          <div class="pc-history-entry__pane">
-            <span class="pc-history-entry__label">Original</span>
+        <div class="po-history-grid">
+          <div class="po-history-col">
+            <span class="po-history-col__label">Draft</span>
             <p class="pc-saved__text">${escapeHtml(String(item.original ?? '').replace(/\n{2,}/g, '\n'))}</p>
           </div>
-          <div class="pc-history-entry__pane">
-            <span class="pc-history-entry__label">Optimized</span>
+          <div class="po-history-col">
+            <span class="po-history-col__label">Improved</span>
             <p class="pc-saved__text">${escapeHtml(String(item.optimized ?? '').replace(/\n{2,}/g, '\n'))}</p>
           </div>
         </div>
@@ -187,8 +385,136 @@ export function initHistoryPreferencesView(deps: HistoryPreferencesDeps): Histor
     $<HTMLInputElement>('pref-floating-widget').checked = s.enableFloatingWidget !== false;
     $<HTMLInputElement>('pref-suggested-replies').checked = s.suggestedRepliesEnabled !== false;
     $<HTMLInputElement>('pref-record-history').checked = s.recordHistory !== false;
+    renderProviderKeys();
+    renderUsageAndBackup();
     renderCustomLlm();
   }
+
+  // Bind Claude & OpenAI API key controls
+  function bindProviderKeyControls(provider: 'anthropic' | 'openai') {
+    const label = provider === 'anthropic' ? 'Claude' : 'OpenAI';
+    const presets = provider === 'anthropic' ? ANTHROPIC_MODEL_PRESETS : OPENAI_MODEL_PRESETS;
+    const inputEl = $<HTMLInputElement>(`key-${provider}-input`);
+    const revealBtn = $<HTMLButtonElement>(`key-${provider}-reveal`);
+    const presetSel = $<HTMLSelectElement>(`key-${provider}-model-preset`);
+    const modelInput = $<HTMLInputElement>(`key-${provider}-model`);
+    const saveBtn = $<HTMLButtonElement>(`key-${provider}-save`);
+    const testBtn = $<HTMLButtonElement>(`key-${provider}-test`);
+    const clearBtn = $<HTMLButtonElement>(`key-${provider}-clear`);
+
+    revealBtn?.addEventListener('click', () => {
+      const showing = inputEl.type === 'text';
+      inputEl.type = showing ? 'password' : 'text';
+      revealBtn.textContent = showing ? 'Show' : 'Hide';
+      revealBtn.setAttribute('aria-pressed', String(!showing));
+    });
+
+    presetSel?.addEventListener('change', () => {
+      if (presetSel.value && presetSel.value !== '__custom') {
+        modelInput.value = presetSel.value;
+      }
+    });
+
+    modelInput?.addEventListener('input', () => {
+      const val = modelInput.value.trim();
+      presetSel.value = presets.some(m => m.id === val) ? val : '__custom';
+    });
+
+    saveBtn?.addEventListener('click', () => {
+      const key = inputEl.value.trim();
+      const model = modelInput.value.trim();
+      const patch = provider === 'anthropic'
+        ? { anthropicApiKey: key, anthropicModel: model }
+        : { openaiApiKey: key, openaiModel: model };
+      const saved = saveProviderKeys(patch);
+      renderProviderKeys();
+      const activeModel = provider === 'anthropic' ? saved.anthropicModel : saved.openaiModel;
+      setProviderStatus(
+        provider,
+        key
+          ? `Saved ${label} key locally (${activeModel}). Ready in Optimizer and Chains.`
+          : `Saved ${label} model (${activeModel}). No browser key stored.`,
+        'ok'
+      );
+      deps.onCustomLlmChanged?.();
+      toast(key ? `${label} API key saved locally` : `${label} model updated`);
+    });
+
+    clearBtn?.addEventListener('click', () => {
+      clearProviderKey(provider);
+      inputEl.value = '';
+      inputEl.type = 'password';
+      if (revealBtn) {
+        revealBtn.textContent = 'Show';
+        revealBtn.setAttribute('aria-pressed', 'false');
+      }
+      renderProviderKeys();
+      setProviderStatus(provider, `${label} browser key cleared.`, 'neutral');
+      deps.onCustomLlmChanged?.();
+      toast(`Cleared ${label} API key`, 'neutral');
+    });
+
+    testBtn?.addEventListener('click', async () => {
+      const key = inputEl.value.trim();
+      const model = modelInput.value.trim();
+      const hasServer = provider === 'anthropic' ? serverAnthropicConfigured : serverOpenAiConfigured;
+      if (!key && !hasServer) {
+        setProviderStatus(provider, `Paste your ${label} API key first to test the connection.`, 'err');
+        inputEl.focus();
+        return;
+      }
+      testBtn.disabled = true;
+      setProviderStatus(provider, `Testing ${label} connection…`, 'neutral');
+      try {
+        const res = await testProviderConnection(provider, { apiKey: key, model });
+        // Automatically save verified key + model so user doesn't lose it
+        if (key) {
+          saveProviderKeys(
+            provider === 'anthropic'
+              ? { anthropicApiKey: key, anthropicModel: model }
+              : { openaiApiKey: key, openaiModel: model }
+          );
+          renderProviderKeys();
+          deps.onCustomLlmChanged?.();
+        }
+        setProviderStatus(provider, res.detail, 'ok');
+        toast(res.detail);
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : `${label} connection test failed.`;
+        setProviderStatus(provider, msg, 'err');
+        toast(msg, 'danger', { durationMs: 4800 });
+      } finally {
+        testBtn.disabled = false;
+      }
+    });
+  }
+
+  bindProviderKeyControls('anthropic');
+  bindProviderKeyControls('openai');
+
+  // Usage & Backup controls
+  $('usage-reset-btn')?.addEventListener('click', () => {
+    const prev = loadUsageStats();
+    if (prev.totalRuns === 0) return;
+    resetUsageStats();
+    renderUsageAndBackup();
+    toast('Usage statistics reset', 'neutral', {
+      actionLabel: 'Undo',
+      onAction: () => {
+        restoreUsageStats(prev);
+        renderUsageAndBackup();
+        toast('Restored usage statistics');
+      }
+    });
+  });
+
+  $('settings-export-backup-btn')?.addEventListener('click', () => {
+    deps.onExportBackup?.();
+  });
+
+  $('settings-import-backup-btn')?.addEventListener('click', () => {
+    deps.onImportBackup?.();
+  });
 
   $('clear-hist-btn').addEventListener('click', () => {
     const current = loadHistory();
@@ -233,7 +559,7 @@ export function initHistoryPreferencesView(deps: HistoryPreferencesDeps): Histor
     deps.scheduleAutoSync('preferences');
   }
 
-  $('pref-save-btn').addEventListener('click', () => persistPreferences(true));
+  $('hist-search').addEventListener('input', renderHistory);
 
   [
     'pref-intensity',
@@ -371,12 +697,15 @@ export function initHistoryPreferencesView(deps: HistoryPreferencesDeps): Histor
   });
 
   void fetchApiHealth().then(health => {
+    serverAnthropicConfigured = health.anthropicConfigured;
+    serverOpenAiConfigured = health.openaiConfigured;
     serverCustomConfigured = health.customLlmConfigured;
     serverCustomName = health.customLlmName || 'Custom LLM';
     serverCustomModel = health.customLlmModel || 'auto';
+    updateProviderBadges();
     updateLlmModeVisibility();
     deps.onCustomLlmChanged?.();
   });
 
-  return { renderHistory, renderPreferences };
+  return { renderHistory, renderPreferences, renderUsageAndBackup };
 }

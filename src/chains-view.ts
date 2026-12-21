@@ -13,7 +13,8 @@ import {
   extractChainInputVariables,
   resolveChainStepPrompt,
   runOfflineChainStep,
-  sanitizeOutputVar
+  sanitizeOutputVar,
+  evaluateStepCondition
 } from '../shared/chains.js';
 import { TARGET_PROFILES } from '../shared/target-profiles.js';
 import {
@@ -29,6 +30,8 @@ import {
   loadSettings,
   createLocalPrompt,
   loadCustomLlmConfig,
+  loadProviderKeys,
+  recordUsageEvent,
   loadChainDraftRun,
   saveChainDraftRun,
   clearChainDraftRun,
@@ -37,23 +40,30 @@ import {
   deleteSavedChainRun,
   restoreSavedChainRun,
   type PromptChainItem,
-  type PromptChainStep
+  type PromptChainStep,
+  type WorkspaceEngineId
 } from './local-store';
 import {
   $,
   toast,
   requestGeminiOptimization,
+  requestAnthropicOptimization,
+  requestOpenAiOptimization,
   requestCustomLlmOptimization
 } from './ui-helpers';
+import { compareTokenCounts } from '../shared/estimate.js';
 import { getFrameworkDisplayName } from './prompt-ux';
 import type { RepoContextController } from './repo-context-ui';
 
 export interface ChainsViewDeps {
   onCountChanged: () => void;
   onLibraryChanged: () => void;
+  onUsageChanged?: () => void;
   isSignedIn: () => boolean;
   getRepoContext?: () => RepoContextController;
   isGeminiConfigured?: () => boolean;
+  isAnthropicConfigured?: () => boolean;
+  isOpenAiConfigured?: () => boolean;
   isServerCustomLlmConfigured?: () => boolean;
   getServerCustomLlmName?: () => string;
   onOpenLlmSettings?: () => void;
@@ -74,7 +84,7 @@ export interface ChainsViewController {
 export function initChainsView(deps: ChainsViewDeps): ChainsViewController {
   let editorSteps: Array<Partial<PromptChainStep>> = [];
   let runningChain: PromptChainItem | null = null;
-  let runnerEngine: 'offline' | 'gemini' | 'custom' = 'offline';
+  let runnerEngine: WorkspaceEngineId = 'offline';
   let runnerOutputs: string[] = [];
   let runnerBusy = false;
   let runningStepIndex = -1;
@@ -130,23 +140,22 @@ export function initChainsView(deps: ChainsViewDeps): ChainsViewController {
     for (const chain of filtered) {
       const card = document.createElement('article');
       card.className = `pc-saved${chain.pinned ? ' is-pinned' : ''}`;
-      const labelBadges = (chain.labels || [])
-        .map(l => `<span class="pc-badge pc-badge--mono">${escapeHtml(l)}</span>`)
-        .join('');
-      const stepPills = chain.steps
-        .map((s, idx) => {
-          const cleanTitle = s.title.replace(/^\s*\d+[.):-]\s+/, '');
-          return `<span class="pc-chain-step-pill">${idx + 1}. ${escapeHtml(cleanTitle)} → {{${escapeHtml(s.outputVar)}}}</span>`;
-        })
-        .join('');
+      const stepFlow = chain.steps
+        .map((s, idx) => `${idx + 1}. ${s.title.replace(/^\s*\d+[.):-]\s+/, '')}`)
+        .join('  →  ');
       const updatedStr = chain.updatedAt ? new Date(chain.updatedAt).toLocaleDateString() : '';
+      const metaParts = [
+        `${chain.steps.length} step${chain.steps.length === 1 ? '' : 's'}`,
+        updatedStr || '',
+        (chain.labels || []).length ? (chain.labels || []).join(', ') : ''
+      ].filter(Boolean);
 
       card.innerHTML = `
         <div class="pc-saved__head">
           <div class="pc-saved__lead">
             <div class="pc-saved__title-block">
               <h3 class="pc-saved__title">${escapeHtml(chain.title)}</h3>
-              <span class="pc-saved__meta">${chain.steps.length} step${chain.steps.length === 1 ? '' : 's'}${updatedStr ? ` · ${escapeHtml(updatedStr)}` : ''}</span>
+              <span class="pc-saved__meta">${escapeHtml(metaParts.join(' · '))}</span>
             </div>
           </div>
           <div class="pc-saved__actions">
@@ -154,33 +163,54 @@ export function initChainsView(deps: ChainsViewDeps): ChainsViewController {
               ${icon('zap', { size: 13 })}
               <span>Run</span>
             </button>
-            <button type="button" class="pc-icon-btn${chain.pinned ? ' is-pinned' : ''}" data-act="pin" aria-label="${chain.pinned ? 'Unpin' : 'Pin'} '${escapeHtml(chain.title)}'" aria-pressed="${Boolean(chain.pinned)}" title="${chain.pinned ? 'Unpin' : 'Pin favorite'}">
-              ${icon('pin', { size: 14 })}
-            </button>
-            <button type="button" class="pc-icon-btn" data-act="duplicate" aria-label="Duplicate '${escapeHtml(chain.title)}'" title="Duplicate">
-              ${icon('copy', { size: 14 })}
-            </button>
-            <button type="button" class="pc-icon-btn" data-act="edit" aria-label="Edit '${escapeHtml(chain.title)}'" title="Edit">
-              ${icon('edit', { size: 14 })}
-            </button>
-            <button type="button" class="pc-icon-btn" data-act="delete" aria-label="Delete '${escapeHtml(chain.title)}'" title="Delete">
-              ${icon('trash', { size: 14 })}
-            </button>
+            <details class="pc-card-menu">
+              <summary class="pc-card-menu__trigger" aria-label="More actions for '${escapeHtml(chain.title)}'" title="More actions">⋯</summary>
+              <div class="pc-card-menu__list" role="menu">
+                <button type="button" class="pc-card-menu__item" role="menuitem" data-act="pin">
+                  ${icon('pin', { size: 13 })}
+                  <span>${chain.pinned ? 'Unpin' : 'Pin to top'}</span>
+                </button>
+                <button type="button" class="pc-card-menu__item" role="menuitem" data-act="edit">
+                  ${icon('edit', { size: 13 })}
+                  <span>Edit</span>
+                </button>
+                <button type="button" class="pc-card-menu__item" role="menuitem" data-act="duplicate">
+                  ${icon('copy', { size: 13 })}
+                  <span>Duplicate</span>
+                </button>
+                <button type="button" class="pc-card-menu__item pc-card-menu__item--danger" role="menuitem" data-act="delete">
+                  ${icon('trash', { size: 13 })}
+                  <span>Delete</span>
+                </button>
+              </div>
+            </details>
           </div>
         </div>
         ${chain.description ? `<p class="pc-saved__text">${escapeHtml(chain.description)}</p>` : ''}
-        <div class="pc-chain-steps-preview">${stepPills}</div>
-        ${labelBadges ? `<div class="pc-saved__labels">${labelBadges}</div>` : ''}
+        <p class="po-chain-flow">${escapeHtml(stepFlow)}</p>
       `;
+
+      const menuDetails = card.querySelector<HTMLDetailsElement>('.pc-card-menu');
+      const closeMenu = () => {
+        if (menuDetails) menuDetails.open = false;
+      };
+      menuDetails?.addEventListener('toggle', () => {
+        if (!menuDetails.open) return;
+        listEl.querySelectorAll<HTMLDetailsElement>('.pc-card-menu[open]').forEach(other => {
+          if (other !== menuDetails) other.open = false;
+        });
+      });
 
       card.querySelector('[data-act="run"]')!.addEventListener('click', () => openRunner(chain));
       card.querySelector('[data-act="pin"]')!.addEventListener('click', () => {
+        closeMenu();
         const next = togglePinLocalChain(chain.id);
         render();
         toast(next.pinned ? 'Chain pinned' : 'Chain unpinned', 'neutral');
         deps.scheduleAutoSync('chain pin');
       });
       card.querySelector('[data-act="duplicate"]')!.addEventListener('click', () => {
+        closeMenu();
         try {
           const copy = duplicateLocalChain(chain.id);
           render();
@@ -190,8 +220,12 @@ export function initChainsView(deps: ChainsViewDeps): ChainsViewController {
           toast(err instanceof Error ? err.message : 'Duplicate failed', 'danger');
         }
       });
-      card.querySelector('[data-act="edit"]')!.addEventListener('click', () => openEditor(chain));
+      card.querySelector('[data-act="edit"]')!.addEventListener('click', () => {
+        closeMenu();
+        openEditor(chain);
+      });
       card.querySelector('[data-act="delete"]')!.addEventListener('click', () => {
+        closeMenu();
         const deletedCopy = { ...chain, steps: chain.steps.map(s => ({ ...s })) };
         deleteLocalChain(chain.id);
         render();
@@ -215,13 +249,29 @@ export function initChainsView(deps: ChainsViewDeps): ChainsViewController {
   /* --------------------------------------------------- Chain Editor Modal */
   function readEditorStepsFromDom(): Array<Partial<PromptChainStep>> {
     const cards = $('chain-steps-editor').querySelectorAll<HTMLElement>('[data-step-idx]');
-    return Array.from(cards).map((card, idx) => ({
-      id: card.dataset.stepId || `step_${idx + 1}`,
-      title: card.querySelector<HTMLInputElement>('[data-field="title"]')?.value || `Step ${idx + 1}`,
-      framework: card.querySelector<HTMLSelectElement>('[data-field="framework"]')?.value || 'smart-expand',
-      outputVar: card.querySelector<HTMLInputElement>('[data-field="outputVar"]')?.value || `step${idx + 1}_output`,
-      promptText: card.querySelector<HTMLTextAreaElement>('[data-field="promptText"]')?.value || ''
-    }));
+    return Array.from(cards).map((card, idx) => {
+      const condEnabled = Boolean(card.querySelector<HTMLInputElement>('[data-field="cond-enabled"]')?.checked);
+      const condType = (card.querySelector<HTMLSelectElement>('[data-field="cond-type"]')?.value || 'contains') as any;
+      const condValue = card.querySelector<HTMLInputElement>('[data-field="cond-value"]')?.value || '';
+      const condAction = (card.querySelector<HTMLSelectElement>('[data-field="cond-action"]')?.value || 'continue') as any;
+      const condFallback = card.querySelector<HTMLInputElement>('[data-field="cond-fallback"]')?.value || '';
+      const condition = condEnabled ? {
+        enabled: true,
+        type: condType,
+        value: condValue,
+        action: condAction,
+        fallbackText: condFallback
+      } : undefined;
+
+      return {
+        id: card.dataset.stepId || `step_${idx + 1}`,
+        title: card.querySelector<HTMLInputElement>('[data-field="title"]')?.value || `Step ${idx + 1}`,
+        framework: card.querySelector<HTMLSelectElement>('[data-field="framework"]')?.value || 'smart-expand',
+        outputVar: card.querySelector<HTMLInputElement>('[data-field="outputVar"]')?.value || `step${idx + 1}_output`,
+        promptText: card.querySelector<HTMLTextAreaElement>('[data-field="promptText"]')?.value || '',
+        condition
+      };
+    });
   }
 
   function renderEditorSteps() {
@@ -243,6 +293,10 @@ export function initChainsView(deps: ChainsViewDeps): ChainsViewController {
       card.dataset.stepIdx = String(idx);
       card.dataset.stepId = step.id || `step_${idx + 1}`;
 
+      const isCondActive = Boolean(step.condition?.enabled);
+      const condType = step.condition?.type || 'contains';
+      const condAction = step.condition?.action || 'continue';
+
       card.innerHTML = `
         <div class="pc-chain-step-card__head">
           <span class="pc-chain-step-card__title">Step ${idx + 1}</span>
@@ -259,12 +313,58 @@ export function initChainsView(deps: ChainsViewDeps): ChainsViewController {
           <input type="text" class="pc-input" data-field="outputVar" maxlength="40" placeholder="output_var" value="${escapeHtml(step.outputVar || `step${idx + 1}_output`)}" aria-label="Step ${idx + 1} output variable">
         </div>
         <textarea class="pc-textarea" data-field="promptText" rows="3" maxlength="12000" placeholder="Prompt template for step ${idx + 1}. Reference earlier outputs with {{prev_output}} or {{step_var}}…">${escapeHtml(step.promptText || '')}</textarea>
+        <details class="pc-chain-branch-details" ${isCondActive ? 'open' : ''}>
+          <summary class="pc-chain-branch-summary">
+            <span>Branch rule & fallback ${isCondActive ? '<strong class="pc-chain-branch-badge">Active</strong>' : '<span class="pc-chain-branch-opt">(optional)</span>'}</span>
+          </summary>
+          <div class="pc-chain-branch-body">
+            <label class="pc-chain-branch-toggle">
+              <input type="checkbox" data-field="cond-enabled" ${isCondActive ? 'checked' : ''}>
+              <span>Evaluate condition before executing step</span>
+            </label>
+            <div class="pc-chain-branch-controls" style="${isCondActive ? '' : 'opacity: 0.6; pointer-events: none;'}">
+              <div class="pc-chain-branch-row">
+                <label class="pc-field__label">When previous output</label>
+                <div class="pc-chain-branch-inputs">
+                  <select class="pc-input pc-chain-cond-type" data-field="cond-type" aria-label="Step ${idx + 1} condition type">
+                    <option value="contains" ${condType === 'contains' ? 'selected' : ''}>contains text</option>
+                    <option value="not_contains" ${condType === 'not_contains' ? 'selected' : ''}>does not contain text</option>
+                    <option value="regex" ${condType === 'regex' ? 'selected' : ''}>matches regex</option>
+                    <option value="min_length" ${condType === 'min_length' ? 'selected' : ''}>has min character length</option>
+                    <option value="is_json" ${condType === 'is_json' ? 'selected' : ''}>is valid JSON</option>
+                  </select>
+                  <input type="text" class="pc-input pc-chain-cond-val" data-field="cond-value" placeholder="Match string, regex pattern, or min length…" value="${escapeHtml(step.condition?.value || '')}" aria-label="Step ${idx + 1} condition match value">
+                </div>
+              </div>
+              <div class="pc-chain-branch-row">
+                <label class="pc-field__label">If condition fails</label>
+                <div class="pc-chain-branch-inputs">
+                  <select class="pc-input pc-chain-cond-action" data-field="cond-action" aria-label="Step ${idx + 1} condition action">
+                    <option value="continue" ${condAction === 'continue' ? 'selected' : ''}>Continue anyway</option>
+                    <option value="use_fallback" ${condAction === 'use_fallback' ? 'selected' : ''}>Use fallback text</option>
+                    <option value="skip_to_step" ${condAction === 'skip_to_step' ? 'selected' : ''}>Skip this step</option>
+                  </select>
+                  <input type="text" class="pc-input pc-chain-cond-fallback" data-field="cond-fallback" placeholder="Fallback text to output instead…" value="${escapeHtml(step.condition?.fallbackText || '')}" aria-label="Step ${idx + 1} fallback text">
+                </div>
+              </div>
+            </div>
+          </div>
+        </details>
       `;
 
       const fwSelect = card.querySelector<HTMLSelectElement>('[data-field="framework"]')!;
       if (step.framework && frameworks.some(f => f.id === step.framework)) {
         fwSelect.value = step.framework;
       }
+
+      const condToggle = card.querySelector<HTMLInputElement>('[data-field="cond-enabled"]');
+      const condControls = card.querySelector<HTMLElement>('.pc-chain-branch-controls');
+      condToggle?.addEventListener('change', () => {
+        if (condControls) {
+          condControls.style.opacity = condToggle.checked ? '1' : '0.6';
+          condControls.style.pointerEvents = condToggle.checked ? 'auto' : 'none';
+        }
+      });
 
       const libSelect = card.querySelector<HTMLSelectElement>(`[data-step-lib="${idx}"]`);
       libSelect?.addEventListener('change', () => {
@@ -391,7 +491,17 @@ export function initChainsView(deps: ChainsViewDeps): ChainsViewController {
     const hintEl = $('chain-engine-hint');
     if (!hintEl) return;
     if (runnerEngine === 'gemini' && deps.isGeminiConfigured && !deps.isGeminiConfigured()) {
-      hintEl.textContent = 'Gemini AI is not configured on this server yet. Switch to Instant for immediate results, or connect your own model in Settings.';
+      hintEl.textContent = 'Gemini AI is not configured on this server yet. Switch to Instant for immediate results, or add a Claude/OpenAI key in Settings.';
+      hintEl.hidden = false;
+      return;
+    }
+    if (runnerEngine === 'anthropic' && deps.isAnthropicConfigured && !deps.isAnthropicConfigured()) {
+      hintEl.textContent = 'Anthropic Claude API key is not configured yet. Add your key in Settings or switch to Instant mode.';
+      hintEl.hidden = false;
+      return;
+    }
+    if (runnerEngine === 'openai' && deps.isOpenAiConfigured && !deps.isOpenAiConfigured()) {
+      hintEl.textContent = 'OpenAI API key is not configured yet. Add your key in Settings or switch to Instant mode.';
       hintEl.hidden = false;
       return;
     }
@@ -411,17 +521,21 @@ export function initChainsView(deps: ChainsViewDeps): ChainsViewController {
     hintEl.textContent = '';
   }
 
-  function setRunnerEngine(next: 'offline' | 'gemini' | 'custom') {
+  function setRunnerEngine(next: WorkspaceEngineId) {
     runnerEngine = next;
-    const offBtn = $<HTMLButtonElement>('chain-engine-offline');
-    const gemBtn = $<HTMLButtonElement>('chain-engine-gemini');
-    const custBtn = $<HTMLButtonElement>('chain-engine-custom');
-    offBtn.classList.toggle('is-active', next === 'offline');
-    offBtn.setAttribute('aria-pressed', String(next === 'offline'));
-    gemBtn.classList.toggle('is-active', next === 'gemini');
-    gemBtn.setAttribute('aria-pressed', String(next === 'gemini'));
-    custBtn.classList.toggle('is-active', next === 'custom');
-    custBtn.setAttribute('aria-pressed', String(next === 'custom'));
+    const buttons: Array<[string, WorkspaceEngineId]> = [
+      ['chain-engine-offline', 'offline'],
+      ['chain-engine-gemini', 'gemini'],
+      ['chain-engine-anthropic', 'anthropic'],
+      ['chain-engine-openai', 'openai'],
+      ['chain-engine-custom', 'custom']
+    ];
+    for (const [id, mode] of buttons) {
+      const btn = $<HTMLButtonElement>(id);
+      if (!btn) continue;
+      btn.classList.toggle('is-active', next === mode);
+      btn.setAttribute('aria-pressed', String(next === mode));
+    }
     updateRunnerEngineHint();
     persistCurrentDraft();
   }
@@ -497,7 +611,13 @@ export function initChainsView(deps: ChainsViewDeps): ChainsViewController {
     const lines: string[] = [
       `# ${runningChain.title}`,
       '',
-      `- **Engine**: ${runnerEngine === 'custom' ? getActiveCustomLlmLabel() : runnerEngine === 'gemini' ? 'Gemini AI' : 'Offline (instant)'}`,
+      `- **Engine**: ${
+        runnerEngine === 'custom' ? getActiveCustomLlmLabel()
+        : runnerEngine === 'gemini' ? 'Gemini AI'
+        : runnerEngine === 'anthropic' ? 'Claude'
+        : runnerEngine === 'openai' ? 'OpenAI'
+        : 'Offline (instant)'
+      }`,
       `- **Exported**: ${new Date().toISOString()}`
     ];
     const inputEntries = Object.entries(inputs).filter(([, v]) => v.trim());
@@ -552,6 +672,7 @@ export function initChainsView(deps: ChainsViewDeps): ChainsViewController {
           <div>
             <span class="pc-chain-step-card__title">${idx + 1}. ${escapeHtml(step.title.replace(/^\s*\d+[.):-]\s+/, ''))}</span>
             <span class="pc-saved__meta"> · ${escapeHtml(fwLabel)} · saves to <code>{{${escapeHtml(step.outputVar)}}}</code></span>
+            ${step.condition?.enabled ? `<span class="pc-chain-branch-tag" title="Condition: ${escapeHtml(step.condition.type)} ${escapeHtml(step.condition.value || '')}">🔀 Branch (${escapeHtml(step.condition.type)})</span>` : ''}
           </div>
           <div class="pc-btnrow">
             <button type="button" class="pc-btn pc-btn--secondary pc-btn--sm" data-run-step="${idx}" ${runnerBusy ? 'disabled' : ''}>${isRunning ? 'Running…' : 'Run step'}</button>
@@ -637,7 +758,28 @@ export function initChainsView(deps: ChainsViewDeps): ChainsViewController {
     const repo = deps.getRepoContext?.();
     const includeFiles = Boolean(repo && repo.getSelectedCount() > 0 && $<HTMLInputElement>('chain-repo-include')?.checked);
 
-    if (runnerEngine === 'gemini' || runnerEngine === 'custom') {
+    // Evaluate conditional branch rule before running step
+    if (step.condition?.enabled) {
+      const condEval = evaluateStepCondition(step.condition, prevOutput);
+      if (!condEval.matched) {
+        if (condEval.action === 'use_fallback') {
+          const fallback = condEval.fallbackText || '[Branch fallback: condition not met]';
+          runnerOutputs[stepIndex] = fallback;
+          toast(`Step ${stepIndex + 1}: condition "${step.condition.type}" not met — applied fallback`, 'neutral');
+          renderRunnerSteps();
+          persistCurrentDraft();
+          return true;
+        } else if (condEval.action === 'skip_to_step') {
+          runnerOutputs[stepIndex] = `[Skipped: condition "${step.condition.type}" not met]`;
+          toast(`Step ${stepIndex + 1}: skipped by branch rule`, 'neutral');
+          renderRunnerSteps();
+          persistCurrentDraft();
+          return true;
+        }
+      }
+    }
+
+    if (runnerEngine !== 'offline') {
       runnerBusy = true;
       runningStepIndex = stepIndex;
       activeAbortController = new AbortController();
@@ -663,15 +805,28 @@ export function initChainsView(deps: ChainsViewDeps): ChainsViewController {
           outputLanguage: settings.outputLanguage || 'Auto',
           codeContext: codeContextText
         };
+        const keys = loadProviderKeys();
         const res = runnerEngine === 'gemini'
           ? await requestGeminiOptimization(aiParams, activeAbortController.signal)
-          : await requestCustomLlmOptimization(
-              aiParams,
-              loadCustomLlmConfig(),
-              Boolean(deps.isServerCustomLlmConfigured?.()),
-              activeAbortController.signal
-            );
+          : runnerEngine === 'anthropic'
+            ? await requestAnthropicOptimization(aiParams, { apiKey: keys.anthropicApiKey, model: keys.anthropicModel }, activeAbortController.signal)
+            : runnerEngine === 'openai'
+              ? await requestOpenAiOptimization(aiParams, { apiKey: keys.openaiApiKey, model: keys.openaiModel }, activeAbortController.signal)
+              : await requestCustomLlmOptimization(
+                  aiParams,
+                  loadCustomLlmConfig(),
+                  Boolean(deps.isServerCustomLlmConfigured?.()),
+                  activeAbortController.signal
+                );
         runnerOutputs[stepIndex] = res.optimized;
+        const tok = compareTokenCounts(resolved, res.optimized);
+        recordUsageEvent({
+          engine: runnerEngine,
+          inputTokens: res.usage?.inputTokens ?? tok.before,
+          outputTokens: res.usage?.outputTokens ?? tok.after,
+          kind: 'chain_step'
+        });
+        deps.onUsageChanged?.();
         persistCurrentDraft();
         return true;
       } catch (err) {
@@ -699,6 +854,14 @@ export function initChainsView(deps: ChainsViewDeps): ChainsViewController {
       targetProfile
     });
     runnerOutputs[stepIndex] = res.optimizedPrompt;
+    const tok = compareTokenCounts(step.promptText, res.optimizedPrompt);
+    recordUsageEvent({
+      engine: 'offline',
+      inputTokens: tok.before,
+      outputTokens: tok.after,
+      kind: 'chain_step'
+    });
+    deps.onUsageChanged?.();
     renderRunnerSteps();
     persistCurrentDraft();
     return true;
@@ -822,6 +985,8 @@ export function initChainsView(deps: ChainsViewDeps): ChainsViewController {
   });
   $('chain-engine-offline').addEventListener('click', () => setRunnerEngine('offline'));
   $('chain-engine-gemini').addEventListener('click', () => setRunnerEngine('gemini'));
+  $('chain-engine-anthropic').addEventListener('click', () => setRunnerEngine('anthropic'));
+  $('chain-engine-openai').addEventListener('click', () => setRunnerEngine('openai'));
   $('chain-engine-custom').addEventListener('click', () => setRunnerEngine('custom'));
 
   $('chain-repo-btn').addEventListener('click', () => {

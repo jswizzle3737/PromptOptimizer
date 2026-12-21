@@ -176,6 +176,9 @@ export function formatFirebaseUserError(error, config = {}) {
   if (/auth\/no-current-user/i.test(combined)) {
     return 'Sign in first.';
   }
+  if (/auth\/operation-not-allowed/i.test(combined)) {
+    return 'Google Sign-In is disabled for this project. Enable it in Firebase Console → Authentication → Sign-in method.';
+  }
   if (/auth\/extension-popup-unsupported/i.test(combined)) {
     return 'Google Sign-In popups are blocked on Chrome extension pages (MV3 CSP). Sign in from the PromptOptimizer web workspace instead.';
   }
@@ -198,17 +201,11 @@ export function formatFirebaseUserError(error, config = {}) {
       ? `Domain "${host}" is not authorized for Google Sign-In. Add it in Firebase Console → Authentication → Settings → Authorized domains.`
       : 'This origin is not authorized for Google Sign-In in Firebase Auth settings.';
   }
-  if (/auth\/operation-not-allowed/i.test(combined)) {
-    return 'Google Sign-In is disabled for this Firebase project. Enable Google in Firebase Authentication → Sign-in method.';
-  }
   if (/auth\/configuration-not-found|auth\/invalid-api-key|auth\/app-not-authorized/i.test(combined)) {
     return 'Firebase Authentication configuration is invalid or incomplete for this project.';
   }
   if (/auth\/account-exists-with-different-credential/i.test(combined)) {
     return 'An account already exists with this email using a different sign-in provider.';
-  }
-  if (/auth\/too-many-requests/i.test(combined)) {
-    return 'Too many sign-in attempts. Wait a minute and try again.';
   }
   if (/auth\/operation-not-supported-in-this-environment|auth\/web-storage-unsupported/i.test(combined)) {
     return 'Google Sign-In requires third-party cookies/storage or opening the app outside an embedded iframe.';

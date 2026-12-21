@@ -483,7 +483,7 @@ async function testReplyIntegration({ optionsClient, saveSiteSettings, requests,
       await chat.send('Page.bringToFront');
       await waitFor('location.href === ' + JSON.stringify(url) + ' && document.hasFocus()', 'active conversation');
       if (host === 'chatgpt.com') {
-        await click('.pc-sr-local');
+        await click('.pc-sr-local:not(.pc-sr-smart-context)');
         await waitFor("document.querySelector('textarea').value === 'Continue.'", 'local continuation');
         await evaluate("(() => {const e=document.querySelector('textarea');e.focus();e.value='/continue';e.dispatchEvent(new Event('input',{bubbles:true}));})()");
         await chat.send('Input.dispatchKeyEvent',{type:'keyDown',key:' ',code:'Space',modifiers:2,windowsVirtualKeyCode:32});
@@ -3999,7 +3999,7 @@ async function runTests() {
         if((await srState()).focus!=='Prepare the release checklist.')throw Error('Keyboard focus lost on unchanged render');
         await pageClient.send('Input.dispatchKeyEvent',{type:'keyDown',key:'Escape',code:'Escape',windowsVirtualKeyCode:27});
         await pageClient.send('Input.dispatchKeyEvent',{type:'keyUp',key:'Escape',code:'Escape',windowsVirtualKeyCode:27});
-        await srWait(v=>v.collapsed&&v.focus==='Replies · Cloud','Escape collapse and focus');
+        await srWait(v=>v.collapsed&&v.focus==='Replies · OpenRouter','Escape collapse and focus');
         await srClick(srExpand);
         await srWait(v=>!v.collapsed&&v.focus==='Prepare the release checklist.','keyboard expansion');
         await srEval('(__srLife.editor.value="Existing draft",true)');

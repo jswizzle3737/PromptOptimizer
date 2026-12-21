@@ -11,7 +11,6 @@ import { escapeHtml } from '../shared/select.js';
 import {
   generateOfflineOptimization,
   chooseFramework,
-  detectPromptIntent,
   recommendFramework
 } from '../shared/frameworks.js';
 import {
@@ -20,7 +19,9 @@ import {
   rankVariants,
   suggestImprovements,
   summarizeChanges,
-  computeLineDiff
+  computeLineDiff,
+  evaluateRubric,
+  stripFluff
 } from '../shared/scorer.js';
 import { getOfflineClarifyQuestions, withAnswers } from '../shared/clarify.js';
 import { compareTokenCounts } from '../shared/estimate.js';
@@ -33,7 +34,10 @@ import {
   loadFrameworks,
   createLocalPrompt,
   appendLocalHistory,
-  loadCustomLlmConfig
+  loadCustomLlmConfig,
+  loadProviderKeys,
+  recordUsageEvent,
+  type WorkspaceEngineId
 } from './local-store';
 import {
   $,
@@ -41,6 +45,8 @@ import {
   bindTablistKeyboard,
   fetchApiHealth,
   requestGeminiOptimization,
+  requestAnthropicOptimization,
+  requestOpenAiOptimization,
   requestCustomLlmOptimization
 } from './ui-helpers';
 import {
@@ -56,15 +62,17 @@ import {
 } from './prompt-ux';
 import { initRepoContextUI, type RepoContextController } from './repo-context-ui';
 
-export type OptimizerEngineMode = 'offline' | 'gemini' | 'custom';
+export type OptimizerEngineMode = WorkspaceEngineId;
 
 export interface OptimizerViewDeps {
   onLibraryChanged: () => void;
   onHistoryChanged: () => void;
+  onUsageChanged?: () => void;
   onSettingsDirty: () => void;
   onSendToChain?: (promptText: string, frameworkId: string) => void;
   onRepoContextChanged?: () => void;
   onOpenLlmSettings?: () => void;
+  onOpenApiKeysSettings?: () => void;
   scheduleAutoSync: (reason: string) => void;
 }
 
@@ -79,6 +87,8 @@ export interface OptimizerViewController {
   closeRepoModal: () => void;
   getRepoContext: () => RepoContextController;
   isGeminiConfigured: () => boolean;
+  isAnthropicConfigured: () => boolean;
+  isOpenAiConfigured: () => boolean;
   isServerCustomLlmConfigured: () => boolean;
   getServerCustomLlmName: () => string;
 }
@@ -106,6 +116,8 @@ export function initOptimizerView(deps: OptimizerViewDeps): OptimizerViewControl
   let currentClarifyQuestions: string[] = [];
   let engineMode: OptimizerEngineMode = 'offline';
   let geminiConfigured = false;
+  let serverAnthropicConfigured = false;
+  let serverOpenAiConfigured = false;
   let serverCustomLlmConfigured = false;
   let serverCustomLlmName = 'Custom LLM';
   let optimizeBusy = false;
@@ -123,8 +135,18 @@ export function initOptimizerView(deps: OptimizerViewDeps): OptimizerViewControl
     return cfg.name || 'FreeLLMAPI';
   }
 
+  function hasAnthropicReady(): boolean {
+    return Boolean(loadProviderKeys().anthropicApiKey || serverAnthropicConfigured);
+  }
+
+  function hasOpenAiReady(): boolean {
+    return Boolean(loadProviderKeys().openaiApiKey || serverOpenAiConfigured);
+  }
+
   function isSelectedAiEngineReady(mode: OptimizerEngineMode): boolean {
     if (mode === 'gemini') return geminiConfigured;
+    if (mode === 'anthropic') return hasAnthropicReady();
+    if (mode === 'openai') return hasOpenAiReady();
     if (mode === 'custom') {
       const cfg = loadCustomLlmConfig();
       if (cfg.mode === 'server') return serverCustomLlmConfigured;
@@ -135,12 +157,28 @@ export function initOptimizerView(deps: OptimizerViewDeps): OptimizerViewControl
 
   function refreshEngineReadinessBadges() {
     const gemBtn = $<HTMLButtonElement>('opt-engine-gemini');
+    const anthBtn = $<HTMLButtonElement>('opt-engine-anthropic');
+    const oaiBtn = $<HTMLButtonElement>('opt-engine-openai');
     const custBtn = $<HTMLButtonElement>('opt-engine-custom');
     if (gemBtn) {
       gemBtn.classList.toggle('is-unconfigured', !geminiConfigured);
       gemBtn.title = geminiConfigured
         ? 'Live AI rewrite powered by Gemini'
         : 'Needs a Gemini API key on the server (click for details)';
+    }
+    if (anthBtn) {
+      const ready = hasAnthropicReady();
+      anthBtn.classList.toggle('is-unconfigured', !ready);
+      anthBtn.title = ready
+        ? `Live AI rewrite powered by Claude (${loadProviderKeys().anthropicModel})`
+        : 'Add your Anthropic Claude API key in Settings';
+    }
+    if (oaiBtn) {
+      const ready = hasOpenAiReady();
+      oaiBtn.classList.toggle('is-unconfigured', !ready);
+      oaiBtn.title = ready
+        ? `Live AI rewrite powered by OpenAI (${loadProviderKeys().openaiModel})`
+        : 'Add your OpenAI API key in Settings';
     }
     if (custBtn) {
       const customReady = isSelectedAiEngineReady('custom');
@@ -151,27 +189,7 @@ export function initOptimizerView(deps: OptimizerViewDeps): OptimizerViewControl
 
   function refreshCustomLlmLabel() {
     refreshEngineReadinessBadges();
-    if (engineMode === 'custom') setEngineMode('custom');
-  }
-
-  function updateTuneSummary() {
-    const summaryEl = $('opt-tune-summary');
-    if (!summaryEl) return;
-    const frameworks = loadFrameworks();
-    const fwVal = $<HTMLSelectElement>('opt-framework')?.value || 'auto';
-    const modeVal = $<HTMLSelectElement>('opt-mode')?.value || 'auto';
-    const target = getSelectedTargetProfile();
-    const fwLabel = fwVal === 'auto' ? 'Auto style' : getFrameworkDisplayName(fwVal, frameworks);
-    const modeObj = MODES.find(m => m.id === modeVal);
-    const modeLabel = modeVal === 'auto' || !modeObj ? '' : modeObj.name;
-    const targetLabel = target ? target.name : 'Any AI';
-    const repoCount = repoContext.getSelectedCount();
-
-    const parts = [fwLabel];
-    if (modeLabel) parts.push(modeLabel);
-    parts.push(targetLabel);
-    if (repoCount > 0) parts.push(`${repoCount} code file${repoCount === 1 ? '' : 's'}`);
-    summaryEl.textContent = `Tune options · ${parts.join(' · ')}`;
+    if (engineMode !== 'offline') setEngineMode(engineMode);
   }
 
   const repoContext: RepoContextController = initRepoContextUI({
@@ -182,7 +200,6 @@ export function initOptimizerView(deps: OptimizerViewDeps): OptimizerViewControl
     },
     onChange: () => {
       updateRepoIndicator();
-      updateTuneSummary();
       deps.onRepoContextChanged?.();
     }
   });
@@ -203,15 +220,19 @@ export function initOptimizerView(deps: OptimizerViewDeps): OptimizerViewControl
 
   function setEngineMode(next: OptimizerEngineMode) {
     engineMode = next;
-    const offBtn = $<HTMLButtonElement>('opt-engine-offline');
-    const gemBtn = $<HTMLButtonElement>('opt-engine-gemini');
-    const custBtn = $<HTMLButtonElement>('opt-engine-custom');
-    offBtn.classList.toggle('is-active', next === 'offline');
-    offBtn.setAttribute('aria-pressed', String(next === 'offline'));
-    gemBtn.classList.toggle('is-active', next === 'gemini');
-    gemBtn.setAttribute('aria-pressed', String(next === 'gemini'));
-    custBtn.classList.toggle('is-active', next === 'custom');
-    custBtn.setAttribute('aria-pressed', String(next === 'custom'));
+    const buttons: Array<[string, OptimizerEngineMode]> = [
+      ['opt-engine-offline', 'offline'],
+      ['opt-engine-gemini', 'gemini'],
+      ['opt-engine-anthropic', 'anthropic'],
+      ['opt-engine-openai', 'openai'],
+      ['opt-engine-custom', 'custom']
+    ];
+    for (const [id, mode] of buttons) {
+      const btn = $<HTMLButtonElement>(id);
+      if (!btn) continue;
+      btn.classList.toggle('is-active', next === mode);
+      btn.setAttribute('aria-pressed', String(next === mode));
+    }
 
     const banner = $('opt-engine-banner');
     const hintEl = $('opt-engine-hint');
@@ -221,14 +242,50 @@ export function initOptimizerView(deps: OptimizerViewDeps): OptimizerViewControl
     actionBtn.hidden = true;
     fallbackBtn.hidden = true;
     delete banner.dataset.state;
+    delete actionBtn.dataset.target;
 
     if (next === 'gemini') {
       if (geminiConfigured) {
         banner.hidden = true;
       } else {
         banner.dataset.state = 'warn';
-        hintEl.textContent = 'Gemini AI is not connected on this server yet. Instant mode works right now with no setup, or connect your own local model in Settings.';
-        actionBtn.textContent = 'Connect your own model';
+        hintEl.textContent = 'Gemini AI is not connected on this server yet. Use Instant mode right now, or add a Claude or OpenAI API key in Settings.';
+        actionBtn.textContent = 'Add API key';
+        actionBtn.dataset.target = 'keys';
+        actionBtn.hidden = false;
+        fallbackBtn.hidden = false;
+        banner.hidden = false;
+      }
+    } else if (next === 'anthropic') {
+      const keys = loadProviderKeys();
+      if (hasAnthropicReady()) {
+        hintEl.textContent = `Using Anthropic Claude (${keys.anthropicModel})${keys.anthropicApiKey ? ' with your browser key' : ' via server key'}.`;
+        actionBtn.textContent = 'Claude settings';
+        actionBtn.dataset.target = 'keys';
+        actionBtn.hidden = false;
+        banner.hidden = false;
+      } else {
+        banner.dataset.state = 'warn';
+        hintEl.textContent = 'Add your Anthropic Claude API key in Settings to run live Claude rewrites, or use Instant mode right now.';
+        actionBtn.textContent = 'Add Claude API key';
+        actionBtn.dataset.target = 'keys';
+        actionBtn.hidden = false;
+        fallbackBtn.hidden = false;
+        banner.hidden = false;
+      }
+    } else if (next === 'openai') {
+      const keys = loadProviderKeys();
+      if (hasOpenAiReady()) {
+        hintEl.textContent = `Using OpenAI (${keys.openaiModel})${keys.openaiApiKey ? ' with your browser key' : ' via server key'}.`;
+        actionBtn.textContent = 'OpenAI settings';
+        actionBtn.dataset.target = 'keys';
+        actionBtn.hidden = false;
+        banner.hidden = false;
+      } else {
+        banner.dataset.state = 'warn';
+        hintEl.textContent = 'Add your OpenAI API key in Settings to run live OpenAI rewrites, or use Instant mode right now.';
+        actionBtn.textContent = 'Add OpenAI API key';
+        actionBtn.dataset.target = 'keys';
         actionBtn.hidden = false;
         fallbackBtn.hidden = false;
         banner.hidden = false;
@@ -239,6 +296,7 @@ export function initOptimizerView(deps: OptimizerViewDeps): OptimizerViewControl
         banner.dataset.state = 'warn';
         hintEl.textContent = 'No server model is connected yet. Switch to a local gateway (like FreeLLMAPI or Ollama) in Settings, or use Instant mode.';
         actionBtn.textContent = 'Open AI model settings';
+        actionBtn.dataset.target = 'llm';
         actionBtn.hidden = false;
         fallbackBtn.hidden = false;
         banner.hidden = false;
@@ -247,6 +305,7 @@ export function initOptimizerView(deps: OptimizerViewDeps): OptimizerViewControl
           ? `Using ${serverCustomLlmName} via server endpoint.`
           : `Using ${cfg.name} (${cfg.model}) locally. Make sure it is running on your device.`;
         actionBtn.textContent = 'Model settings';
+        actionBtn.dataset.target = 'llm';
         actionBtn.hidden = false;
         banner.hidden = false;
       }
@@ -303,7 +362,7 @@ export function initOptimizerView(deps: OptimizerViewDeps): OptimizerViewControl
     const fwSelect = $<HTMLSelectElement>('opt-framework');
     const prevFw = fwSelect.value;
     fwSelect.innerHTML = [
-      '<option value="auto">Auto (recommended)</option>',
+      '<option value="auto">Auto (smart)</option>',
       ...frameworks.map(fw => `<option value="${escapeHtml(fw.id)}">${escapeHtml(getFrameworkDisplayName(fw.id, frameworks))}</option>`)
     ].join('');
     if (prevFw === 'auto' || frameworks.some(f => f.id === prevFw)) fwSelect.value = prevFw || 'auto';
@@ -324,17 +383,14 @@ export function initOptimizerView(deps: OptimizerViewDeps): OptimizerViewControl
     const savedTarget = String(loadSettings().preferredTarget || '');
     targetSelect.value = savedTarget && TARGET_PROFILES.some(p => p.id === savedTarget) ? savedTarget : '';
     refreshCustomLlmLabel();
-    updateTuneSummary();
   }
 
   function updateLiveDraftFeedback() {
     const draft = $<HTMLTextAreaElement>('opt-draft').value.trim();
     const selectedFw = $<HTMLSelectElement>('opt-framework').value;
     const scoreEl = $('opt-draft-score');
-    const fillEl = $('opt-draft-meter-fill');
     const tipsEl = $('opt-draft-tips');
     const warnEl = $('opt-secret-warning');
-    const intentBar = $('opt-intent-bar');
     const applyModeBtn = $<HTMLButtonElement>('opt-apply-mode-btn');
     const startersWrap = $('opt-starters');
 
@@ -343,43 +399,21 @@ export function initOptimizerView(deps: OptimizerViewDeps): OptimizerViewControl
     }
 
     if (!draft) {
-      scoreEl.textContent = 'Ready when you are';
-      fillEl.style.width = '0%';
-      delete fillEl.dataset.tier;
+      scoreEl.textContent = 'Ctrl/⌘ + Enter to optimize';
       tipsEl.innerHTML = '';
       warnEl.hidden = true;
-      intentBar.hidden = true;
-      intentBar.innerHTML = '';
       applyModeBtn.hidden = true;
       return;
     }
 
     const frameworks = loadFrameworks();
     const rec = recommendFramework(draft, frameworks, frameworks[0]?.id || 'smart-expand');
-    const intent = detectPromptIntent(draft, frameworks, frameworks[0]?.id || 'smart-expand');
     const resolvedId = selectedFw === 'auto' ? rec.frameworkId : selectedFw;
     const resolvedName = getFrameworkDisplayName(resolvedId, frameworks);
     const scored = scorePrompt(draft, { traitIds: contractTraitIds(resolvedId) });
     const strength = formatDraftStrength(scored.score, resolvedName, selectedFw === 'auto');
 
     scoreEl.textContent = strength.summaryText;
-    fillEl.style.width = `${strength.meterPercent}%`;
-    fillEl.dataset.tier = strength.tier;
-
-    // Quiet unboxed inline metadata (no dangling separators or raw internal jargon)
-    const cleanReason = intent.reasons.length
-      ? intent.reasons[0].replace(/^Intent:\s*/i, '')
-      : '';
-    if (cleanReason) {
-      intentBar.innerHTML = `<span class="pc-intent-reason">Detected: ${escapeHtml(cleanReason)}</span>`;
-      intentBar.hidden = false;
-    } else if (intent.intent) {
-      intentBar.innerHTML = `<span class="pc-intent-reason">Detected: ${escapeHtml(intent.intent)}</span>`;
-      intentBar.hidden = false;
-    } else {
-      intentBar.innerHTML = '';
-      intentBar.hidden = true;
-    }
 
     const currentMode = $<HTMLSelectElement>('opt-mode').value;
     const recModeObj = MODES.find(m => m.id === rec.modeId);
@@ -424,21 +458,99 @@ export function initOptimizerView(deps: OptimizerViewDeps): OptimizerViewControl
     }
   }
 
+  function updateRubricScore(text: string) {
+    const card = $('opt-rubric-card');
+    if (!card) return;
+    if (!text || !text.trim()) {
+      card.hidden = true;
+      return;
+    }
+    const res = evaluateRubric(text);
+    card.hidden = false;
+
+    const badge = $('opt-rubric-badge');
+    badge.textContent = `${res.overallScore}/100 · ${res.grade}`;
+    badge.dataset.grade = res.grade;
+
+    $('opt-rubric-clarity-val').textContent = `${res.clarity.score}% (${res.clarity.grade})`;
+    $('opt-rubric-clarity-bar').style.width = `${res.clarity.score}%`;
+
+    $('opt-rubric-constraints-val').textContent = `${res.constraints.score}% (${res.constraints.grade})`;
+    $('opt-rubric-constraints-bar').style.width = `${res.constraints.score}%`;
+
+    $('opt-rubric-efficiency-val').textContent = `${res.efficiency.score}% (${res.efficiency.grade})`;
+    $('opt-rubric-efficiency-bar').style.width = `${res.efficiency.score}%`;
+
+    const stripBtn = $<HTMLButtonElement>('opt-rubric-strip-fluff');
+    if (res.efficiency.fluffFound.length > 0) {
+      stripBtn.hidden = false;
+      stripBtn.title = `Remove detected filler: ${res.efficiency.fluffFound.join(', ')}`;
+    } else {
+      stripBtn.hidden = true;
+    }
+
+    const tipsContainer = $('opt-rubric-tips');
+    tipsContainer.innerHTML = '';
+    const topRecs = res.recommendations.slice(0, 2);
+    if (!topRecs.length) {
+      const tipRow = document.createElement('div');
+      tipRow.className = 'po-rubric-tip-row';
+      tipRow.textContent = '✨ Excellent prompt quality across clarity, constraints, and efficiency.';
+      tipsContainer.appendChild(tipRow);
+    } else {
+      for (const rec of topRecs) {
+        const row = document.createElement('div');
+        row.className = 'po-rubric-tip-row';
+        const label = document.createElement('span');
+        label.innerHTML = `<strong>${escapeHtml(rec.title)}:</strong> ${escapeHtml(rec.tip)}`;
+        row.appendChild(label);
+
+        if (rec.cueToInsert) {
+          const addBtn = document.createElement('button');
+          addBtn.type = 'button';
+          addBtn.className = 'pc-link-btn';
+          addBtn.textContent = '+ Add cue';
+          addBtn.addEventListener('click', () => {
+            if (!lastOptimized) return;
+            const updated = (lastOptimized.optimized + rec.cueToInsert).trim();
+            lastOptimized.optimized = updated;
+            $<HTMLTextAreaElement>('opt-output-edit').value = updated;
+            setOutputViewMode(outputViewMode);
+            updateOutputMetaAndChanges();
+            toast(`Added ${rec.title} guideline`, 'neutral');
+          });
+          row.appendChild(addBtn);
+        }
+        tipsContainer.appendChild(row);
+      }
+    }
+  }
+
   function updateOutputMetaAndChanges() {
     if (!lastOptimized) {
       $('opt-result-meta').textContent = '';
       $('opt-changes').hidden = true;
+      const card = $('opt-rubric-card');
+      if (card) card.hidden = true;
       return;
     }
     const frameworks = loadFrameworks();
     const { original, optimized, framework, engine, providerLabel, targetName } = lastOptimized;
     const fwName = getFrameworkDisplayName(framework, frameworks);
     const tok = compareTokenCounts(original, optimized);
-    const engineLabel = providerLabel || (engine === 'gemini' ? 'Gemini AI' : engine === 'custom' ? getActiveCustomLlmLabel() : 'Instant');
+    const engineLabel = providerLabel || (
+      engine === 'gemini' ? 'Gemini AI'
+      : engine === 'anthropic' ? 'Claude'
+      : engine === 'openai' ? 'OpenAI'
+      : engine === 'custom' ? getActiveCustomLlmLabel()
+      : 'Instant'
+    );
     const parts = [engineLabel, fwName];
     if (targetName) parts.push(`for ${targetName}`);
     parts.push(`~${tok.after} tokens`);
     $('opt-result-meta').textContent = parts.join(' · ');
+
+    updateRubricScore(optimized);
 
     const changes = summarizeChanges(original, optimized, { frameworkId: framework });
     const changesEl = $('opt-changes');
@@ -482,6 +594,7 @@ export function initOptimizerView(deps: OptimizerViewDeps): OptimizerViewControl
     const diffEl = $('opt-diff-view');
 
     outEl.hidden = nextMode !== 'preview';
+    outEl.classList.toggle('is-empty', !hasOutput);
     editEl.hidden = !hasOutput || nextMode !== 'edit';
     diffEl.hidden = !hasOutput || nextMode !== 'diff';
 
@@ -505,6 +618,7 @@ export function initOptimizerView(deps: OptimizerViewDeps): OptimizerViewControl
   function setOutputActionsEnabled(enabled: boolean) {
     $<HTMLButtonElement>('opt-copy-btn').disabled = !enabled;
     $<HTMLButtonElement>('opt-save-btn').disabled = !enabled;
+    $<HTMLButtonElement>('opt-iterate-btn').disabled = !enabled;
     $<HTMLButtonElement>('opt-to-chain-btn').disabled = !enabled;
     $<HTMLButtonElement>('opt-clear-btn').disabled = !enabled;
     const launchTrigger = $('opt-launch-trigger');
@@ -537,11 +651,34 @@ export function initOptimizerView(deps: OptimizerViewDeps): OptimizerViewControl
     lastOptimized = null;
     currentVariants = [];
     $('opt-variants-box').hidden = true;
-    $('opt-output').textContent = 'Paste a rough prompt on the left (or click an example) and press Optimize.';
+    $('opt-output').textContent = 'Your sharpened prompt will appear here. Paste a rough request on the left or pick an example to begin.';
     $<HTMLTextAreaElement>('opt-output-edit').value = '';
     setOutputActionsEnabled(false);
     updateOutputMetaAndChanges();
     setOutputViewMode('preview');
+  }
+
+  // Live instant re-optimization when tuning options change while an Instant output is already visible
+  function refreshInstantIfActive() {
+    if (!lastOptimized || engineMode !== 'offline' || optimizeBusy) return;
+    const draft = $<HTMLTextAreaElement>('opt-draft').value.trim();
+    if (!draft) return;
+    const frameworks = loadFrameworks();
+    const selectedFw = $<HTMLSelectElement>('opt-framework').value;
+    const frameworkId = selectedFw === 'auto'
+      ? chooseFramework(draft, frameworks, frameworks[0]?.id || 'smart-expand')
+      : selectedFw;
+    const modeId = $<HTMLSelectElement>('opt-mode').value;
+    const deepen = $<HTMLInputElement>('opt-deepen-toggle').checked;
+    const targetProfile = getSelectedTargetProfile();
+    const output = generateOfflineOptimization(draft, frameworkId, frameworks, {
+      modeId,
+      deepen,
+      targetNote: targetProfile?.offlineNote
+    });
+    currentVariants = [];
+    $('opt-variants-box').hidden = true;
+    renderOptimizationResult(draft, output, frameworkId, 'offline', targetProfile?.name);
   }
 
   function renderVariantTabs(draft: string) {
@@ -622,6 +759,29 @@ export function initOptimizerView(deps: OptimizerViewDeps): OptimizerViewControl
     const targetProfile = getSelectedTargetProfile();
     const settings = loadSettings();
 
+    function runSelectedAiEngine(aiParams: Parameters<typeof requestGeminiOptimization>[0], signal: AbortSignal) {
+      if (engineMode === 'gemini') {
+        return requestGeminiOptimization(aiParams, signal);
+      }
+      if (engineMode === 'anthropic') {
+        const keys = loadProviderKeys();
+        return requestAnthropicOptimization(
+          aiParams,
+          { apiKey: keys.anthropicApiKey, model: keys.anthropicModel },
+          signal
+        );
+      }
+      if (engineMode === 'openai') {
+        const keys = loadProviderKeys();
+        return requestOpenAiOptimization(
+          aiParams,
+          { apiKey: keys.openaiApiKey, model: keys.openaiModel },
+          signal
+        );
+      }
+      return requestCustomLlmOptimization(aiParams, loadCustomLlmConfig(), serverCustomLlmConfigured, signal);
+    }
+
     if (engineMode === 'gemini' && !geminiConfigured) {
       toast('Gemini AI needs a server API key — switch to Instant mode to optimize right now.', 'neutral', {
         actionLabel: 'Use Instant',
@@ -629,6 +789,15 @@ export function initOptimizerView(deps: OptimizerViewDeps): OptimizerViewControl
           setEngineMode('offline');
           void runOptimize(draft);
         }
+      });
+      return;
+    }
+
+    if ((engineMode === 'anthropic' || engineMode === 'openai') && !isSelectedAiEngineReady(engineMode)) {
+      const label = engineMode === 'anthropic' ? 'Claude' : 'OpenAI';
+      toast(`${label} API key is not configured yet.`, 'neutral', {
+        actionLabel: 'Add API key',
+        onAction: () => deps.onOpenApiKeysSettings?.()
       });
       return;
     }
@@ -641,7 +810,7 @@ export function initOptimizerView(deps: OptimizerViewDeps): OptimizerViewControl
       return;
     }
 
-    if (engineMode === 'gemini' || engineMode === 'custom') {
+    if (engineMode !== 'offline') {
       const controller = new AbortController();
       activeAiAbort = controller;
       setBusyButtons(true, 'Cancel', 'Compare 3', 'run');
@@ -663,24 +832,38 @@ export function initOptimizerView(deps: OptimizerViewDeps): OptimizerViewControl
           deepen,
           codeContext: codeContextText
         };
-        const res = engineMode === 'gemini'
-          ? await requestGeminiOptimization(aiParams, controller.signal)
-          : await requestCustomLlmOptimization(aiParams, loadCustomLlmConfig(), serverCustomLlmConfigured, controller.signal);
+        const res = await runSelectedAiEngine(aiParams, controller.signal);
 
+        const defaultName = engineMode === 'gemini'
+          ? 'Gemini AI'
+          : engineMode === 'anthropic'
+            ? 'Claude'
+            : engineMode === 'openai'
+              ? 'OpenAI'
+              : getActiveCustomLlmLabel();
         const providerLabel = res.providerName
           ? `${res.providerName}${res.model && res.model !== 'auto' ? ` (${res.model})` : ''}`
-          : (engineMode === 'gemini' ? 'Gemini AI' : getActiveCustomLlmLabel());
+          : defaultName;
 
         currentVariants = [];
         $('opt-variants-box').hidden = true;
         renderOptimizationResult(draft, res.optimized, frameworkId, engineMode, targetProfile?.name, providerLabel);
+
+        const tok = compareTokenCounts(draft, res.optimized);
+        recordUsageEvent({
+          engine: engineMode,
+          inputTokens: res.usage?.inputTokens ?? tok.before,
+          outputTokens: res.usage?.outputTokens ?? tok.after,
+          kind: 'optimize'
+        });
+        deps.onUsageChanged?.();
 
         if (settings.recordHistory !== false) {
           appendLocalHistory({
             original: draft,
             optimized: res.optimized,
             framework: frameworkId,
-            engine: engineMode === 'gemini' ? 'gemini' : (res.providerName || 'custom').toLowerCase()
+            engine: engineMode === 'custom' ? (res.providerName || 'custom').toLowerCase() : engineMode
           });
           deps.onHistoryChanged();
           deps.scheduleAutoSync('history');
@@ -716,6 +899,15 @@ export function initOptimizerView(deps: OptimizerViewDeps): OptimizerViewControl
       currentVariants = [];
       $('opt-variants-box').hidden = true;
       renderOptimizationResult(draft, output, frameworkId, 'offline', targetProfile?.name);
+
+      const tok = compareTokenCounts(draft, output);
+      recordUsageEvent({
+        engine: 'offline',
+        inputTokens: tok.before,
+        outputTokens: tok.after,
+        kind: 'optimize'
+      });
+      deps.onUsageChanged?.();
 
       if (settings.recordHistory !== false) {
         appendLocalHistory({
@@ -764,7 +956,7 @@ export function initOptimizerView(deps: OptimizerViewDeps): OptimizerViewControl
     ].slice(0, 3);
 
     // If user selected a ready AI engine, actually compare 3 with that AI engine!
-    if ((engineMode === 'gemini' || engineMode === 'custom') && isSelectedAiEngineReady(engineMode)) {
+    if (engineMode !== 'offline' && isSelectedAiEngineReady(engineMode)) {
       const controller = new AbortController();
       activeAiAbort = controller;
       setBusyButtons(true, 'Optimize', 'Cancel', 'variants');
@@ -775,6 +967,7 @@ export function initOptimizerView(deps: OptimizerViewDeps): OptimizerViewControl
           if (bundle) codeContextText = bundle.text.slice(0, 11500);
         }
         const cfg = loadCustomLlmConfig();
+        const keys = loadProviderKeys();
         const settled = await Promise.allSettled(
           ids.map(async id => {
             const fwObj = frameworks.find(f => f.id === id);
@@ -793,10 +986,14 @@ export function initOptimizerView(deps: OptimizerViewDeps): OptimizerViewControl
             };
             const res = engineMode === 'gemini'
               ? await requestGeminiOptimization(aiParams, controller.signal)
-              : await requestCustomLlmOptimization(aiParams, cfg, serverCustomLlmConfigured, controller.signal);
+              : engineMode === 'anthropic'
+                ? await requestAnthropicOptimization(aiParams, { apiKey: keys.anthropicApiKey, model: keys.anthropicModel }, controller.signal)
+                : engineMode === 'openai'
+                  ? await requestOpenAiOptimization(aiParams, { apiKey: keys.openaiApiKey, model: keys.openaiModel }, controller.signal)
+                  : await requestCustomLlmOptimization(aiParams, cfg, serverCustomLlmConfigured, controller.signal);
             const providerLabel = res.providerName
               ? `${res.providerName}${res.model && res.model !== 'auto' ? ` (${res.model})` : ''}`
-              : (engineMode === 'gemini' ? 'Gemini AI' : getActiveCustomLlmLabel());
+              : (engineMode === 'gemini' ? 'Gemini AI' : engineMode === 'anthropic' ? 'Claude' : engineMode === 'openai' ? 'OpenAI' : getActiveCustomLlmLabel());
             return {
               label: fwName,
               framework: id,
@@ -891,7 +1088,7 @@ export function initOptimizerView(deps: OptimizerViewDeps): OptimizerViewControl
     if (!lastOptimized || optimizeBusy) return;
     const prevSnapshot = { ...lastOptimized };
 
-    if ((engineMode === 'gemini' || engineMode === 'custom') && isSelectedAiEngineReady(engineMode)) {
+    if (engineMode !== 'offline' && isSelectedAiEngineReady(engineMode)) {
       const controller = new AbortController();
       activeAiAbort = controller;
       setBusyButtons(true, 'Cancel', 'Compare 3', 'run');
@@ -899,6 +1096,7 @@ export function initOptimizerView(deps: OptimizerViewDeps): OptimizerViewControl
         const instruction = buildRefinementInstruction(kind);
         const settings = loadSettings();
         const targetProfile = getSelectedTargetProfile();
+        const keys = loadProviderKeys();
         const aiParams = {
           draft: `${lastOptimized.optimized}\n\n[Refinement request: ${instruction}]`,
           frameworkId: lastOptimized.framework,
@@ -910,7 +1108,11 @@ export function initOptimizerView(deps: OptimizerViewDeps): OptimizerViewControl
         };
         const res = engineMode === 'gemini'
           ? await requestGeminiOptimization(aiParams, controller.signal)
-          : await requestCustomLlmOptimization(aiParams, loadCustomLlmConfig(), serverCustomLlmConfigured, controller.signal);
+          : engineMode === 'anthropic'
+            ? await requestAnthropicOptimization(aiParams, { apiKey: keys.anthropicApiKey, model: keys.anthropicModel }, controller.signal)
+            : engineMode === 'openai'
+              ? await requestOpenAiOptimization(aiParams, { apiKey: keys.openaiApiKey, model: keys.openaiModel }, controller.signal)
+              : await requestCustomLlmOptimization(aiParams, loadCustomLlmConfig(), serverCustomLlmConfigured, controller.signal);
 
         renderOptimizationResult(
           prevSnapshot.original,
@@ -1013,8 +1215,14 @@ export function initOptimizerView(deps: OptimizerViewDeps): OptimizerViewControl
   // Bind UI events
   $('opt-engine-offline').addEventListener('click', () => setEngineMode('offline'));
   $('opt-engine-gemini').addEventListener('click', () => setEngineMode('gemini'));
+  $('opt-engine-anthropic').addEventListener('click', () => setEngineMode('anthropic'));
+  $('opt-engine-openai').addEventListener('click', () => setEngineMode('openai'));
   $('opt-engine-custom').addEventListener('click', () => setEngineMode('custom'));
-  $('opt-engine-action-btn').addEventListener('click', () => deps.onOpenLlmSettings?.());
+  $('opt-engine-action-btn').addEventListener('click', () => {
+    const target = $('opt-engine-action-btn').dataset.target;
+    if (target === 'keys') deps.onOpenApiKeysSettings?.();
+    else deps.onOpenLlmSettings?.();
+  });
   $('opt-engine-fallback-btn').addEventListener('click', () => {
     setEngineMode('offline');
     toast('Switched to Instant mode', 'neutral');
@@ -1042,18 +1250,21 @@ export function initOptimizerView(deps: OptimizerViewDeps): OptimizerViewControl
   $('opt-draft').addEventListener('input', updateLiveDraftFeedback);
   $('opt-framework').addEventListener('change', () => {
     updateLiveDraftFeedback();
-    updateTuneSummary();
+    refreshInstantIfActive();
   });
   $('opt-mode').addEventListener('change', () => {
     updateLiveDraftFeedback();
-    updateTuneSummary();
+    refreshInstantIfActive();
+  });
+  $('opt-deepen-toggle').addEventListener('change', () => {
+    refreshInstantIfActive();
   });
   $('opt-target').addEventListener('change', () => {
     const targetId = $<HTMLSelectElement>('opt-target').value;
     saveLocalSettings({ preferredTarget: targetId });
     deps.onSettingsDirty();
     deps.scheduleAutoSync('target model');
-    updateTuneSummary();
+    refreshInstantIfActive();
     const profile = getSelectedTargetProfile();
     if (profile) toast(`Tuned for ${profile.name}`, 'neutral');
   });
@@ -1062,7 +1273,7 @@ export function initOptimizerView(deps: OptimizerViewDeps): OptimizerViewControl
     if (!modeId) return;
     $<HTMLSelectElement>('opt-mode').value = modeId;
     updateLiveDraftFeedback();
-    updateTuneSummary();
+    refreshInstantIfActive();
     toast(`Task switched to ${MODES.find(m => m.id === modeId)?.name || modeId}`, 'neutral');
   });
   $('opt-draft').addEventListener('keydown', e => {
@@ -1138,6 +1349,19 @@ export function initOptimizerView(deps: OptimizerViewDeps): OptimizerViewControl
     updateOutputMetaAndChanges();
   });
 
+  $('opt-rubric-strip-fluff').addEventListener('click', () => {
+    if (!lastOptimized) return;
+    const cleaned = stripFluff(lastOptimized.optimized);
+    lastOptimized.optimized = cleaned;
+    $<HTMLTextAreaElement>('opt-output-edit').value = cleaned;
+    if (currentVariants[activeVariantIndex]) {
+      currentVariants[activeVariantIndex].text = cleaned;
+    }
+    setOutputViewMode(outputViewMode);
+    updateOutputMetaAndChanges();
+    toast('Conversational filler removed', 'success');
+  });
+
   $('opt-save-btn').addEventListener('click', () => {
     if (!lastOptimized) return;
     try {
@@ -1157,6 +1381,23 @@ export function initOptimizerView(deps: OptimizerViewDeps): OptimizerViewControl
     deps.scheduleAutoSync('saved prompt');
   });
 
+  $('opt-iterate-btn').addEventListener('click', () => {
+    if (!lastOptimized) return;
+    const draftEl = $<HTMLTextAreaElement>('opt-draft');
+    const prevDraft = draftEl.value;
+    draftEl.value = lastOptimized.optimized;
+    draftEl.focus();
+    updateLiveDraftFeedback();
+    toast('Moved improved prompt into Draft', 'neutral', {
+      actionLabel: 'Undo',
+      onAction: () => {
+        draftEl.value = prevDraft;
+        updateLiveDraftFeedback();
+        toast('Restored previous draft', 'neutral');
+      }
+    });
+  });
+
   $('opt-to-chain-btn').addEventListener('click', () => {
     if (!lastOptimized) return;
     deps.onSendToChain?.(lastOptimized.optimized, lastOptimized.framework);
@@ -1174,14 +1415,15 @@ export function initOptimizerView(deps: OptimizerViewDeps): OptimizerViewControl
 
   $('opt-clear-btn').addEventListener('click', clearOptimizerOutput);
 
-  // Probe /api/health so Gemini AI & Server Custom LLM readiness states are honest
+  // Probe /api/health so Gemini, Claude, OpenAI & Server Custom LLM readiness states are honest
   void fetchApiHealth().then(health => {
     geminiConfigured = health.geminiConfigured;
+    serverAnthropicConfigured = health.anthropicConfigured;
+    serverOpenAiConfigured = health.openaiConfigured;
     serverCustomLlmConfigured = health.customLlmConfigured;
     serverCustomLlmName = health.customLlmName || 'Custom LLM';
     refreshEngineReadinessBadges();
-    if (engineMode === 'gemini') setEngineMode('gemini');
-    if (engineMode === 'custom') setEngineMode('custom');
+    if (engineMode !== 'offline') setEngineMode(engineMode);
   });
 
   return {
@@ -1194,9 +1436,13 @@ export function initOptimizerView(deps: OptimizerViewDeps): OptimizerViewControl
       if (result) {
         const mode: OptimizerEngineMode = result.engine === 'gemini'
           ? 'gemini'
-          : result.engine && result.engine !== 'offline'
-            ? 'custom'
-            : 'offline';
+          : result.engine === 'anthropic' || result.engine === 'claude'
+            ? 'anthropic'
+            : result.engine === 'openai'
+              ? 'openai'
+              : result.engine && result.engine !== 'offline'
+                ? 'custom'
+                : 'offline';
         renderOptimizationResult(draft, result.optimized, result.framework || 'smart-expand', mode);
       }
     },
@@ -1205,17 +1451,19 @@ export function initOptimizerView(deps: OptimizerViewDeps): OptimizerViewControl
       saveLocalSettings({ preferredTarget: profileId });
       deps.onSettingsDirty();
       deps.scheduleAutoSync('target model');
-      updateTuneSummary();
+      refreshInstantIfActive();
     },
     setFramework: frameworkId => {
       $<HTMLSelectElement>('opt-framework').value = frameworkId;
       updateLiveDraftFeedback();
-      updateTuneSummary();
+      refreshInstantIfActive();
     },
     openRepoModal: () => repoContext.open(),
     closeRepoModal: () => repoContext.close(),
     getRepoContext: () => repoContext,
     isGeminiConfigured: () => geminiConfigured,
+    isAnthropicConfigured: () => hasAnthropicReady(),
+    isOpenAiConfigured: () => hasOpenAiReady(),
     isServerCustomLlmConfigured: () => serverCustomLlmConfigured,
     getServerCustomLlmName: () => serverCustomLlmName
   };
