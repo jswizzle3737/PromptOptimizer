@@ -141,19 +141,26 @@ export async function captureFullPage(tabId, dbg = globalThis.chrome?.debugger) 
 
 // Cleanup owner that outlives the panel: the service worker holds this port and, if the panel
 // closes mid-capture, detaches. The second detach catches an attach that was still in flight.
-// shortcut: a new capture started within retryMs of a panel close would be detached; add a session token if that shows up.
+// A newer capture on the same tab takes ownership, so the delayed detach can't hit it.
+const captureOwners = new Map();
 export function guardCapturePort(port, dbg = globalThis.chrome?.debugger, retryMs = 1500) {
   let tabId = null;
   port.onMessage.addListener(msg => {
-    if (msg?.type === 'start' && Number.isInteger(msg.tabId)) tabId = msg.tabId;
-    else if (msg?.type === 'done') tabId = null;
+    if (msg?.type === 'start' && Number.isInteger(msg.tabId)) captureOwners.set(tabId = msg.tabId, port);
+    else if (msg?.type === 'done') {
+      if (captureOwners.get(tabId) === port) captureOwners.delete(tabId);
+      tabId = null;
+    }
   });
   port.onDisconnect.addListener(() => {
-    if (tabId == null) return;
-    const target = { tabId };
-    const release = () => dbg.detach(target).catch(() => {});
+    const id = tabId;
+    if (id == null || captureOwners.get(id) !== port) return;
+    const release = () => { if (captureOwners.get(id) === port) dbg.detach({ tabId: id }).catch(() => {}); };
     release();
-    setTimeout(release, retryMs);
+    setTimeout(() => {
+      release();
+      if (captureOwners.get(id) === port) captureOwners.delete(id);
+    }, retryMs);
   });
 }
 

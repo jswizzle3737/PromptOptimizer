@@ -142,3 +142,20 @@ test('a finished capture leaves nothing for the service worker to clean up', asy
   await new Promise(r => setTimeout(r, 10));
   assert.deepEqual(detached, []);
 });
+
+test('the delayed detach spares a newer capture on the same tab', async () => {
+  const detached = [];
+  const dbg = { detach: t => { detached.push(t.tabId); return Promise.resolve(); } };
+  const closed = fakePort();
+  guardCapturePort(closed, dbg, 5);
+  closed.send({ type: 'start', tabId: 11 });
+  closed.close();
+  const reopened = fakePort();
+  guardCapturePort(reopened, dbg, 5);
+  reopened.send({ type: 'start', tabId: 11 });
+  await new Promise(r => setTimeout(r, 20));
+  assert.deepEqual(detached, [11], 'only the immediate detach, before the new capture started');
+  reopened.close();
+  await new Promise(r => setTimeout(r, 20));
+  assert.deepEqual(detached, [11, 11, 11]);
+});
