@@ -299,10 +299,17 @@ export function getChatInputSelectors(hostOrProfile) {
   } else if (typeof hostOrProfile === 'string') {
     if (PLATFORM_INPUT_SELECTORS[hostOrProfile]) {
       profileId = hostOrProfile;
-    } else if (String(hostOrProfile).includes('poe.com')) {
-      profileId = 'poe';
     } else {
-      profileId = getTargetProfile(hostOrProfile)?.id || null;
+      let host = String(hostOrProfile).trim().toLowerCase();
+      if (host.includes('://')) {
+        try { host = new URL(host).hostname.toLowerCase(); } catch { host = ''; }
+      } else {
+        host = host.split('/')[0].split(':')[0];
+      }
+      if (host.startsWith('www.')) host = host.slice(4);
+      profileId = host === 'poe.com' || host.endsWith('.poe.com')
+        ? 'poe'
+        : getTargetProfile(host)?.id || null;
     }
   }
   const specific = profileId && PLATFORM_INPUT_SELECTORS[profileId]

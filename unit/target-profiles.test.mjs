@@ -55,6 +55,12 @@ test('every profile carries guidance for both engine and offline paths', () => {
   }
 });
 
+test('Poe profile matching requires the Poe hostname, not a URL substring', () => {
+  assert.equal(getChatInputSelectors('https://poe.com/chat')[0], PLATFORM_INPUT_SELECTORS.poe[0]);
+  assert.deepEqual(getChatInputSelectors('https://evil.example/poe.com'), GENERIC_INPUT_SELECTORS);
+  assert.deepEqual(getChatInputSelectors('poe.com.evil.example'), GENERIC_INPUT_SELECTORS);
+});
+
 test('getChatInputSelectors prioritizes recognized platform selectors before generic fallbacks', () => {
   const geminiSelectors = getChatInputSelectors('gemini.google.com');
   const aiStudioSelectors = getChatInputSelectors(getTargetProfile('aistudio.google.com'));

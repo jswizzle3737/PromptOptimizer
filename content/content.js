@@ -909,7 +909,7 @@
     const QUICK_REPAIR_MAX_CHARS = 2000;
     const hasStructuredPromptTokens = s =>
       /(?:^|[\s(])@file:\S+/i.test(s) ||
-      /(?:^|[\s(])@[A-Za-z][A-Za-z0-9_.-]*(?:\/[^\s,;:!?)\]]+)*(?=$|[\s.,;:!?)\]])/.test(s) ||
+      /(?:^|[\s(])@[A-Za-z][A-Za-z0-9_.-]*(?:\/[A-Za-z0-9_.-]+)*(?=$|[\s.,;:!?)\]])/.test(s) ||
       /(?:^|[\s(])\/[A-Za-z][A-Za-z0-9_:-]{0,31}(?=$|[\s.,;:!?)\]])/.test(s);
 
     let activeFramework = 'smart-expand';

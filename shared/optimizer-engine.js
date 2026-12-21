@@ -32,7 +32,7 @@ export const MAX_QUICK_ENHANCE_CHARS = 8000;
 export const REPAIR_MAX_CHARS = 2000;
 
 const STRUCTURED_FILE_RE = /(?:^|[\s(])@file:\S+/i;
-const STRUCTURED_MENTION_RE = /(?:^|[\s(])@[A-Za-z][A-Za-z0-9_.-]*(?:\/[^\s,;:!?)\]]+)*(?=$|[\s.,;:!?)\]])/;
+const STRUCTURED_MENTION_RE = /(?:^|[\s(])@[A-Za-z][A-Za-z0-9_.-]*(?:\/[A-Za-z0-9_.-]+)*(?=$|[\s.,;:!?)\]])/;
 const STRUCTURED_COMMAND_RE = /(?:^|[\s(])\/[A-Za-z][A-Za-z0-9_:-]{0,31}(?=$|[\s.,;:!?)\]])/;
 
 export function hasStructuredTokens(text) {

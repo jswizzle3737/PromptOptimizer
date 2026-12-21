@@ -5,10 +5,31 @@ export function concise(text) {
   // Avoid editing literal, quoted or structured data.
   if (/[{}\x60<>"“”\n]|https?:|@|\b(?:verbatim|exactly|repeat)\b/i.test(text)) return text;
   const once = text.replace(/^(.{4,500}[.!?])(?:\s+\1)+$/u,'$1');
-  return once.replace(
-    /^(?:(?:i was wondering if you could|i would like you to|i want you to|i need you to|can you help me|could you help me|would you mind|would you|could you|can you)(?:\s+please)?[, ]+|please[, ]+)+([a-z])(?=[a-z])/i,
-    (_, first) => first.toUpperCase()
-  );
+  const prefixes = [
+    'i was wondering if you could',
+    'i would like you to',
+    'i want you to',
+    'i need you to',
+    'can you help me',
+    'could you help me',
+    'would you mind',
+    'would you',
+    'could you',
+    'can you',
+    'please'
+  ];
+  let rest = once.trimStart();
+  let changed = false;
+  while (rest) {
+    const lower = rest.toLowerCase();
+    const prefix = prefixes.find(candidate => lower.startsWith(candidate));
+    if (!prefix) break;
+    rest = rest.slice(prefix.length);
+    rest = rest.replace(/^(?:\s+please)?[, ]+/i, '').trimStart();
+    changed = true;
+  }
+  if (!changed) return once;
+  return rest.replace(/^([a-z])(?=[a-z])/i, (_, first) => first.toUpperCase());
 }
 export function proofread(text) {
   if (/[{}\x60<>"“”]|https?:|@|\/|\b(?:verbatim|exactly|literal)\b/i.test(text)) return text;
