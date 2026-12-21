@@ -20,6 +20,8 @@ import { isEngine } from '../shared/engines.js';
 import { detectSecrets, privateHistoryText } from '../shared/secrets.js';
 import { validateReplyContext, allowedReplySender } from '../shared/suggested-replies.js';
 import { createSuggestedRepliesWorker } from './suggested-replies.js';
+import { authorizedDraftSender, senderDraftKey, saveDraftSnapshot, loadDraftSnapshot,
+  clearDraftSnapshot, clearTabDraftSnapshots, clearExpiredDraftSnapshots } from '../shared/draft-recovery.js';
 import {
   protectHistory, getHistory, addHistoryEntry, removeHistoryEntry, clearHistory, saveSettings, getSettings, getSites, optimizationPatch, setPendingPrompt, clearPendingPrompt, SITES_KEY, migrateTheme, isFreeOpenRouterModel, MAX_HISTORY_MAX, HISTORY_TEXT_LIMIT
 } from '../shared/storage.js';
@@ -56,6 +58,44 @@ async function requireStorageIsolation() {
   if (!(await storageIsolationReady)) throw new Error(ISOLATION_ERROR);
 }
 const suggestedReplies = createSuggestedRepliesWorker({ requireStorageIsolation, getSettings });
+// Recovery drafts must never enter a host's Web Storage or persistent extension storage.
+const draftStorageReady = (async () => {
+  try {
+    await chrome.storage.session.setAccessLevel({ accessLevel: 'TRUSTED_CONTEXTS' });
+    return true;
+  } catch { return false; }
+})();
+const DRAFT_MESSAGES = new Set(['DRAFT_SAVE', 'DRAFT_LOAD', 'DRAFT_CLEAR']);
+let draftQueue = Promise.resolve();
+function queueDraftOperation(operation) {
+  const result = draftQueue.then(operation);
+  draftQueue = result.catch(() => {});
+  return result;
+}
+function handleDraftMessage(message, sender) {
+  if (!authorizedDraftSender(sender, chrome.runtime.id, message.page) || chrome.extension?.inIncognitoContext) {
+    return Promise.resolve({ success: false, reason: 'unavailable' });
+  }
+  if (message.type === 'DRAFT_SAVE' && typeof message.text !== 'string') return Promise.resolve({ success: false, reason: 'invalid-draft' });
+  return queueDraftOperation(async () => {
+    await requireStorageIsolation();
+    if (!(await draftStorageReady)) return { success: false, reason: 'private-storage-unavailable' };
+    const tab = await chrome.tabs.get(sender.tab.id);
+    const key = senderDraftKey(sender, chrome.runtime.id, message.page, tab);
+    if (!key) return { success: false, reason: 'route-changed' };
+    const storage = chrome.storage.session;
+    if (message.type === 'DRAFT_LOAD') {
+      // Expiry still applies to the requested entry if a best-effort sweep fails.
+      try { await clearExpiredDraftSnapshots(storage); } catch {}
+      return { success: true, snapshot: await loadDraftSnapshot(storage, key) };
+    }
+    const result = message.type === 'DRAFT_SAVE'
+      ? await saveDraftSnapshot(storage, key, message.text)
+      : await clearDraftSnapshot(storage, key);
+    return { success: result.ok, reason: result.reason };
+  }).catch(() => ({ success: false, reason: 'storage-error' }));
+}
+
 const PUBLIC_SETTINGS = ['theme', 'preferredEngine', 'preferredFramework', 'variantCount',
   'replyLocale', 'autoFramework', 'includePageContext', 'repliesChatGPT', 'repliesGemini', 'repliesClaude', 'suggestedRepliesEnabled', 'enableFloatingWidget', 'quickRepairEnabled', 'modeId', 'preferredTarget', 'optimizationIntensity'];
 function publicSettings(value) {
@@ -202,12 +242,15 @@ chrome.action.onClicked.addListener(tab => {
 });
 
 chrome.tabs.onRemoved.addListener(async tabId => {
+  const drafts = queueDraftOperation(async () => {
+    if (await draftStorageReady) await clearTabDraftSnapshots(chrome.storage.session, tabId);
+  });
   try {
-    await clearPendingPrompt(tabId);
+    await Promise.all([clearPendingPrompt(tabId), drafts]);
   } catch (err) {
     // Chrome can tear down session storage before the last tab closes.
     if (!/browser is shutting down/i.test(err.message)) {
-      console.warn('Could not clear the closed tab’s pending prompt.', err);
+      console.warn('Could not clear the closed tab’s private session data.', err);
     }
   }
 });
@@ -671,6 +714,10 @@ const USER_WRITES = new Map([
 ]);
 
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
+  if (DRAFT_MESSAGES.has(message?.type)) {
+    handleDraftMessage(message, sender).then(sendResponse);
+    return true;
+  }
   // Handled synchronously: the side panel opens only while the star click's user gesture lasts.
   if (message?.type === 'OPEN_TOOLBAR') {
     const tab=sender.tab;

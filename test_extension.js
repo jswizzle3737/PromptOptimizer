@@ -210,7 +210,7 @@ async function verifyProjectMemory(extensionId) {
     }
     const result=await client.send('Runtime.evaluate',{awaitPromise:true,returnByValue:true,
       expression:'('+ (async()=>{
-        const memory=await import(chrome.runtime.getURL('shared/memory.js'));
+        const memory=await import(new URL('../shared/memory.js', location.href).href);
         const $=id=>document.getElementById(id);
         const wait=async (check,name)=>{
           for(let i=0;i<80;i++) {
@@ -333,7 +333,7 @@ async function verifyProjectMemory(extensionId) {
         // A separate module instance simulates another extension window.
         $('draft').value='deleted project draft marker';
         $('draft').dispatchEvent(new Event('input'));
-        const remote=await import(chrome.runtime.getURL('shared/memory.js')+'?external-delete');
+        const remote=await import(new URL('../shared/memory.js?external-delete', location.href).href);
         const latest=await memory.snapshot(one.id);
         // Use the local fixture gateway only. No real credentials or cloud fallback.
         const settingsKey='promptcraft_settings';
@@ -468,12 +468,25 @@ async function testReplyIntegration({ optionsClient, saveSiteSettings, requests,
     };
     const click = async selector => {
       const point = await waitFor(`(() => {
-        const b = ${shadow}?.querySelector(${JSON.stringify(selector)});
+        const sh = ${shadow};
+        const b = sh?.querySelector(${JSON.stringify(selector)});
         const r = b?.getBoundingClientRect();
-        return r?.width && r.height && !b.disabled && {x:r.x+r.width/2,y:r.y+r.height/2};
+        if (!r?.width || !r.height || b.disabled) return false;
+        const x = r.x + r.width / 2, y = r.y + r.height / 2;
+        const hit = sh.elementFromPoint?.(x, y);
+        if (hit && !b.contains(hit)) return false;
+        return { x, y };
       })()`,selector);
+      await sleep(50);
+      const settled = await evaluate(`(() => {
+        const sh = ${shadow};
+        const b = sh?.querySelector(${JSON.stringify(selector)});
+        const r = b?.getBoundingClientRect();
+        if (!r?.width || !r.height || b.disabled) return null;
+        return { x: r.x + r.width / 2, y: r.y + r.height / 2 };
+      })()`) || point;
       for(const type of ['mousePressed','mouseReleased']) {
-        await chat.send('Input.dispatchMouseEvent',{type,...point,button:'left',clickCount:1});
+        await chat.send('Input.dispatchMouseEvent',{type,...settled,button:'left',clickCount:1});
       }
     };
     try {
@@ -483,7 +496,7 @@ async function testReplyIntegration({ optionsClient, saveSiteSettings, requests,
       await chat.send('Page.bringToFront');
       await waitFor('location.href === ' + JSON.stringify(url) + ' && document.hasFocus()', 'active conversation');
       if (host === 'chatgpt.com') {
-        await click('.pc-sr-local');
+        await click('.pc-sr-local:not(.pc-sr-smart-context)');
         await waitFor("document.querySelector('textarea').value === 'Continue.'", 'local continuation');
         await evaluate("(() => {const e=document.querySelector('textarea');e.focus();e.value='/continue';e.dispatchEvent(new Event('input',{bubbles:true}));})()");
         await chat.send('Input.dispatchKeyEvent',{type:'keyDown',key:' ',code:'Space',modifiers:2,windowsVirtualKeyCode:32});
@@ -1194,13 +1207,29 @@ async function runTests() {
         const out = {};
 
         // 1. No FreeLLMAPI in this browser and no key: the setup card says so.
-        const engines=$('engine-slot');
-        for(const id of ['offline','freellmapi']){
-          engines.querySelector('.pc-select__trigger').click();
-          await wait(180);
-          engines.querySelector('.pc-select__option[data-value="'+id+'"]').click();
-          await wait(200);
+        const engines = $('engine-slot');
+        async function saveSettings(patch) {
+          const response = await chrome.runtime.sendMessage({ type: 'WRITE_USER_DATA', operation: 'saveSettings', payload: patch });
+          if (!response?.success) throw Error('Could not save setup fixture settings');
         }
+        async function selectEngine(id) {
+          const menu = engines.querySelector('.pc-select');
+          if (menu.dataset.value !== id) {
+            menu.querySelector('.pc-select__trigger').click();
+            const option = menu.querySelector('.pc-select__option[data-value="'+id+'"]');
+            if (!option) throw Error('Missing engine option: ' + id);
+            option.click();
+          }
+          if (!(await until(() => menu.dataset.value === id &&
+              (id === 'offline' ? $('setup-card').hidden :
+                !$('setup-card').hidden &&
+                $('setup-provider-slot').querySelector('.pc-select').dataset.value === id)))) {
+            throw Error('Setup did not follow engine ' + id);
+          }
+        }
+        await saveSettings({ setupDismissed: false, freellmapiApiKey: '', openaiApiKey: '' });
+        await selectEngine('offline');
+        await selectEngine('freellmapi');
         out.setupVisible = !(await until(() => !$('setup-card').hidden) === null);
         out.setupText = $('setup-text').textContent.slice(0, 60);
         const picker = $('setup-provider-slot');
@@ -1217,20 +1246,10 @@ async function runTests() {
         // An unrelated provider's key must never suppress setup for the active engine.
         const savedSetup = (await chrome.storage.local.get('promptcraft_settings')).promptcraft_settings;
         try {
-          await chrome.storage.local.set({ promptcraft_settings: { ...savedSetup, geminiApiKey: 'fixture-only' } });
-          for (const id of ['offline', 'openai', 'freellmapi']) {
-            const slot = $('engine-slot');
-            slot.querySelector('.pc-select__trigger').click();
-            await wait(180);
-            slot.querySelector('.pc-select__option[data-value="'+id+'"]').click();
-            const matches = await until(() => id === 'offline' ? $('setup-card').hidden :
-              !$('setup-card').hidden && picker.querySelector('.pc-select').dataset.value === id);
-            if (!matches) throw Error('Setup did not follow engine ' + id);
-            await wait(200);
-          }
+          await saveSettings({ geminiApiKey: 'fixture-only' });
+          for (const id of ['offline', 'openai', 'freellmapi']) await selectEngine(id);
         } finally {
-          if (savedSetup) await chrome.storage.local.set({ promptcraft_settings: savedSetup });
-          else await chrome.storage.local.remove('promptcraft_settings');
+          await saveSettings({ geminiApiKey: savedSetup?.geminiApiKey || '' });
         }
 
         // 2. Offline fallback results offer no refinements.
@@ -1277,7 +1296,7 @@ async function runTests() {
         await wait(300);
 
         // 5. A saved template asks for its blank, then fills it in.
-        const lib = await import(chrome.runtime.getURL('shared/library.js'));
+        const lib = await import(new URL('../shared/library.js', location.href).href);
         const tpl = await lib.saveToLibrary({ title: 'Status email', text: 'Write a status email to {{audience}} about the launch.', labels: ['email'] });
         $('library-toggle-btn').click();
         const item = await until(() => [...document.querySelectorAll('.pc-libpick__item')].find(b => b.textContent.includes('Status email')));
@@ -1295,7 +1314,10 @@ async function runTests() {
         return out;
       })()`
     });
-    const assist = assistRes.result.value || assistRes.result;
+    if (assistRes.exceptionDetails) {
+      throw new Error('Popup setup checks: ' + (assistRes.exceptionDetails.exception?.description || assistRes.exceptionDetails.text));
+    }
+    const assist = assistRes.result.value;
     console.log('  assist:', JSON.stringify(assist));
     if (!assist.setupVisible) throw new Error('Setup card should show when FreeLLMAPI is missing and no key is saved: ' + JSON.stringify(assist));
     if (!assist.keyCleared) throw Error('Provider isolation check failed');
@@ -1615,6 +1637,28 @@ async function runTests() {
     ) {
       throw new Error('Options console did not render all expected sections/controls: ' + JSON.stringify(shellCheck.result.value));
     }
+
+    // Startup marks Cloud Sync busy; the first auth result must unlock the email form.
+    const cloudFormReady = await optionsClient.send('Runtime.evaluate', {
+      awaitPromise: true,
+      expression: `(async () => {
+        const ready = () => {
+          const email = document.getElementById('cloud-email');
+          const submit = document.getElementById('cloud-signin-btn');
+          return Boolean(email && submit && !email.disabled && !submit.disabled);
+        };
+        for (let i = 0; i < 100 && !ready(); i++) await new Promise(r => setTimeout(r, 100));
+        return {
+          ready: ready(),
+          status: document.getElementById('cloud-sync-status')?.textContent || ''
+        };
+      })()`,
+      returnByValue: true
+    });
+    if (!cloudFormReady.result.value?.ready) {
+      throw new Error('Cloud Sync email sign-in stayed disabled after the session check: ' + JSON.stringify(cloudFormReady.result.value));
+    }
+    console.log('✓ Cloud Sync email sign-in unlocks after the session check:', cloudFormReady.result.value.status);
 
     const navigation = await optionsClient.send('Runtime.evaluate', {
       returnByValue: true,
@@ -2572,6 +2616,13 @@ async function runTests() {
       // events and the star button focus/blur logic would go untested.
       await pageClient.send('Emulation.setFocusEmulationEnabled', { enabled: true });
 
+      // Seed a legacy snapshot before the extension's document_idle initialization.
+      const legacySeed = await pageClient.send('Page.addScriptToEvaluateOnNewDocument', {
+        source: `if (location.pathname === '/chat') {
+          sessionStorage.setItem('pc_draft_v1:' + location.origin + '/chat', JSON.stringify({text:'LEGACY_UNSENT_SYNTHETIC'}));
+          sessionStorage.setItem('host_unrelated_fixture', 'preserve');
+        }`
+      });
       await pageClient.send('Page.navigate', { url: fixtureUrl('127.0.0.1', '/chat') });
       // Navigation can finish before the content script has mounted.
       let mounted = false;
@@ -2584,6 +2635,15 @@ async function runTests() {
       }
       if (!mounted) throw Error('Content script did not mount on the chat fixture');
       console.log('✓ PromptOptimizer Shadow DOM injected into chat page');
+      await pageClient.send('Page.removeScriptToEvaluateOnNewDocument', { identifier: legacySeed.identifier });
+      const legacyCheck = await pageClient.send('Runtime.evaluate', {
+        expression: `({ removed: sessionStorage.getItem('pc_draft_v1:' + location.origin + '/chat') === null,
+          unrelated: sessionStorage.getItem('host_unrelated_fixture') })`, returnByValue: true
+      });
+      if (!legacyCheck.result.value?.removed || legacyCheck.result.value?.unrelated !== 'preserve') {
+        throw Error('Legacy draft cleanup must remove only extension-owned keys');
+      }
+
 
       // Exercise a host SPA replacing the body without a navigation. Keep the
       // actual fixture composer and its listeners; remove only the old body/host.
@@ -2840,6 +2900,148 @@ async function runTests() {
         })()
       `);
       console.log(`✓ In-Page Modal Opened: active=${modalCheck.result.value.isOpen}, prefilled="${modalCheck.result.value.prefilled}"`);
+
+      // Privacy regression: exercise actual Chrome storage and runtime messaging
+      // without real provider traffic or account data. Read the private snapshot
+      // only through a trusted extension page, separately from host-page storage.
+      const draftMarker = 'SYNTHETIC_UNSENT_PRIVATE_DRAFT_42';
+      const readDrafts = async () => {
+        const r = await optionsClient.send('Runtime.evaluate', { expression: `(async () =>
+          Object.entries(await chrome.storage.session.get(null)).filter(([key]) => key.startsWith('pc_private_draft_v1:')))()`,
+          awaitPromise: true, returnByValue: true });
+        if (r.exceptionDetails || !Array.isArray(r.result.value)) throw Error('Cannot inspect private draft session fixture');
+        return r.result.value;
+      };
+      const waitForDraft = async (predicate, label) => {
+        for (let i = 0; i < 60; i++) {
+          if (await predicate()) return;
+          await sleep(100);
+        }
+        throw Error('Draft privacy regression: ' + label);
+      };
+      const draftUI = async expression => {
+        const r = await evalInIsolated(`(() => {
+          const shadow = document.getElementById('promptcraft-root-host').shadowRoot;
+          const raw = shadow.querySelector('#pc-raw-input');
+          const bar = shadow.querySelector('#pc-draft-recovery');
+          ${expression}
+        })()`);
+        if (r.exceptionDetails) throw Error('Draft recovery UI fixture failed');
+        return r.result.value;
+      };
+      await pageClient.send('Page.bringToFront');
+      await draftUI("raw.focus(); raw.select(); return true;");
+      await pageClient.send('Input.insertText', {text:draftMarker});
+      // A site can change live DOM, but a synthetic event or change during
+      // debounce must not replace the captured genuine edit in private storage.
+      await pageClient.send('Runtime.evaluate', {
+        expression: `(() => {
+          const raw = document.getElementById('promptcraft-root-host').shadowRoot.querySelector('#pc-raw-input');
+          raw.value = 'HOST_SYNTHETIC_TAMPER';
+          raw.dispatchEvent(new Event('input', {bubbles:true}));
+        })()`
+      });
+      await waitForDraft(async () => (await readDrafts()).some(([,v]) => v.text === draftMarker), 'autosave did not reach trusted session storage');
+      const hostDraftCheck = await pageClient.send('Runtime.evaluate', {
+        expression: `[sessionStorage,localStorage].some(storage => JSON.stringify(Object.entries(storage)).includes(${JSON.stringify(draftMarker)}))`,
+        returnByValue: true
+      });
+      if (hostDraftCheck.result.value !== false) throw Error('Unsent draft exposed to host Web Storage');
+      const persistentDraftCheck = await optionsClient.send('Runtime.evaluate', {
+        expression: `(async () => JSON.stringify(await chrome.storage.local.get(null)).includes(${JSON.stringify(draftMarker)}))()`,
+        awaitPromise:true, returnByValue:true
+      });
+      if (persistentDraftCheck.result.value !== false) throw Error('Unsent draft reached persistent extension storage');
+      const draftBoundary = await evalInIsolated(`(async () => {
+        let blocked = false;
+        try { await chrome.storage.session.get(null); } catch { blocked = true; }
+        const wrongRoute = await chrome.runtime.sendMessage({ type:'DRAFT_LOAD', page:location.origin+'/other-conversation' });
+        return { blocked, wrongRouteRejected: wrongRoute?.success === false };
+      })()`, true);
+      if (!draftBoundary.result.value?.blocked || !draftBoundary.result.value?.wrongRouteRejected) {
+        throw Error('Draft session storage boundary or route authorization failed');
+      }
+      // An actual second tab with the same URL must not recover this tab's draft.
+      const draftTab = await (await cdpFetch('/json/new', {method:'PUT'})).json();
+      const draftTabClient = await createCdpClient(draftTab.webSocketDebuggerUrl);
+      let draftTabContext = null;
+      draftTabClient.onEvent(event => {
+        if (event.method === 'Runtime.executionContextCreated' && event.params.context.auxData?.isDefault === false && event.params.context.name === 'PromptOptimizer') {
+          draftTabContext = event.params.context.id;
+        }
+      });
+      try {
+        await draftTabClient.send('Runtime.enable');
+        await draftTabClient.send('Page.enable');
+        await draftTabClient.send('Page.navigate', {url:fixtureUrl('127.0.0.1','/chat')});
+        await waitForDraft(async () => draftTabContext !== null, 'second-tab content script not available');
+        const secondTab = await draftTabClient.send('Runtime.evaluate', {contextId:draftTabContext,
+          expression:`chrome.runtime.sendMessage({type:'DRAFT_LOAD',page:location.origin+location.pathname})`,
+          awaitPromise:true, returnByValue:true});
+        if (secondTab.result.value?.success !== true || secondTab.result.value?.snapshot !== null) {
+          throw Error('Draft read crossed browser tabs');
+        }
+        const saved = await draftTabClient.send('Runtime.evaluate', {contextId:draftTabContext,
+          expression:`chrome.runtime.sendMessage({type:'DRAFT_SAVE',page:location.origin+location.pathname,text:'SYNTHETIC_SECOND_TAB_DRAFT'})`,
+          awaitPromise:true, returnByValue:true});
+        if (saved.result.value?.success !== true) throw Error('Second-tab draft save failed');
+        await waitForDraft(async () => (await readDrafts()).some(([,v]) => v.text === 'SYNTHETIC_SECOND_TAB_DRAFT'), 'second-tab draft not stored');
+      } finally {
+        draftTabClient.close();
+        await cdpFetch('/json/close/' + draftTab.id);
+      }
+      await waitForDraft(async () => {
+        const drafts = await readDrafts();
+        return drafts.some(([,v]) => v.text === draftMarker) && !drafts.some(([,v]) => v.text === 'SYNTHETIC_SECOND_TAB_DRAFT');
+      }, 'closing second tab did not clear only its own draft');
+      await pageClient.send('Page.bringToFront');
+      // Same-document navigation must not attach the old modal to a new route.
+      await pageClient.send('Runtime.evaluate', {expression:"history.pushState({}, '', '/other-conversation');"});
+      await waitForDraft(() => draftUI("return !shadow.querySelector('.pc-backdrop').classList.contains('is-open');"), 'SPA route change did not close old modal');
+      let newRouteStatus = 'no response';
+      await waitForDraft(async () => {
+        const differentRoute = await evalInIsolated(`chrome.runtime.sendMessage({type:'DRAFT_LOAD',page:location.origin+location.pathname})`,true);
+        const reply = differentRoute.result.value;
+        newRouteStatus = reply?.reason || (reply?.success ? 'accepted' : 'no success');
+        if (reply?.snapshot != null) throw Error('Draft crossed same-tab SPA route');
+        return reply?.success === true && reply.snapshot === null;
+      }, 'new SPA route was never authorized').catch(error => { throw Error(error.message + ' (last reply: ' + newRouteStatus + ')'); });
+      console.log('✓ Live SPA route authorized after same-document navigation:', newRouteStatus);
+      const hiddenDraft = await pageClient.send('Runtime.evaluate', {
+        expression: "document.getElementById('promptcraft-root-host').shadowRoot.querySelector('#pc-raw-input').value",
+        returnByValue:true
+      });
+      if (hiddenDraft.result.value !== '') throw Error('Closed modal retains raw draft text in host-readable DOM');
+      await pageClient.send('Runtime.evaluate', {expression:"history.replaceState({}, '', '/chat');"});
+      const trustedDraftClick = async selector => {
+        const point = await draftUI(`const button=shadow.querySelector(${JSON.stringify(selector)});
+          button.scrollIntoView({block:'nearest'}); const r=button.getBoundingClientRect();
+          return r.width&&r.height?{x:r.left+r.width/2,y:r.top+r.height/2}:null;`);
+        if (!point) throw Error('Draft recovery button not hit-testable: ' + selector);
+        await pageClient.send('Input.dispatchMouseEvent',{...point,type:'mousePressed',button:'left',clickCount:1});
+        await pageClient.send('Input.dispatchMouseEvent',{...point,type:'mouseReleased',button:'left',clickCount:1});
+      };
+      const hostDraftClick = selector => pageClient.send('Runtime.evaluate', {expression:
+        `document.getElementById('promptcraft-root-host').shadowRoot.querySelector(${JSON.stringify(selector)}).click()`});
+      await openModalViaSwCommand('/chat');
+      await waitForDraft(() => draftUI('return !bar.hidden;'), 'restore offer not shown');
+      await hostDraftClick('#pc-draft-restore-btn');
+      if (await draftUI('return raw.value;') === draftMarker || !(await draftUI('return !bar.hidden;'))) {
+        throw Error('Host synthetic click revealed private draft');
+      }
+      await trustedDraftClick('#pc-draft-restore-btn');
+      await waitForDraft(async () => (await draftUI('return raw.value;')) === draftMarker, 'trusted restore did not restore saved text');
+      await draftUI("shadow.querySelector('#pc-close-btn').click(); return true;");
+      await openModalViaSwCommand('/chat');
+      await waitForDraft(() => draftUI('return !bar.hidden;'), 'second restore offer not shown');
+      await hostDraftClick('#pc-draft-dismiss-btn');
+      if (!(await draftUI('return !bar.hidden;')) || !(await readDrafts()).some(([,v])=>v.text===draftMarker)) {
+        throw Error('Host synthetic click dismissed private draft');
+      }
+      await trustedDraftClick('#pc-draft-dismiss-btn');
+      await waitForDraft(async () => !(await readDrafts()).some(([,v]) => v.text === draftMarker), 'dismiss did not delete saved draft');
+      if (await draftUI('return !bar.hidden;')) throw Error('Dismiss left recovery offer visible');
+      console.log('✓ Private draft browser regression: legacy cleanup, storage boundary, untrusted edits/clicks, tab/SPA isolation, closed DOM, trusted restore and dismiss');
 
       // The modal header carries the logo (loaded through the web-accessible resource).
       const modalLogo = await evalInIsolated(`
@@ -3990,7 +4192,7 @@ async function runTests() {
         if((await srState()).focus!=='Prepare the release checklist.')throw Error('Keyboard focus lost on unchanged render');
         await pageClient.send('Input.dispatchKeyEvent',{type:'keyDown',key:'Escape',code:'Escape',windowsVirtualKeyCode:27});
         await pageClient.send('Input.dispatchKeyEvent',{type:'keyUp',key:'Escape',code:'Escape',windowsVirtualKeyCode:27});
-        await srWait(v=>v.collapsed&&v.focus==='Replies · Cloud','Escape collapse and focus');
+        await srWait(v=>v.collapsed&&v.focus==='Replies · OpenRouter','Escape collapse and focus');
         await srClick(srExpand);
         await srWait(v=>!v.collapsed&&v.focus==='Prepare the release checklist.','keyboard expansion');
         await srEval('(__srLife.editor.value="Existing draft",true)');

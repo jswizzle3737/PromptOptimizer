@@ -494,6 +494,7 @@
 
   let currentTargetElement = null;
   let isModalOpen = false;
+  let modalGeneration = 0;
 
   async function loadSharedCss() {
     const names = ['theme.css', 'base.css', 'components.css'];
@@ -508,7 +509,7 @@
 
   async function loadModules() {
     try {
-      const [icons, select, themePicker, engines, saveSheet, library, runClient, assist, clarify, scorer, targetProfiles, pcoControls, preferences, estimate, draftRecovery, suggestedRepliesCore] = await Promise.all([
+      const [icons, select, themePicker, engines, saveSheet, library, runClient, assist, clarify, scorer, targetProfiles, pcoControls, preferences, estimate, draftRecovery] = await Promise.all([
         import(SHARED + 'icons.js'),
         import(SHARED + 'select.js'),
         import(SHARED + 'theme-picker.js'),
@@ -522,10 +523,9 @@
         import(SHARED + 'target-profiles.js'),
         import(SHARED + 'pco-controls.js'),
         import(SHARED + 'preferences.js'), import(SHARED + 'estimate.js'),
-        import(SHARED + 'draft-recovery.js'),
-        import(SHARED + 'suggested-replies.js')
+        import(SHARED + 'draft-recovery.js')
       ]);
-      return { icons, select, themePicker, engines, saveSheet, library, runClient, assist, clarify, scorer, targetProfiles, pcoControls, preferences, estimate, draftRecovery, suggestedRepliesCore };
+      return { icons, select, themePicker, engines, saveSheet, library, runClient, assist, clarify, scorer, targetProfiles, pcoControls, preferences, estimate, draftRecovery };
     } catch (err) {
       console.warn('[PromptOptimizer] enhanced controls unavailable, falling back:', err);
       return null;
@@ -562,27 +562,43 @@
     shadow.appendChild(root);
 
     const ds = await loadModules();
+    // Old versions wrote these drafts into host-owned storage. Remove our legacy
+    // keys without reading or migrating their potentially host-modified contents.
+    try {
+      const prefix = ds?.draftRecovery?.LEGACY_DRAFT_KEY_PREFIX;
+      if (prefix) {
+        const legacy = window.sessionStorage;
+        const scopedPrefix = prefix + location.origin + '/';
+        for (let i = legacy.length - 1; i >= 0; i--) {
+          const key = legacy.key(i);
+          if (key?.startsWith(scopedPrefix)) legacy.removeItem(key);
+        }
+      }
+    } catch { /* host Web Storage may be unavailable */ }
     let suggestedReplies = null;
-    const isReplyHost = Boolean(
-      ds?.suggestedRepliesCore?.isReplyHost
-        ? ds.suggestedRepliesCore.isReplyHost(location.hostname)
-        : [
-            'chatgpt.com',
-            'chat.openai.com',
-            'gemini.google.com',
-            'aistudio.google.com',
-            'claude.ai',
-            'perplexity.ai',
-            'www.perplexity.ai',
-            'chat.deepseek.com',
-            'chat.mistral.ai',
-            'grok.com',
-            'copilot.microsoft.com',
-            'poe.com'
-          ].includes(location.hostname)
-    );
+    const isReplyHost = [
+      'chatgpt.com',
+      'chat.openai.com',
+      'gemini.google.com',
+      'aistudio.google.com',
+      'claude.ai',
+      'perplexity.ai',
+      'www.perplexity.ai',
+      'chat.deepseek.com',
+      'chat.mistral.ai',
+      'grok.com',
+      'copilot.microsoft.com',
+      'poe.com'
+    ].includes(location.hostname);
     if (builtInSite && window.top === window && isReplyHost) {
-      try { suggestedReplies = await import(SHARED + 'suggested-replies-ui.js'); } catch { /* optional feature fails closed */ }
+      try {
+        const [suggestedRepliesCore, ui] = await Promise.all([
+          import(SHARED + 'suggested-replies.js'),
+          import(SHARED + 'suggested-replies-ui.js')
+        ]);
+        if (ds) ds.suggestedRepliesCore = suggestedRepliesCore;
+        suggestedReplies = ui;
+      } catch { /* optional feature fails closed */ }
     }
     await wire({ root, ds, suggestedReplies });
   }
@@ -1368,6 +1384,7 @@
     }
 
     async function openModal(initialText = '', autoRun = false, { fromContextMenu = false, session, selected = false } = {}) {
+      const generation = ++modalGeneration;
       // Capture where focus was before the modal takes it, to hand it back on close.
       const active = getDeepActiveElement();
       const protectedField = isFieldLike(active) && !isEligibleField(active);
@@ -1392,6 +1409,12 @@
       if (isQuickBusy()) {
         cancelQuickRun({ preserveRevert: Boolean(quickState.hasAppliedStep1) });
       }
+      if (draftSaveTimer) {
+        if (isModalOpen) flushPendingDraft();
+        else cancelDraftSaveTimer();
+      }
+      draftScope = ds?.draftRecovery?.draftPage(location.href) || null;
+      hideDraftRecovery();
       isModalOpen = true;
       ensureHost();
       backdrop.classList.add('is-open');
@@ -1402,7 +1425,7 @@
       try {
         stored = await readPageState(['settings', 'frameworks']);
       } catch {}
-      if (!isModalOpen) return;
+      if (!isModalOpen || generation !== modalGeneration || guardDraftRoute()) return;
       const settings = stored.promptcraft_settings || {};
       closeQuickMenu();
       setTheme(settings.theme || 'dark');
@@ -1411,7 +1434,7 @@
       applyAdvanced(settings);
       contextToggle.checked = Boolean(settings.includePageContext);
       await renderFrameworkTabs({ frameworks: stored.promptcraft_frameworks, settings });
-      if (!isModalOpen) return;
+      if (!isModalOpen || generation !== modalGeneration || guardDraftRoute()) return;
 
       const priorDraft = rawInput.value;
       if (initialText) {
@@ -1428,10 +1451,14 @@
       if (autoRun && rawInput.value.trim()) runOptimization();
     }
 
-    function closeModal({ insertedTarget = null } = {}) {
+    function closeModal({ insertedTarget = null, routeChanged = false } = {}) {
+      modalGeneration++;
       clearTimeout(insertCloseTimer);
       insertCloseTimer = null;
-      if (draftSaveTimer) { cancelDraftSaveTimer(); if (!insertedTarget) persistDraftNow(rawInput.value); }
+      if (draftSaveTimer) {
+        if (insertedTarget || routeChanged) cancelDraftSaveTimer();
+        else flushPendingDraft();
+      }
       hideDraftRecovery();
       stopWaitTimer();
       insertBtn.innerHTML = `${ICON('insert', 13)}<span>Insert</span>`;
@@ -1444,10 +1471,14 @@
       resetAnswer();
       editSession = null;
       isModalOpen = false;
+      // A hidden shadow-DOM textarea is still readable by the host page.
+      // The save above has captured its text; retain only the private snapshot.
+      rawInput.value = '';
+      draftScope = null;
+      updateCharCount();
       backdrop.classList.remove('is-open');
-      const focusTarget = (insertedTarget?.isConnected && insertedTarget)
-        || (returnFocusTo?.isConnected && returnFocusTo)
-        || null;
+      const focusTarget = routeChanged ? null : ((insertedTarget?.isConnected && insertedTarget)
+        || (returnFocusTo?.isConnected && returnFocusTo) || null);
       if (focusTarget) {
         focusTarget.focus?.({ preventScroll: true });
         if (insertedTarget && insertedTarget.isContentEditable) {
@@ -1562,12 +1593,13 @@
     }
     syncOutputButtons();
     let draftSaveTimer = null;
+    let pendingDraftText = null;
     let pendingRecovery = null;
     let draftSaveWarned = false;
-    function getDraftKey() {
-      return ds?.draftRecovery?.buildDraftKey(location.origin, location.pathname) || null;
-    }
+    let draftScope = null;
+    let recoveryGeneration = 0;
     function hideDraftRecovery() {
+      recoveryGeneration++;
       pendingRecovery = null;
       draftRecoveryBar.hidden = true;
       draftRecoveryLabel.textContent = '';
@@ -1575,62 +1607,90 @@
     function cancelDraftSaveTimer() {
       clearTimeout(draftSaveTimer);
       draftSaveTimer = null;
+      pendingDraftText = null;
     }
-    function getSessionStorage() {
-      try { return window.sessionStorage; } catch { return null; }
+    function flushPendingDraft() {
+      const text = pendingDraftText;
+      cancelDraftSaveTimer();
+      if (text !== null) void persistDraftNow(text);
     }
-    function persistDraftNow(text) {
-      const dr = ds?.draftRecovery;
-      const key = getDraftKey();
-      const store = getSessionStorage();
-      if (!dr || !key || !store) return;
-      const res = dr.saveDraftSnapshot(store, key, text);
-      if (!res.ok && !draftSaveWarned) {
+    async function sendDraftMessage(type, text) {
+      const page = draftScope;
+      if (!page || ds?.draftRecovery?.draftPage(location.href) !== page) return { success: false, reason: 'route-changed' };
+      try {
+        return await chrome.runtime.sendMessage({ type, page, ...(type === 'DRAFT_SAVE' ? { text } : {}) });
+      } catch {
+        return { success: false, reason: 'storage-error' };
+      }
+    }
+    async function persistDraftNow(text) {
+      const res = await sendDraftMessage('DRAFT_SAVE', text);
+      if (!res?.success && !draftSaveWarned) {
         draftSaveWarned = true;
-        console.warn('[PromptOptimizer] draft snapshot skipped:', res.reason);
+        console.warn('[PromptOptimizer] private draft snapshot skipped:', res?.reason || 'unavailable');
       }
     }
     function scheduleDraftSave() {
       if (!isModalOpen || !ds?.draftRecovery) return;
       cancelDraftSaveTimer();
+      // Capture the trusted edit now, not a host-modifiable DOM value later.
+      pendingDraftText = rawInput.value;
       const delay = ds.draftRecovery.DRAFT_SAVE_DEBOUNCE_MS ?? 400;
-      draftSaveTimer = setTimeout(() => {
-        draftSaveTimer = null;
-        persistDraftNow(rawInput.value);
-      }, delay);
+      draftSaveTimer = setTimeout(flushPendingDraft, delay);
     }
-    function clearPersistedDraft() {
+    async function clearPersistedDraft() {
       cancelDraftSaveTimer();
       hideDraftRecovery();
-      const dr = ds?.draftRecovery;
-      const key = getDraftKey();
-      const store = getSessionStorage();
-      if (dr && key && store) dr.clearDraftSnapshot(store, key);
+      return sendDraftMessage('DRAFT_CLEAR');
     }
-    function checkDraftRecovery() {
+    async function checkDraftRecovery() {
       const dr = ds?.draftRecovery;
-      const key = getDraftKey();
-      const store = getSessionStorage();
-      if (!dr || !key || !store) return hideDraftRecovery();
-      const snap = dr.loadDraftSnapshot(store, key);
-      if (!dr.isRecoverableDraft(snap, rawInput.value)) return hideDraftRecovery();
+      hideDraftRecovery();
+      if (!dr || !draftScope) return;
+      const generation = recoveryGeneration;
+      const revision = draftRevision;
+      const page = draftScope;
+      let res = await sendDraftMessage('DRAFT_LOAD');
+      const stillCurrent = () => isModalOpen && generation === recoveryGeneration && revision === draftRevision &&
+        draftScope === page && dr.draftPage(location.href) === page;
+      // Chrome's live tab URL can briefly lag history.pushState. Retry only a
+      // route mismatch, and only if this exact recovery offer is still current.
+      for (let i = 0; res?.reason === 'route-changed' && i < 2 && stillCurrent(); i++) {
+        await new Promise(resolve => setTimeout(resolve, 100));
+        if (!stillCurrent()) return;
+        res = await sendDraftMessage('DRAFT_LOAD');
+      }
+      if (!stillCurrent()) return;
+      const snap = res?.success ? res.snapshot : null;
+      if (!dr.isFreshDraft(snap) || !dr.isRecoverableDraft(snap, rawInput.value)) return;
       pendingRecovery = snap;
       draftRecoveryLabel.textContent = `Unsaved draft from ${dr.formatDraftAge(snap.savedAt)}`;
       draftRecoveryBar.hidden = false;
     }
-    draftRestoreBtn.addEventListener('click', () => {
-      if (!pendingRecovery) return;
+    draftRestoreBtn.addEventListener('click', event => {
+      if (!event.isTrusted) return;
+      const dr = ds?.draftRecovery;
+      if (!isModalOpen || draftRecoveryBar.hidden || !pendingRecovery || dr?.draftPage(location.href) !== draftScope) return hideDraftRecovery();
+      if (!dr.isFreshDraft(pendingRecovery)) {
+        hideDraftRecovery();
+        void sendDraftMessage('DRAFT_LOAD'); // lazily purge the expired entry
+        setStatus('Saved draft expired.', 'neutral');
+        return;
+      }
       const restored = pendingRecovery.text;
       hideDraftRecovery();
       rawInput.value = restored;
       draftChanged({ persist: false });
-      persistDraftNow(restored);
+      void persistDraftNow(restored);
       setStatus('Draft restored.', 'neutral');
       rawInput.focus();
     });
-    draftDismissBtn.addEventListener('click', () => {
-      clearPersistedDraft();
-      setStatus('Saved draft dismissed.', 'neutral');
+    draftDismissBtn.addEventListener('click', async event => {
+      if (!event.isTrusted) return;
+      if (!isModalOpen || draftRecoveryBar.hidden || !pendingRecovery || ds?.draftRecovery?.draftPage(location.href) !== draftScope) return hideDraftRecovery();
+      const generation = modalGeneration;
+      const res = await clearPersistedDraft();
+      if (isModalOpen && generation === modalGeneration) setStatus(res?.success ? 'Saved draft dismissed.' : 'Could not dismiss saved draft.', 'neutral');
     });
 
     let draftRevision = 0;
@@ -1661,7 +1721,14 @@
       resultActions?.update({ visible:false });
       setStatus('Draft changed. Optimize again.', 'neutral');
     }
-    rawInput.addEventListener('input', () => draftChanged({ persist: true }));
+    rawInput.addEventListener('input', event => draftChanged({ persist: event.isTrusted }));
+    function guardDraftRoute() {
+      if (isModalOpen && draftScope && ds?.draftRecovery?.draftPage(location.href) !== draftScope) {
+        closeModal({ routeChanged: true });
+        return true;
+      }
+      return false;
+    }
 
     /* While a request runs, Optimize becomes Cancel (streaming builds only). */
     function setBusy(next) {
@@ -2978,7 +3045,9 @@
       }
       const {target, before:previous} = session;
       if (applyEdit(session, latest)) {
-        clearPersistedDraft();
+        void clearPersistedDraft().then(res => {
+          if (!res?.success) toast('Inserted, but the saved draft could not be cleared.', 'danger');
+        });
         recordAcceptance();
         currentTargetElement = target;
         editSession = null;
@@ -3768,6 +3837,7 @@
       scanTimer = setTimeout(() => {
         scanTimer = 0;
         if (!siteAvailable && !isModalOpen) return;
+        guardDraftRoute();
         ensureHost();
         syncQuickResetWatchers();
         if (!currentTargetElement?.isConnected || !isEligibleField(currentTargetElement) || !isVisibleElement(currentTargetElement)) {
@@ -3917,6 +3987,9 @@
     window.addEventListener('scroll', reposition, { capture: true, passive: true });
     window.addEventListener('resize', reposition, { passive: true });
     window.addEventListener('popstate', syncQuickResetWatchers);
+    window.addEventListener('popstate', guardDraftRoute);
+    window.addEventListener('pageshow', guardDraftRoute);
+    window.navigation?.addEventListener('currententrychange', guardDraftRoute);
     window.addEventListener('hashchange', syncQuickResetWatchers);
 
     chrome.runtime.onMessage.addListener(message => {

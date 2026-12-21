@@ -62,6 +62,9 @@ test('sync core exposes email auth functions and reports Google support from the
 });
 
 test('email/password auth errors map to plain messages', () => {
+  const disabled = { code: 'auth/operation-not-allowed', message: 'disabled' };
+  assert.match(formatFirebaseUserError(disabled, { authProvider: 'password' }), /email and password sign-in is turned off/i);
+  assert.match(formatFirebaseUserError(disabled, { authProvider: 'google' }), /Google Sign-In is disabled/i);
   const cases = [
     ['Firebase: Error (auth/operation-not-allowed).', /email and password sign-in is turned off/i],
     ['PASSWORD_LOGIN_DISABLED', /email and password sign-in is turned off/i],
@@ -72,8 +75,17 @@ test('email/password auth errors map to plain messages', () => {
     ['Firebase: Error (auth/too-many-requests).', /attempts|later/i]
   ];
   for (const [raw, expected] of cases) {
-    const msg = formatFirebaseUserError(new Error(raw), { projectId: 'hjhkh-00b2cd' });
+    const msg = formatFirebaseUserError(new Error(raw), { projectId: 'hjhkh-00b2cd', authProvider: 'password' });
     assert.match(msg, expected, raw);
     assert.doesNotMatch(msg, /Firebase: Error/, raw);
   }
+});
+
+test('packaged extension Firebase client exposes email auth without Google popup sign-in', async () => {
+  const client = await import('../shared/firebase-client.js');
+  assert.equal(client.supportsGoogleSignIn, false);
+  for (const method of ['signInWithEmail', 'signUpWithEmail', 'sendPasswordReset', 'resendVerificationEmail', 'refreshEmailVerification']) {
+    assert.equal(typeof client[method], 'function', method);
+  }
+  await assert.rejects(() => client.signInWithEmail('', ''), /auth\/missing-password/);
 });
