@@ -38,7 +38,17 @@ test('tile edges land on whole device pixels at fractional scales', () => {
   }
 });
 
-function fakeDebugger({ failOn, width = 1280.4 } = {}) {
+// The first 33 bytes of a PNG: signature and IHDR with the given size.
+function pngHeader(w, h) {
+  const b = Buffer.alloc(33);
+  Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]).copy(b);
+  b.writeUInt32BE(13, 8); b.write('IHDR', 12); b.writeUInt32BE(w, 16); b.writeUInt32BE(h, 20);
+  return b.toString('base64');
+}
+
+// `scale(i)` is the capture scale of the i-th screenshot; it defaults to the page's dpr.
+function fakeDebugger({ failOn, width = 1280.4, height = 2400, dpr = 2, scale = () => dpr } = {}) {
+  let shot = 0;
   const calls = [];
   let attached = false;
   const png = Buffer.from('fake-png').toString('base64');
@@ -54,9 +64,12 @@ function fakeDebugger({ failOn, width = 1280.4 } = {}) {
     async sendCommand(target, method, params) {
       calls.push([method, params]);
       if (method === failOn) throw new Error('boom');
-      if (method === 'Runtime.evaluate') return { result: { value: 2 } };
-      if (method === 'Page.getLayoutMetrics') return { cssContentSize: { width, height: 2400 } };
-      if (method === 'Page.captureScreenshot') return { data: png };
+      if (method === 'Runtime.evaluate') return { result: { value: dpr } };
+      if (method === 'Page.getLayoutMetrics') return { cssContentSize: { width, height } };
+      if (method === 'Page.captureScreenshot') {
+        const k = scale(shot++);
+        return { data: height > 2400 ? pngHeader(Math.round(params.clip.width * k), Math.round(params.clip.height * k)) : png };
+      }
       return {};
     }
   };
@@ -212,4 +225,52 @@ test('a failed or abandoned capture stops the scroll sweep before detaching', as
   const stop = dbg.calls.findIndex(c => c[0] === 'Runtime.evaluate' && /stopped = true/.test(c[1].expression));
   assert.ok(stop > 0, 'sweep stopped');
   assert.ok(stop < dbg.calls.findIndex(c => c[0] === 'detach'), 'before detaching');
+});
+
+// Stub the panel's canvas APIs; bitmaps take their size from the PNG header.
+async function withCanvasStub(fn) {
+  const canvases = [];
+  const saved = { OffscreenCanvas: globalThis.OffscreenCanvas, createImageBitmap: globalThis.createImageBitmap };
+  globalThis.OffscreenCanvas = class {
+    constructor(w, h) { this.width = w; this.height = h; this.draws = []; canvases.push(this); }
+    getContext() { return { drawImage: (b, x, y) => this.draws.push([b.width, b.height, y]) }; }
+    async convertToBlob() { return new Blob(['stitched']); }
+  };
+  globalThis.createImageBitmap = async blob => {
+    const head = Buffer.from(await blob.arrayBuffer());
+    return { width: head.readUInt32BE(16), height: head.readUInt32BE(20), close() {} };
+  };
+  try { return await fn(canvases); } finally { Object.assign(globalThis, saved); }
+}
+
+test('the stitched canvas matches the tiles exactly, so no blank bottom row', async () => {
+  const dpr = 0.8911;
+  await withCanvasStub(async canvases => {
+    await captureFullPage(5, fakeDebugger({ width: 800, height: 25000, dpr }));
+    const [canvas] = canvases;
+    assert.ok(canvas.draws.length > 1, 'more than one tile');
+    assert.equal(canvas.height, canvas.draws.reduce((rows, [, h]) => rows + h, 0));
+    assert.equal(canvas.height, 22277, 'per-tile rounding, not round(25000 * dpr) = 22278');
+    canvas.draws.forEach(([w, , y], i) => {
+      assert.equal(w, canvas.width);
+      assert.equal(y, canvas.draws.slice(0, i).reduce((rows, [, h]) => rows + h, 0), 'tiles touch');
+    });
+  });
+});
+
+test('the canvas follows the real capture scale when the page reports another', async () => {
+  // Seen in Chromium with a forced 0.8911 display scale: devicePixelRatio says 1.
+  await withCanvasStub(async canvases => {
+    await captureFullPage(8, fakeDebugger({ width: 1200, height: 20000, dpr: 1, scale: () => 0.8911 }));
+    assert.equal(canvases[0].width, 1069);
+  });
+});
+
+test('a tile at a different display scale fails the capture instead of saving a broken PNG', async () => {
+  await withCanvasStub(async () => {
+    const dbg = fakeDebugger({ width: 800, height: 12000, dpr: 2, scale: i => (i === 0 ? 2 : 1.5) });
+    await assert.rejects(captureFullPage(6, dbg), /scale changed/);
+    assert.deepEqual(dbg.calls.at(-1), ['detach', 6]);
+  });
+  assert.match(captureErrorMessage(new Error('Display scale changed')), /display scale changed/i);
 });

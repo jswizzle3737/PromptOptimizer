@@ -77,15 +77,27 @@ function pngBlob(base64) {
   return new Blob([bytes], { type: 'image/png' });
 }
 
-async function stitch(shots, width, height) {
-  const canvas = new OffscreenCanvas(width, height);
+// Width and height from a base64 PNG's IHDR chunk, without decoding the image.
+function pngSize(base64) {
+  const head = atob(base64.slice(0, 44));
+  const u32 = at => ((head.charCodeAt(at) << 24) | (head.charCodeAt(at + 1) << 16) | (head.charCodeAt(at + 2) << 8) | head.charCodeAt(at + 3)) >>> 0;
+  return { width: u32(16), height: u32(20) };
+}
+
+// The canvas comes from the tiles' real sizes: the page's devicePixelRatio can differ from the
+// capture scale, and Chrome rounds every capture on its own.
+async function stitch(shots) {
+  const sizes = shots.map(pngSize);
+  // Every tile has the same CSS width, so a different pixel width means the display scale changed.
+  if (sizes.some(s => s.width !== sizes[0].width)) throw new Error('Display scale changed');
+  const canvas = new OffscreenCanvas(sizes[0].width, sizes.reduce((sum, s) => sum + s.height, 0));
   const ctx = canvas.getContext('2d');
   let y = 0;
   // One decoded tile at a time keeps peak memory near the canvas size.
-  for (const s of shots) {
+  for (const [i, s] of shots.entries()) {
     const b = await createImageBitmap(pngBlob(s));
     ctx.drawImage(b, 0, y);
-    y += b.height;
+    y += sizes[i].height;
     b.close();
   }
   return canvas.convertToBlob({ type: 'image/png' });
@@ -98,6 +110,7 @@ export function captureErrorMessage(error) {
     return 'Chrome does not allow screenshots of this page. Try a regular website.';
   }
   if (/too wide/i.test(text)) return 'This page is too wide to capture (over 8192 screen pixels across).';
+  if (/scale changed/i.test(text)) return 'The display scale changed during the screenshot. Try again.';
   if (/helper did not respond/i.test(text)) return 'The screenshot helper did not start. Reload the extension and try again.';
   if (/Another debugger/i.test(text)) return 'Close the other debugging tool on this tab and try again.';
   if (/No tab|tab was closed|Target closed|detached/i.test(text)) return 'The tab closed or changed during the screenshot.';
@@ -144,7 +157,7 @@ export async function captureFullPage(tabId, dbg = globalThis.chrome?.debugger) 
         shots.push(data);
       }
       images.push(shots.length === 1 ? pngBlob(shots[0])
-        : await stitch(shots, Math.round(width * dpr), Math.round(segment.height * dpr)));
+        : await stitch(shots));
     }
     return images;
   } finally {
