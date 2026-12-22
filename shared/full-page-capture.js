@@ -14,16 +14,19 @@ const MAX_CANVAS_SIDE = 32767;
 const MAX_CANVAS_AREA = 134217728;
 
 // Scroll through once so lazy images load, return to the start, then wait for images and fonts.
+// The sweep registers itself on the page so STOP_SWEEP can end it if the capture is abandoned.
+const SWEEP_KEY = '__promptOptimizerSweep';
 const PRELOAD = `(async () => {
   const root = document.scrollingElement || document.documentElement;
-  const start = root.scrollTop;
+  const sweep = window.${SWEEP_KEY} = { stopped: false, start: root.scrollTop };
   const stopAt = Date.now() + 8000;
   const pause = ms => new Promise(r => setTimeout(r, ms));
-  for (let y = 0; y < root.scrollHeight && Date.now() < stopAt; y += innerHeight) {
+  for (let y = 0; y < root.scrollHeight && Date.now() < stopAt && !sweep.stopped; y += innerHeight) {
     root.scrollTo({ top: y, behavior: 'instant' });
     await pause(120);
   }
-  root.scrollTo({ top: start, behavior: 'instant' });
+  if (window.${SWEEP_KEY} === sweep) delete window.${SWEEP_KEY};
+  root.scrollTo({ top: sweep.start, behavior: 'instant' });
   const pending = [...document.images].filter(i => !i.complete)
     .map(i => new Promise(r => { i.addEventListener('load', r, { once: true }); i.addEventListener('error', r, { once: true }); }));
   await Promise.race([Promise.all(pending), pause(3000)]);
@@ -31,6 +34,16 @@ const PRELOAD = `(async () => {
   await pause(150);
   return devicePixelRatio;
 })()`;
+const STOP_SWEEP = `(() => {
+  const sweep = window.${SWEEP_KEY};
+  if (!sweep) return;
+  sweep.stopped = true;
+  delete window.${SWEEP_KEY};
+  (document.scrollingElement || document.documentElement).scrollTo({ top: sweep.start, behavior: 'instant' });
+})()`;
+// End a running sweep and put the page back where the user left it. Harmless when nothing runs.
+const stopSweep = (dbg, tabId) =>
+  dbg.sendCommand({ tabId }, 'Runtime.evaluate', { expression: STOP_SWEEP }).catch(() => {});
 
 /**
  * Split a page (CSS pixels) into output images that fit a canvas, each made of
@@ -135,6 +148,7 @@ export async function captureFullPage(tabId, dbg = globalThis.chrome?.debugger) 
     }
     return images;
   } finally {
+    await stopSweep(dbg, tabId);
     await send('Emulation.setScrollbarsHidden', { hidden: false }).catch(() => {});
     await dbg.detach(target).catch(() => {});
   }
@@ -160,10 +174,15 @@ export function guardCapturePort(port, dbg = globalThis.chrome?.debugger, retryM
   port.onDisconnect.addListener(() => {
     const id = tabId;
     if (id == null || captureOwners.get(id) !== port) return;
-    const release = () => { if (captureOwners.get(id) === port) dbg.detach({ tabId: id }).catch(() => {}); };
+    const release = async () => {
+      if (captureOwners.get(id) !== port) return;
+      await stopSweep(dbg, id);
+      // Re-check: a newer capture may have taken the tab while the sweep was stopping.
+      if (captureOwners.get(id) === port) await dbg.detach({ tabId: id }).catch(() => {});
+    };
     release();
-    setTimeout(() => {
-      release();
+    setTimeout(async () => {
+      await release();
       if (captureOwners.get(id) === port) captureOwners.delete(id);
     }, retryMs);
   });

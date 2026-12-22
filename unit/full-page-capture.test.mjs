@@ -111,6 +111,15 @@ test('file names carry the site, the time and a part number', () => {
   assert.equal(screenshotFileName(undefined, when, 1), 'screenshot-page-2026-12-21-140509-part2.png');
 });
 
+// Worker-side debugger: records sweep stops and detaches, in order.
+function workerDbg(log = [], detachResult = () => Promise.resolve()) {
+  return {
+    log,
+    sendCommand: (t, method, params) => { log.push(`stop:${t.tabId}`); assert.match(params.expression, /stopped = true/); return Promise.resolve(); },
+    detach: t => { log.push(t.tabId); return detachResult(); },
+  };
+}
+
 function fakePort() {
   const on = { message: [], disconnect: [] };
   return {
@@ -124,47 +133,48 @@ function fakePort() {
 }
 
 test('closing the panel mid-capture detaches from the service worker, twice to catch a pending attach', async () => {
-  const detached = [];
   const port = fakePort();
-  guardCapturePort(port, { detach: t => { detached.push(t.tabId); return Promise.reject(new Error('not attached')); } }, 0);
+  const { log } = workerDbg();
+  guardCapturePort(port, workerDbg(log, () => Promise.reject(new Error('not attached'))), 0);
   port.send({ type: 'start', tabId: 9 });
   port.close();
   await new Promise(r => setTimeout(r, 10));
-  assert.deepEqual(detached, [9, 9]);
+  // Each release stops the page's scroll sweep first, so an abandoned capture can't keep scrolling.
+  assert.deepEqual(log, ['stop:9', 9, 'stop:9', 9]);
 });
 
 test('a finished capture leaves nothing for the service worker to clean up', async () => {
-  const detached = [];
+  const dbg = workerDbg();
   const port = fakePort();
-  guardCapturePort(port, { detach: t => { detached.push(t.tabId); return Promise.resolve(); } }, 0);
+  guardCapturePort(port, dbg, 0);
   port.send({ type: 'start', tabId: 9 });
   port.send({ type: 'done' });
   port.close();
   port.send({ type: 'start', tabId: 'x' });
   await new Promise(r => setTimeout(r, 10));
-  assert.deepEqual(detached, []);
+  assert.deepEqual(dbg.log, []);
 });
 
 test('the delayed detach spares a newer capture on the same tab', async () => {
-  const detached = [];
-  const dbg = { detach: t => { detached.push(t.tabId); return Promise.resolve(); } };
+  const dbg = workerDbg();
   const closed = fakePort();
   guardCapturePort(closed, dbg, 5);
   closed.send({ type: 'start', tabId: 11 });
   closed.close();
+  await new Promise(r => setTimeout(r, 0));
   const reopened = fakePort();
   guardCapturePort(reopened, dbg, 5);
   reopened.send({ type: 'start', tabId: 11 });
   await new Promise(r => setTimeout(r, 20));
-  assert.deepEqual(detached, [11], 'only the immediate detach, before the new capture started');
+  assert.deepEqual(dbg.log, ['stop:11', 11], 'only the immediate release, before the new capture started');
   reopened.close();
   await new Promise(r => setTimeout(r, 20));
-  assert.deepEqual(detached, [11, 11, 11]);
+  assert.deepEqual(dbg.log.filter(e => typeof e === 'number'), [11, 11, 11]);
 });
 
 test('the worker confirms ownership before the panel attaches', () => {
   const port = fakePort();
-  guardCapturePort(port, { detach: () => Promise.resolve() }, 0);
+  guardCapturePort(port, workerDbg(), 0);
   assert.deepEqual(port.posted, []);
   port.send({ type: 'start', tabId: 3 });
   assert.deepEqual(port.posted, [{ type: 'ready' }]);
@@ -181,7 +191,7 @@ test('the panel attaches only after the worker confirms; otherwise it fails', as
   const panelSide = fakePort(), workerSide = fakePort();
   panelSide.postMessage = m => workerSide.send(m);
   workerSide.postMessage = m => panelSide.send(m);
-  guardCapturePort(workerSide, { detach: () => Promise.resolve() }, 0);
+  guardCapturePort(workerSide, workerDbg(), 0);
   await claimCapture(panelSide, 21, 50);
   workerSide.send({ type: 'done' });
 
@@ -194,4 +204,12 @@ test('the panel attaches only after the worker confirms; otherwise it fails', as
   dropped.close();
   await assert.rejects(claim, /did not respond/);
   assert.match(captureErrorMessage(new Error('Screenshot helper did not respond')), /did not start/);
+});
+
+test('a failed or abandoned capture stops the scroll sweep before detaching', async () => {
+  const dbg = fakeDebugger({ failOn: 'Page.getLayoutMetrics' });
+  await assert.rejects(captureFullPage(4, dbg));
+  const stop = dbg.calls.findIndex(c => c[0] === 'Runtime.evaluate' && /stopped = true/.test(c[1].expression));
+  assert.ok(stop > 0, 'sweep stopped');
+  assert.ok(stop < dbg.calls.findIndex(c => c[0] === 'detach'), 'before detaching');
 });
