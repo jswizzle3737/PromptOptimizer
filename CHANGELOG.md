@@ -1,5 +1,9 @@
 # PromptOptimizer changes
 
+## Unreleased
+
+- **Full-page screenshot**: A side panel button saves the whole current page, top to bottom, as a PNG in Downloads. Chrome renders the full layout in one pass, so there are no scroll seams and fixed headers appear once. Very tall pages are captured in tiles and joined. This adds the `debugger` permission: Chrome asks existing users to approve it after updating and shows its "started debugging" bar for the few seconds a capture takes. Chrome's own pages and the Web Store can't be captured.
+
 ## 3.1.0
 
 - **Email and password sign-in for Cloud Sync**: The extension's Options page and the web workspace now sign in with Firebase email and password (create account, sign in, password reset, email verification). Sync waits until the email is verified, matching the Firestore rules. The extension uses the `firebase/auth/web-extension` build, so the bundle loads no remote Google scripts under Manifest V3; Google sign-in stays in the web workspace only.

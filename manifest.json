@@ -125,7 +125,8 @@
     "activeTab",
     "scripting",
     "offscreen",
-    "sidePanel"
+    "sidePanel",
+    "debugger"
   ],
   "host_permissions": [
     "http://127.0.0.1/*",

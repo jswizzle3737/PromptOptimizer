@@ -13,7 +13,7 @@ PromptOptimizer
 Rewrite prompts in ChatGPT, Claude and Gemini with editable frameworks, offline templates or your own AI provider.
 
 **Detailed Description** [REQUIRED]
-PromptOptimizer rewrites rough, ambiguous drafts into structured prompts built for clearer, more accurate answers from AI chat assistants.
+PromptOptimizer rewrites rough, ambiguous drafts into structured prompts built for clearer, more accurate answers from AI chat assistants. It can also capture a whole web page as one image, so you can show an assistant exactly what you are asking about.
 
 Features:
 - Build coding prompts from local files or a public GitHub repository. Review the combined prompt before copying.
@@ -30,6 +30,7 @@ Features:
 - On supported web pages, press Alt+O, or right-click selected text or a text field and choose "Optimize with PromptOptimizer". Alt+O can be remapped at chrome://extensions/shortcuts.
 - A library of saved prompts: save any result with a name and labels, then search, filter by label, edit, and copy them from the options page.
 - Fifteen interface designs to choose from, from a dark terminal look to a cream serif one, all with accessible contrast.
+- Full-page screenshot: one click in the side panel saves the entire current page, top to bottom, as a PNG in your Downloads folder, ready to attach to a prompt. Chrome shows its debugging bar for the few seconds this takes.
 - A Chrome side panel with recent history, and an options page for engines, API keys, frameworks, saved prompts, and the design.
 
 How to use:
@@ -40,13 +41,13 @@ How to use:
 5. Click Insert to replace your draft with the improved prompt, or Copy.
 
 Privacy & Security:
-PromptOptimizer has no servers, analytics, or tracking. History, settings, and API keys are stored in your browser. Offline templates process prompts locally. If you choose a cloud provider or gateway, it receives the text required for the action, including page context when enabled. Fallback providers are off by default. If you enable them and choose a provider, you review its destination before each send. The extension reads drafts when you invoke it and ignores password and other credential fields.
+PromptOptimizer has no servers, analytics, or tracking. History, settings, and API keys are stored in your browser. Offline templates process prompts locally. If you choose a cloud provider or gateway, it receives the text required for the action, including page context when enabled. Fallback providers are off by default. If you enable them and choose a provider, you review its destination before each send. The extension reads drafts when you invoke it and ignores password and other credential fields. Full-page screenshots are made in the browser and saved only to your Downloads folder; they are never uploaded.
 
 **Category** [REQUIRED]
 Productivity
 
 **Single Purpose** [REQUIRED]
-Optimizes and structures draft text prompts for conversational AI models directly inside web chat interfaces.
+Helps users prepare input for AI chat assistants: it rewrites draft prompts into structured ones inside web chat interfaces, and captures a full web page as one image the user can attach to a prompt.
 
 **Primary Language** [REQUIRED]
 English
@@ -78,6 +79,7 @@ English
 | `scripting` | permissions | Opens the optimizer panel on the current page in the situation above, and on sites the user has enabled, including optional Gmail drafting. Also reads visible text on request for Memory review. |
 | `offscreen` | permissions | Reads saved email style from extension local storage for Gmail replies. |
 | `sidePanel` | permissions | Opens the optimizer in Chrome's side panel, next to the page, when the user clicks the toolbar icon or the in-page star. |
+| `debugger` | permissions | Used only when the user clicks "Full-page screenshot" in the side panel. It attaches to the current tab for a few seconds so Chrome can render the entire page, top to bottom, into one PNG, then detaches. Chrome shows its "started debugging this browser" bar while this runs. No page data leaves the browser; the image is saved to the user's Downloads folder. |
 | `http://127.0.0.1/*` | host permissions | FreeLLMAPI model discovery and generation on port 31415. |
 | Content script on `chatgpt.com`, `chat.openai.com`, `claude.ai`, `gemini.google.com`, `aistudio.google.com`, `www.perplexity.ai`, `perplexity.ai`, `chat.deepseek.com`, `chat.mistral.ai`, `grok.com`, `copilot.microsoft.com`, `poe.com` | content_scripts (host access) | Shows the Optimize button beside the chat box and, after approval, uses visible chat excerpts for suggested replies. Reads the draft on request and writes the optimized prompt back. These are the AI chat sites the extension is built for. The script ignores password and credential fields. |
 | `https://*/*`, `http://*/*` | optional_host_permissions | Not requested at install. Requested for one site at a time, only when the user clicks "Turn on" for that site in the popup, so the Optimize button can appear there. The user can turn it off again, which removes the permission. |
@@ -117,6 +119,8 @@ The optional external Google Picker page uses Google Identity Services and per-f
 Recent optimizations (original and optimized text) are kept in the browser's local extension storage, up to a limit the user sets, and can be cleared from the popup. Prompts the user chooses to save, with their names and labels, are kept the same way, up to 500, and can be edited or deleted one by one from the options page.
 
 The Email replies workspace saves writing samples and style instructions in the browser when the user saves their writing style. The workspace keeps the latest message, notes, draft and unsaved style edits in protected browser session storage for recovery. Users can discard the backup or clear the current email. Working with a provider or gateway requires approval before the workspace shares the incoming email, reply notes, style instructions, and selected writing samples.
+
+Full-page screenshots are rendered in the browser when the user clicks the screenshot button and saved straight to the Downloads folder. The extension does not keep or transmit them.
 
 The optional Gmail reply star reads the visible conversation and text in the reply box after the user clicks it. It uses the saved writing style and inserts a draft for review in Gmail. The user sends the reply through Gmail.
 
