@@ -47,8 +47,9 @@ function pngHeader(w, h) {
 }
 
 // `scale(i)` is the capture scale of the i-th screenshot; it defaults to the page's dpr.
-function fakeDebugger({ failOn, width = 1280.4, height = 2400, dpr = 2, scale = () => dpr } = {}) {
-  let shot = 0;
+// `navigates`: the tab loads a new document partway through the capture.
+function fakeDebugger({ failOn, width = 1280.4, height = 2400, dpr = 2, scale = () => dpr, navigates = false } = {}) {
+  let shot = 0, frames = 0;
   const calls = [];
   let attached = false;
   const png = Buffer.from('fake-png').toString('base64');
@@ -66,6 +67,7 @@ function fakeDebugger({ failOn, width = 1280.4, height = 2400, dpr = 2, scale = 
       if (method === failOn) throw new Error('boom');
       if (method === 'Runtime.evaluate') return { result: { value: dpr } };
       if (method === 'Page.getLayoutMetrics') return { cssContentSize: { width, height } };
+      if (method === 'Page.getFrameTree') return { frameTree: { frame: { loaderId: navigates && frames++ > 0 ? 'B' : 'A' } } };
       if (method === 'Page.captureScreenshot') {
         const k = scale(shot++);
         return { data: height > 2400 ? pngHeader(Math.round(params.clip.width * k), Math.round(params.clip.height * k)) : png };
@@ -273,4 +275,33 @@ test('a tile at a different display scale fails the capture instead of saving a 
     assert.deepEqual(dbg.calls.at(-1), ['detach', 6]);
   });
   assert.match(captureErrorMessage(new Error('Display scale changed')), /display scale changed/i);
+});
+
+test('a tab that navigates during the capture gets no screenshot of the new page', async () => {
+  const dbg = fakeDebugger({ navigates: true });
+  await assert.rejects(captureFullPage(12, dbg), /Page changed/);
+  assert.deepEqual(dbg.calls.at(-1), ['detach', 12]);
+  assert.match(captureErrorMessage(new Error('Page changed')), /page changed during the screenshot/);
+  // What Chrome itself reports when the page navigates mid-command.
+  assert.match(captureErrorMessage(new Error('{"code":-32000,"message":"Inspected target navigated or closed"}')), /page changed during the screenshot/);
+});
+
+test('an endlessly tall page is refused before any screenshot is taken', async () => {
+  const dbg = fakeDebugger({ width: 800, height: 400000, dpr: 2 });
+  await assert.rejects(captureFullPage(13, dbg), /too tall/);
+  assert.ok(!dbg.calls.some(c => c[0] === 'Page.captureScreenshot'));
+  assert.deepEqual(dbg.calls.at(-1), ['detach', 13]);
+  assert.match(captureErrorMessage(new Error('Page too tall')), /more than 10 images/);
+});
+
+test('a hung page still gets detached when the panel closes', async () => {
+  const port = fakePort();
+  const log = [];
+  // Runtime.evaluate never answers, as on a frozen renderer.
+  const dbg = { sendCommand: () => new Promise(() => {}), detach: t => { log.push(t.tabId); return Promise.resolve(); } };
+  guardCapturePort(port, dbg, 2000);
+  port.send({ type: 'start', tabId: 14 });
+  port.close();
+  await new Promise(r => setTimeout(r, 1100));
+  assert.deepEqual(log, [14]);
 });

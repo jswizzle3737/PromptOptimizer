@@ -12,6 +12,8 @@ const MAX_TILE_PX = 8192;
 const MAX_CANVAS_SIDE = 32767;
 // Chrome allows 268M pixels; half that keeps the panel's memory reasonable on wide pages.
 const MAX_CANVAS_AREA = 134217728;
+// Bounds memory and time on endless pages: ten images is already hundreds of thousands of pixels tall.
+const MAX_IMAGES = 10;
 
 // Scroll through once so lazy images load, return to the start, then wait for images and fonts.
 // The sweep registers itself on the page so STOP_SWEEP can end it if the capture is abandoned.
@@ -26,7 +28,8 @@ const PRELOAD = `(async () => {
     await pause(120);
   }
   if (window.${SWEEP_KEY} === sweep) delete window.${SWEEP_KEY};
-  root.scrollTo({ top: sweep.start, behavior: 'instant' });
+  // A stopped sweep already restored the position; scrolling again could undo the user's own scroll.
+  if (!sweep.stopped) root.scrollTo({ top: sweep.start, behavior: 'instant' });
   const pending = [...document.images].filter(i => !i.complete)
     .map(i => new Promise(r => { i.addEventListener('load', r, { once: true }); i.addEventListener('error', r, { once: true }); }));
   await Promise.race([Promise.all(pending), pause(3000)]);
@@ -42,8 +45,12 @@ const STOP_SWEEP = `(() => {
   (document.scrollingElement || document.documentElement).scrollTo({ top: sweep.start, behavior: 'instant' });
 })()`;
 // End a running sweep and put the page back where the user left it. Harmless when nothing runs.
-const stopSweep = (dbg, tabId) =>
-  dbg.sendCommand({ tabId }, 'Runtime.evaluate', { expression: STOP_SWEEP }).catch(() => {});
+// Bounded so a hung renderer can't keep the debugger attached: detach must always follow.
+const STOP_TIMEOUT_MS = 1000;
+const stopSweep = (dbg, tabId) => Promise.race([
+  dbg.sendCommand({ tabId }, 'Runtime.evaluate', { expression: STOP_SWEEP }).catch(() => {}),
+  new Promise(resolve => setTimeout(resolve, STOP_TIMEOUT_MS))
+]);
 
 /**
  * Split a page (CSS pixels) into output images that fit a canvas, each made of
@@ -110,6 +117,8 @@ export function captureErrorMessage(error) {
     return 'Chrome does not allow screenshots of this page. Try a regular website.';
   }
   if (/too wide/i.test(text)) return 'This page is too wide to capture (over 8192 screen pixels across).';
+  if (/too tall/i.test(text)) return `This page is too tall to capture (it would need more than ${MAX_IMAGES} images).`;
+  if (/page changed|navigated/i.test(text)) return 'The page changed during the screenshot. Try again.';
   if (/scale changed/i.test(text)) return 'The display scale changed during the screenshot. Try again.';
   if (/helper did not respond/i.test(text)) return 'The screenshot helper did not start. Reload the extension and try again.';
   if (/Another debugger/i.test(text)) return 'Close the other debugging tool on this tab and try again.';
@@ -124,6 +133,8 @@ export function captureErrorMessage(error) {
 export async function captureFullPage(tabId, dbg = globalThis.chrome?.debugger) {
   const target = { tabId };
   const send = (method, params = {}) => dbg.sendCommand(target, method, params);
+  // loaderId changes when the tab loads a new document, so a capture can't mix or swap pages.
+  const documentId = () => send('Page.getFrameTree').then(r => r?.frameTree?.frame?.loaderId);
   try {
     await dbg.attach(target, PROTOCOL);
   } catch (error) {
@@ -133,6 +144,7 @@ export async function captureFullPage(tabId, dbg = globalThis.chrome?.debugger) 
     await dbg.attach(target, PROTOCOL);
   }
   try {
+    const doc = await documentId();
     await send('Emulation.setScrollbarsHidden', { hidden: true }).catch(() => {});
     let timer;
     const preload = await Promise.race([
@@ -145,8 +157,10 @@ export async function captureFullPage(tabId, dbg = globalThis.chrome?.debugger) 
     const width = Math.ceil(size.width);
     // shortcut: no horizontal tiling; add it if very wide pages (spreadsheets, timelines) matter.
     if (width * dpr > MAX_TILE_PX) throw new Error('Page too wide');
+    const segments = planTiles(width, size.height, dpr);
+    if (segments.length > MAX_IMAGES) throw new Error('Page too tall');
     const images = [];
-    for (const segment of planTiles(width, size.height, dpr)) {
+    for (const segment of segments) {
       const shots = [];
       for (const tile of segment.tiles) {
         const { data } = await send('Page.captureScreenshot', {
@@ -159,6 +173,7 @@ export async function captureFullPage(tabId, dbg = globalThis.chrome?.debugger) 
       images.push(shots.length === 1 ? pngBlob(shots[0])
         : await stitch(shots));
     }
+    if (await documentId() !== doc) throw new Error('Page changed');
     return images;
   } finally {
     await stopSweep(dbg, tabId);
